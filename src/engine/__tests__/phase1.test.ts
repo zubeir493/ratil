@@ -1,0 +1,348 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { ModelIntegrityError, type OrtModule } from '@tilawa/core';
+import {
+  computeAudioLevel,
+  decodeBase64Pcm16ToFloat32,
+  extractFloat32Samples,
+} from '@/engine/AudioCaptureService';
+import {
+  ModelDownloadPausedError,
+  ModelManager,
+  buildModelDescriptors,
+  stripFileScheme,
+  type DownloadTaskHandle,
+  type ModelFileSystem,
+} from '@/engine/ModelManager';
+import {
+  OnnxRuntimeNativeAdapter,
+  computeRtf,
+} from '@/engine/RecitationEngineAdapter';
+
+function createMemoryModelFs(
+  payloads: Record<string, { bytes: number; sha256: string; supportsPause?: boolean }>
+): { fs: ModelFileSystem; files: Map<string, string>; sizes: Map<string, number>; resumeCalls: number } {
+  const files = new Map<string, string>();
+  const sizes = new Map<string, number>();
+  const digests = new Map<string, string>();
+  let resumeCalls = 0;
+
+  const fs: ModelFileSystem = {
+    getRootDirectoryUri: () => 'file:///documents/tilawa-models',
+    ensureDirectory: () => {},
+    exists: (uri) => files.has(uri) || sizes.has(uri),
+    sizeOf: (uri) => sizes.get(uri) ?? (files.get(uri)?.length ?? 0),
+    readText: async (uri) => {
+      const content = files.get(uri);
+      if (content === undefined) throw new Error(`Missing file: ${uri}`);
+      return content;
+    },
+    writeText: async (uri, content) => {
+      files.set(uri, content);
+      sizes.set(uri, content.length);
+    },
+    deleteIfExists: (uri) => {
+      files.delete(uri);
+      sizes.delete(uri);
+      digests.delete(uri);
+    },
+    moveOverwrite: async (fromUri, toUri) => {
+      const size = sizes.get(fromUri) ?? 0;
+      const digest = digests.get(fromUri);
+      const text = files.get(fromUri);
+      sizes.delete(fromUri);
+      digests.delete(fromUri);
+      files.delete(fromUri);
+      sizes.set(toUri, size);
+      if (digest !== undefined) digests.set(toUri, digest);
+      if (text !== undefined) files.set(toUri, text);
+    },
+    sha256File: async (uri) => {
+      const d = digests.get(uri);
+      if (d !== undefined) return d;
+      const text = files.get(uri) ?? '';
+      return createHash('sha256').update(text).digest('hex');
+    },
+    createDownloadTask(url, destinationUri, options) {
+      const spec = payloads[url];
+      if (!spec) throw new Error(`Unexpected download URL: ${url}`);
+      let pauseRequested = false;
+      let resolvePaused: ((val: null) => void) | null = null;
+
+      const handle: DownloadTaskHandle = {
+        async downloadAsync() {
+          options.onProgress?.({
+            bytesWritten: Math.floor(spec.bytes / 2),
+            totalBytes: spec.bytes,
+          });
+          sizes.set(destinationUri, Math.floor(spec.bytes / 2));
+          if (spec.supportsPause) {
+            return await new Promise<{ uri: string; size: number } | null>((resolve) => {
+              resolvePaused = () => resolve(null);
+              if (pauseRequested) resolve(null);
+            });
+          }
+          sizes.set(destinationUri, spec.bytes);
+          digests.set(destinationUri, spec.sha256);
+          options.onProgress?.({ bytesWritten: spec.bytes, totalBytes: spec.bytes });
+          return { uri: destinationUri, size: spec.bytes };
+        },
+        async resumeAsync() {
+          throw new Error('Cannot call resumeAsync on fresh task');
+        },
+        async pauseAsync() {
+          pauseRequested = true;
+          resolvePaused?.(null);
+        },
+        cancel() {},
+        savable() {
+          return {
+            url,
+            fileUri: destinationUri,
+            isDirectory: false,
+            resumeData: 'offset=123',
+          };
+        },
+        release() {},
+      };
+      return handle;
+    },
+    resumeDownloadTask(state, options) {
+      resumeCalls += 1;
+      const spec = payloads[state.url];
+      if (!spec) throw new Error(`Unexpected resume URL: ${state.url}`);
+      return {
+        async downloadAsync() {
+          throw new Error('Cannot call downloadAsync on resumed task');
+        },
+        async resumeAsync() {
+          sizes.set(state.fileUri, spec.bytes);
+          digests.set(state.fileUri, spec.sha256);
+          options.onProgress?.({ bytesWritten: spec.bytes, totalBytes: spec.bytes });
+          return { uri: state.fileUri, size: spec.bytes };
+        },
+        async pauseAsync() {},
+        cancel() {},
+        savable: () => state,
+        release() {},
+      };
+    },
+  };
+
+  return {
+    fs,
+    files,
+    sizes,
+    get resumeCalls() {
+      return resumeCalls;
+    },
+  };
+}
+
+describe('Phase 1 — ModelManager', () => {
+  it('exposes exact lite and full model descriptors from Tilawa registry', () => {
+    const descriptors = buildModelDescriptors();
+    expect(descriptors.lite.id).toBe('spliced-clean-lite');
+    expect(descriptors.lite.version).toBe('1-int8');
+    expect(descriptors.lite.bytes).toBe(24650054);
+    expect(descriptors.lite.sha256).toHaveLength(64);
+    expect(descriptors.full.id).toBe('spliced-clean');
+    expect(descriptors.full.bytes).toBe(67759744);
+    expect(stripFileScheme('file:///data/user/0/model.onnx')).toBe(
+      '/data/user/0/model.onnx'
+    );
+  });
+
+  it('downloads, verifies SHA-256, caches, and rejects corrupt payloads', async () => {
+    const lite = buildModelDescriptors().lite;
+    const mockFs = createMemoryModelFs({
+      [lite.url]: { bytes: lite.bytes, sha256: lite.sha256 },
+    });
+    const manager = new ModelManager({ fs: mockFs.fs });
+
+    const phases: string[] = [];
+    const first = await manager.ensureModel('lite', {
+      onProgress: (p) => phases.push(p.phase),
+    });
+    expect(first.fromCache).toBe(false);
+    expect(first.sha256).toBe(lite.sha256);
+    expect(phases).toContain('downloading');
+    expect(phases).toContain('verifying');
+    expect(phases.at(-1)).toBe('ready');
+
+    const second = await manager.ensureModel('lite');
+    expect(second.fromCache).toBe(true);
+
+    const badFs = createMemoryModelFs({
+      [lite.url]: { bytes: lite.bytes, sha256: '0'.repeat(64) },
+    });
+    const badManager = new ModelManager({ fs: badFs.fs });
+    await expect(badManager.ensureModel('lite')).rejects.toBeInstanceOf(
+      ModelIntegrityError
+    );
+    expect((await badManager.getModelState('lite')).status).toBe('missing');
+  });
+
+  it('supports pausing and resuming an interrupted download', async () => {
+    const lite = buildModelDescriptors().lite;
+    const mem = createMemoryModelFs({
+      [lite.url]: { bytes: lite.bytes, sha256: lite.sha256, supportsPause: true },
+    });
+    const manager = new ModelManager({ fs: mem.fs });
+
+    const downloadPromise = manager.ensureModel('lite', {
+      onProgress: (p) => {
+        if (p.phase === 'downloading') {
+          void manager.pauseDownload('lite');
+        }
+      },
+    });
+
+    await expect(downloadPromise).rejects.toBeInstanceOf(ModelDownloadPausedError);
+    const partialState = await manager.getModelState('lite');
+    expect(partialState.status).toBe('partial');
+    expect(partialState.canResume).toBe(true);
+
+    const resumed = await manager.ensureModel('lite');
+    expect(resumed.fromCache).toBe(false);
+    expect(resumed.sha256).toBe(lite.sha256);
+    expect(mem.resumeCalls).toBe(1);
+    expect((await manager.getModelState('lite')).status).toBe('verified');
+  });
+});
+
+describe('Phase 1 — AudioCaptureService DSP helpers', () => {
+  it('decodes base64 little-endian PCM16 into normalized Float32Array', () => {
+    // Int16 samples: [0, 32767, -32768, -16384]
+    const bytes = new Uint8Array([0x00, 0x00, 0xff, 0x7f, 0x00, 0x80, 0x00, 0xc0]);
+    const b64 = Buffer.from(bytes).toString('base64');
+    const pcm = decodeBase64Pcm16ToFloat32(b64);
+    expect(pcm.length).toBe(4);
+    expect(pcm[0]).toBeCloseTo(0, 5);
+    expect(pcm[1]).toBeCloseTo(32767 / 32768, 4);
+    expect(pcm[2]).toBeCloseTo(-1, 5);
+    expect(pcm[3]).toBeCloseTo(-0.5, 5);
+  });
+
+  it('extracts Float32 samples from native float32 arrays or base64 fallback', () => {
+    const fromArray = extractFloat32Samples({
+      pcmFloat32: [0.25, -0.5],
+      fileUri: '',
+      lastEmittedSize: 0,
+      position: 0,
+      deltaSize: 4,
+      totalSize: 4,
+      mimeType: 'audio/wav',
+      streamUuid: 'u1',
+    });
+    expect(fromArray).toBeInstanceOf(Float32Array);
+    expect(fromArray?.[0]).toBeCloseTo(0.25, 5);
+
+    const silent = computeAudioLevel(new Float32Array(4800));
+    expect(silent.rms).toBe(0);
+    expect(silent.normalized).toBe(0);
+
+    const loud = computeAudioLevel(new Float32Array(4800).fill(0.5));
+    expect(loud.rms).toBeCloseTo(0.5, 4);
+    expect(loud.dbfs).toBeCloseTo(-6.02, 1);
+    expect(loud.normalized).toBeGreaterThan(0.8);
+  });
+});
+
+describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
+  it(
+    'computes RTF accurately and falls back execution provider to cpu when needed',
+    async () => {
+    expect(computeRtf(60, 300)).toBeCloseTo(0.2, 5);
+    expect(computeRtf(50, 0)).toBe(0);
+
+    const descriptor = buildModelDescriptors().lite;
+    const providerAttempts: string[][] = [];
+
+    class FakeTensor {
+      type: string;
+      data: unknown;
+      dims: readonly number[];
+      constructor(type: string, data: unknown, dims: readonly number[]) {
+        this.type = type;
+        this.data = data;
+        this.dims = dims;
+      }
+    }
+
+    const fakeOrt: OrtModule = {
+      Tensor: FakeTensor as unknown as OrtModule['Tensor'],
+      InferenceSession: {
+        async create(_model, options) {
+          const eps = ((options as { executionProviders?: string[] })?.executionProviders) ?? [];
+          providerAttempts.push(eps);
+          if (eps.includes('xnnpack')) {
+            throw new Error('XNNPACK unavailable in mock');
+          }
+          return {
+            async run() {
+              const out: Record<string, { type: string; data: unknown; dims: readonly number[] }> = {};
+              const vocab = descriptor.manifest.tokens.length + 1;
+              const frames = 8;
+              const lp = new Float32Array(frames * vocab).fill(-10);
+              for (let t = 0; t < frames; t++) {
+                lp[t * vocab] = -0.01; // blank token dominates on silence
+              }
+              out.log_probs = { type: 'float32', data: lp, dims: [frames, vocab] };
+              for (const s of descriptor.manifest.states) {
+                const n = s.shape.reduce((a, b) => a * b, 1);
+                out[`new_${s.name}`] = {
+                  type: s.dtype,
+                  data: new Float32Array(n),
+                  dims: s.shape,
+                };
+              }
+              return out;
+            },
+            async release() {},
+          };
+        },
+      },
+    };
+
+    let fakeClock = 1000;
+    const adapter = new OnnxRuntimeNativeAdapter({
+      loadOrtModule: async () => fakeOrt,
+      nowMs: () => fakeClock,
+    });
+
+    const info = await adapter.initialize({
+      modelPath: '/tmp/model.onnx',
+      descriptor,
+      sha256: descriptor.sha256,
+      providers: ['xnnpack', 'cpu'],
+    });
+
+    expect(providerAttempts).toEqual([['xnnpack', 'cpu'], ['cpu']]);
+    expect(info.fallbacks).toHaveLength(1);
+    expect(info.backend).toContain('cpu');
+
+    const session = adapter.startFreeRecitation();
+    const events: string[] = [];
+    session.subscribe((ev) => events.push(ev.type));
+    expect(events[0]).toBe('capabilities');
+
+    // Push 300ms (4800 samples @ 16kHz), simulate 45ms inference -> 0.15x RTF.
+    const originalPush = session.pushAudio.bind(session);
+    fakeClock = 1000;
+    const chunkPromise = originalPush(new Float32Array(4800), 16000);
+    fakeClock = 1045;
+    const pushResult = await chunkPromise;
+
+    expect(pushResult.audioDurationMs).toBe(300);
+    expect(pushResult.inferenceTimeMs).toBe(45);
+    expect(pushResult.chunkRtf).toBeCloseTo(0.15, 5);
+    expect(session.now()).toBe(300);
+
+    await session.end();
+    session.dispose();
+    await adapter.dispose();
+  },
+  20000
+  );
+});

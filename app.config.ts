@@ -1,0 +1,51 @@
+import { ExpoConfig, ConfigContext } from 'expo/config';
+
+export default ({ config }: ConfigContext): ExpoConfig => ({
+  ...config,
+  name: 'Ratil',
+  slug: 'ratil',
+  version: '0.1.0',
+  orientation: 'portrait',
+  icon: './assets/icon.png',
+  userInterfaceStyle: 'dark',
+  ios: {
+    supportsTablet: true,
+    bundleIdentifier: 'com.ratil.app',
+    infoPlist: {
+      NSMicrophoneUsageDescription:
+        'Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.',
+    },
+  },
+  android: {
+    package: 'com.ratil.app',
+    adaptiveIcon: {
+      backgroundColor: '#0B0F14',
+      foregroundImage: './assets/android-icon-foreground.png',
+      backgroundImage: './assets/android-icon-background.png',
+      monochromeImage: './assets/android-icon-monochrome.png',
+    },
+    predictiveBackGestureEnabled: false,
+  },
+  plugins: [
+    'expo-dev-client',
+    [
+      '@siteed/audio-studio',
+      {
+        enableBackgroundAudio: false,
+        enableNotifications: false,
+        enablePhoneStateHandling: true,
+        enableDeviceDetection: false,
+        iosBackgroundModes: {
+          useAudio: false,
+          useProcessing: false,
+        },
+        iosConfig: {
+          microphonePermission:
+            'Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.',
+        },
+      },
+    ],
+    'onnxruntime-react-native',
+    './plugins/withOnnxRuntimeFix',
+  ],
+});
