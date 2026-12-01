@@ -56,7 +56,7 @@ export interface MicrophonePermissionState {
 
 const DEFAULT_CONFIG: AudioCaptureConfig = {
   sampleRate: 16000,
-  chunkDurationMs: 300, // 4,800 samples per chunk at 16 kHz
+  chunkDurationMs: 250, // 4,000 samples per chunk at 16 kHz (true 250 ms live streaming)
   keepAwake: true,
 };
 
@@ -197,7 +197,7 @@ export class AudioCaptureService {
     const config: AudioCaptureConfig = { ...DEFAULT_CONFIG, ...overrides };
     this.sequence = 0;
 
-    this.audioSub = emitter.addListener<AudioEventPayload>('AudioData', async (payload) => {
+    this.audioSub = emitter.addListener<AudioEventPayload>('AudioData', (payload) => {
       try {
         if (payload.deltaSize === 0 && !payload.pcmFloat32 && !payload.encoded) {
           return;

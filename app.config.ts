@@ -5,6 +5,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Ratil',
   slug: 'ratil',
   version: '0.1.0',
+  extra: {
+    eas: {
+      projectId: '85bbc1a7-c530-47f7-8280-e4369aa98244',
+    },
+  },
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',

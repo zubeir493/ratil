@@ -13,6 +13,7 @@
     "postinstall": "patch-package"
   },
   "dependencies": {
+    "@expo/vector-icons": "^15.1.1",
     "@siteed/audio-studio": "^3.2.2",
     "@tilawa/core": "1.0.0-rc.1",
     "expo": "~58.1.0",
@@ -20,11 +21,15 @@
     "expo-dev-client": "~58.0.22",
     "expo-device": "~58.0.5",
     "expo-file-system": "~58.0.15",
+    "expo-font": "~58.0.12",
+    "expo-haptics": "~58.0.8",
     "expo-keep-awake": "~58.0.4",
     "expo-status-bar": "~58.0.5",
+    "lucide-react-native": "^1.85.0",
     "onnxruntime-react-native": "^1.24.3",
     "react": "19.3.0",
-    "react-native": "0.88.1"
+    "react-native": "0.88.1",
+    "react-native-svg": "15.16.0"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",

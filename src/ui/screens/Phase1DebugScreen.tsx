@@ -29,6 +29,7 @@ import {
   type ModelTierId,
 } from '@/engine/ModelManager';
 import {
+  LIVE_CONFIRM_POLICY,
   OnnxRuntimeNativeAdapter,
   type EnginePerformanceMetrics,
   type RecitationEngineAdapter,
@@ -271,7 +272,7 @@ export function Phase1DebugScreen() {
     }
 
     try {
-      const session = engineAdapterRef.current!.startFreeRecitation();
+      const session = engineAdapterRef.current!.startFreeRecitation(LIVE_CONFIRM_POLICY);
       sessionRef.current = session;
       setEventLog([]);
       setLatestPosition(null);

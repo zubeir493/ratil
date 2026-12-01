@@ -88,6 +88,12 @@ export interface RecitationEngineAdapter {
   dispose(): Promise<void>;
 }
 
+export const LIVE_CONFIRM_POLICY: SessionPolicy = {
+  confirm: { after: 'next-word' },
+  minConfidence: 0.6,
+  countSelfCorrections: false,
+};
+
 export function computeRtf(inferenceTimeMs: number, audioDurationMs: number): number {
   if (audioDurationMs <= 0 || !Number.isFinite(inferenceTimeMs)) {
     return 0;
@@ -349,7 +355,12 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
     if (!this.engine) {
       throw new Error('RecitationEngineAdapter is not initialized. Call initialize() first.');
     }
-    const raw = this.engine.startMemorization(passage, policy);
+    const resolvedPolicy: SessionPolicy = {
+      ...LIVE_CONFIRM_POLICY,
+      ...policy,
+      confirm: policy?.confirm ?? LIVE_CONFIRM_POLICY.confirm,
+    };
+    const raw = this.engine.startMemorization(passage, resolvedPolicy);
     const wrapped = new TilawaSessionWrapper(
       raw,
       this.info?.backend ?? 'onnxruntime-react-native',

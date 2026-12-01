@@ -1,0 +1,146 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AlertCircle, X } from 'lucide-react-native';
+import type { CheckerEvent } from '@tilawa/core';
+import { BUNDLED_FONTS } from '@/data/QcfFontManager';
+import { getArabicTextForLocation } from '@/data/mushafRepository';
+import type { ThemePalette } from '@/ui/theme';
+
+export interface MistakeToastProps {
+  theme: ThemePalette;
+  mistake: CheckerEvent | null;
+  topOffset: number;
+  onDismiss: (id: string) => void;
+}
+
+const ERROR_LABELS: Record<string, string> = {
+  wrong_word: 'Wrong Word',
+  omitted_word: 'Missed Word',
+  added_word: 'Extra Word',
+  skipped_passage: 'Skipped Ayah',
+};
+
+export function MistakeToast({
+  theme,
+  mistake,
+  topOffset,
+  onDismiss,
+}: MistakeToastProps) {
+  if (!mistake) {
+    return null;
+  }
+
+  const label = ERROR_LABELS[mistake.errorClass] ?? 'Correction';
+  const lookup = getArabicTextForLocation(mistake.location);
+  const locLabel = `${lookup?.surahName ?? `Surah ${mistake.location.surah}`} ${mistake.location.ayah}:${mistake.location.word}`;
+
+  return (
+    <View style={[styles.wrap, { top: topOffset }]} pointerEvents="box-none">
+      <View
+        style={[
+          styles.pill,
+          {
+            backgroundColor: theme.surface,
+            borderColor: theme.errorConfirmed,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.iconCircle,
+            { backgroundColor: theme.errorConfirmedSoft },
+          ]}
+        >
+          <AlertCircle size={16} strokeWidth={1.5} color={theme.errorConfirmed} />
+        </View>
+
+        <View style={styles.metaCol}>
+          <Text numberOfLines={1} style={[styles.errorKind, { color: theme.errorConfirmed }]}>
+            {label}
+          </Text>
+          <Text numberOfLines={1} style={[styles.locText, { color: theme.textMuted }]}>
+            {locLabel}
+          </Text>
+        </View>
+
+        {lookup?.arabic ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.arabicWord,
+              {
+                fontFamily: BUNDLED_FONTS.UthmanicHafs,
+                color: theme.textPrimary,
+              },
+            ]}
+          >
+            {lookup.arabic}
+          </Text>
+        ) : null}
+
+        <Pressable
+          onPress={() => onDismiss(mistake.id)}
+          hitSlop={10}
+          style={styles.dismissBtn}
+        >
+          <X size={15} strokeWidth={1.5} color={theme.textMuted} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 40,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    maxWidth: 420,
+    width: '100%',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingVertical: 7,
+    paddingLeft: 9,
+    paddingRight: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  iconCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metaCol: {
+    flex: 1,
+    gap: 1,
+  },
+  errorKind: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  locText: {
+    fontSize: 11,
+  },
+  arabicWord: {
+    fontSize: 21,
+    lineHeight: 30,
+    paddingHorizontal: 6,
+    includeFontPadding: false,
+  },
+  dismissBtn: {
+    padding: 4,
+  },
+});

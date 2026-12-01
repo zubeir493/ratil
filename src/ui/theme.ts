@@ -1,4 +1,4 @@
-export type MushafThemeId = 'midnight' | 'parchment' | 'light';
+export type MushafThemeId = 'parchment' | 'midnight' | 'light';
 
 export interface ThemePalette {
   id: MushafThemeId;
@@ -8,64 +8,80 @@ export interface ThemePalette {
   border: string;
   textPrimary: string;
   textMuted: string;
+  /** Muted warm bronze accent (Surah title, Juz/Part label, medallions, chrome icons). */
   accent: string;
+  /** Secondary lighter warm gold highlight. */
+  accentGold: string;
   accentSoft: string;
   lockedHighlight: string;
+  /** Subtle crimson for confirmed mistakes (#C83E3B). */
   errorConfirmed: string;
+  errorConfirmedSoft: string;
   errorResolved: string;
   hesitation: string;
   manualMark: string;
+  /** Floating mic FAB icon tint when sitting on accent fill. */
+  onAccent: string;
 }
 
 export const THEMES: Record<MushafThemeId, ThemePalette> = {
+  parchment: {
+    id: 'parchment',
+    background: '#FCF9F2',
+    surface: '#F6F0E3',
+    surfaceElevated: '#EDE4D1',
+    border: '#DFD2B8',
+    textPrimary: '#1E1B18',
+    textMuted: '#6D6255',
+    accent: '#9E7B4F',
+    accentGold: '#B58E5A',
+    accentSoft: 'rgba(158, 123, 79, 0.13)',
+    lockedHighlight: 'rgba(181, 142, 90, 0.18)',
+    errorConfirmed: '#C83E3B',
+    errorConfirmedSoft: 'rgba(200, 62, 59, 0.12)',
+    errorResolved: '#B58E5A',
+    hesitation: '#B58E5A',
+    manualMark: '#4A6FA5',
+    onAccent: '#FCF9F2',
+  },
   midnight: {
     id: 'midnight',
     background: '#0B0F14',
-    surface: '#131A22',
-    surfaceElevated: '#1A232E',
-    border: '#253140',
-    textPrimary: '#F1F5F9',
-    textMuted: '#94A3B8',
-    accent: '#10B981',
-    accentSoft: 'rgba(16, 185, 129, 0.16)',
-    lockedHighlight: 'rgba(16, 185, 129, 0.22)',
-    errorConfirmed: '#EF4444',
-    errorResolved: '#F59E0B',
-    hesitation: '#EAB308',
-    manualMark: '#3B82F6',
-  },
-  parchment: {
-    id: 'parchment',
-    background: '#FAF6EE',
-    surface: '#F2EBD9',
-    surfaceElevated: '#EAE0C8',
-    border: '#DDD1B4',
-    textPrimary: '#1C1917',
-    textMuted: '#57534E',
-    accent: '#0F766E',
-    accentSoft: 'rgba(15, 118, 110, 0.14)',
-    lockedHighlight: 'rgba(16, 185, 129, 0.22)',
-    errorConfirmed: '#EF4444',
-    errorResolved: '#F59E0B',
-    hesitation: '#EAB308',
-    manualMark: '#3B82F6',
+    surface: '#141920',
+    surfaceElevated: '#1C222B',
+    border: '#2B323D',
+    textPrimary: '#F1EFEA',
+    textMuted: '#9B9488',
+    accent: '#B58E5A',
+    accentGold: '#C8A572',
+    accentSoft: 'rgba(181, 142, 90, 0.16)',
+    lockedHighlight: 'rgba(181, 142, 90, 0.22)',
+    errorConfirmed: '#C83E3B',
+    errorConfirmedSoft: 'rgba(200, 62, 59, 0.18)',
+    errorResolved: '#C8A572',
+    hesitation: '#B58E5A',
+    manualMark: '#6B8EC2',
+    onAccent: '#0B0F14',
   },
   light: {
     id: 'light',
     background: '#FFFFFF',
-    surface: '#F4F6F8',
-    surfaceElevated: '#EAECEF',
-    border: '#D7DDE4',
-    textPrimary: '#0F172A',
-    textMuted: '#475569',
-    accent: '#0F766E',
-    accentSoft: 'rgba(15, 118, 110, 0.14)',
-    lockedHighlight: 'rgba(16, 185, 129, 0.22)',
-    errorConfirmed: '#EF4444',
-    errorResolved: '#F59E0B',
-    hesitation: '#EAB308',
-    manualMark: '#3B82F6',
+    surface: '#F7F5F0',
+    surfaceElevated: '#EDE9E0',
+    border: '#DFD8C8',
+    textPrimary: '#1E1B18',
+    textMuted: '#6D6255',
+    accent: '#9E7B4F',
+    accentGold: '#B58E5A',
+    accentSoft: 'rgba(158, 123, 79, 0.12)',
+    lockedHighlight: 'rgba(181, 142, 90, 0.18)',
+    errorConfirmed: '#C83E3B',
+    errorConfirmedSoft: 'rgba(200, 62, 59, 0.12)',
+    errorResolved: '#B58E5A',
+    hesitation: '#B58E5A',
+    manualMark: '#4A6FA5',
+    onAccent: '#FFFFFF',
   },
 };
 
-export const DEFAULT_THEME = THEMES.midnight;
+export const DEFAULT_THEME = THEMES.parchment;
