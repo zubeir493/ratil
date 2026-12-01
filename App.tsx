@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { loadBundledMushafFonts } from '@/data/QcfFontManager';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
 import { Phase1DebugScreen } from '@/ui/screens/Phase1DebugScreen';
 import { DEFAULT_THEME } from '@/ui/theme';
 
 export default function App() {
+  return (
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <ReaderApp />
+    </SafeAreaProvider>
+  );
+}
+
+function ReaderApp() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
@@ -33,7 +42,7 @@ export default function App() {
       <View style={[styles.splash, { backgroundColor: DEFAULT_THEME.background }]}>
         <ActivityIndicator color={DEFAULT_THEME.accent} size="large" />
         <Text style={[styles.splashText, { color: DEFAULT_THEME.textMuted }]}>
-          Loading Madani Mushaf typography...
+          Opening the Mushaf…
         </Text>
         <StatusBar style="dark" />
       </View>

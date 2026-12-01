@@ -1,430 +1,174 @@
-import React from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
-import { X } from 'lucide-react-native';
+﻿import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Check, ChevronDown, Cpu } from 'lucide-react-native';
+import Svg, { Path } from 'react-native-svg';
 import type { TilawaModelInfo } from '@tilawa/core';
-import type {
-  LocalModelState,
-  ModelDownloadProgress,
-  ModelTierId,
-} from '@/engine/ModelManager';
-import type { MushafThemeId, ThemePalette } from '@/ui/theme';
+import type { LocalModelState, ModelDownloadProgress, ModelTierId } from '@/engine/ModelManager';
+import decorations from '@/data/mushafDecoration.json';
+import { MUSHAF_THEME_OPTIONS, THEMES, type MushafThemeId, type ThemePalette } from '@/ui/theme';
+import { ReaderSheet } from './ReaderSheet';
 
-export interface SettingsSheetProps {
+interface SettingsSheetProps {
   visible: boolean;
   theme: ThemePalette;
   themeId: MushafThemeId;
-  qcfFontsEnabled: boolean;
-  cachedQcfPages: number;
   selectedTier: ModelTierId;
   recommendedTier: ModelTierId;
   modelState: LocalModelState | null;
   downloadProgress: ModelDownloadProgress | null;
   isPreparingModel: boolean;
+  listening: boolean;
   engineInfo: TilawaModelInfo | null;
   engineError: string | null;
   onClose: () => void;
   onSelectTheme: (id: MushafThemeId) => void;
-  onToggleQcfFonts: (enabled: boolean) => void;
-  onClearQcfFonts: () => void;
   onSelectTier: (tier: ModelTierId) => void;
   onDownloadAndInit: () => void;
   onDeleteModel: () => void;
   onOpenPhase1Diagnostics: () => void;
 }
 
-const THEME_OPTIONS: { id: MushafThemeId; label: string; swatch: string }[] = [
-  { id: 'parchment', label: 'Ivory', swatch: '#FCF9F2' },
-  { id: 'midnight', label: 'Midnight', swatch: '#0B0F14' },
-  { id: 'light', label: 'White', swatch: '#FFFFFF' },
-];
-
 export function SettingsSheet({
-  visible,
-  theme,
-  themeId,
-  qcfFontsEnabled,
-  cachedQcfPages,
-  selectedTier,
-  recommendedTier,
-  modelState,
-  downloadProgress,
-  isPreparingModel,
-  engineInfo,
-  engineError,
-  onClose,
-  onSelectTheme,
-  onToggleQcfFonts,
-  onClearQcfFonts,
-  onSelectTier,
-  onDownloadAndInit,
-  onDeleteModel,
-  onOpenPhase1Diagnostics,
+  visible, theme, themeId, selectedTier, recommendedTier, modelState, downloadProgress,
+  isPreparingModel, listening, engineInfo, engineError, onClose, onSelectTheme, onSelectTier,
+  onDownloadAndInit, onDeleteModel, onOpenPhase1Diagnostics,
 }: SettingsSheetProps) {
-  return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <View style={styles.header}>
-            <Text style={[styles.title, { color: theme.textPrimary }]}>
-              Reader & Offline Engine
-            </Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <X size={20} strokeWidth={1.5} color={theme.textMuted} />
-            </Pressable>
-          </View>
+  const [showEngine, setShowEngine] = useState(false);
+  useEffect(() => {
+    if (visible) setShowEngine(Boolean(engineError));
+  }, [engineError, visible]);
 
-          <ScrollView contentContainerStyle={styles.scrollContent}>
-            <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>
-              MUSHAF THEME
-            </Text>
-            <View style={styles.themeRow}>
-              {THEME_OPTIONS.map((opt) => {
-                const active = opt.id === themeId;
+  const [basmalaPath, basmalaViewBox] = decorations.basmala;
+  const status = engineInfo ? 'Ready to recite' :
+    modelState?.status === 'verified' ? 'Downloaded' : 'Download required';
+  const modelActionsDisabled = isPreparingModel || listening;
+
+  return (
+    <ReaderSheet visible={visible} title="Reader settings" theme={theme} onClose={onClose}>
+      <ScrollView bounces={false} contentContainerStyle={styles.content}>
+        <Text style={[styles.section, { color: theme.textPrimary }]}>Mushaf palette</Text>
+        <View style={styles.options}>
+          {MUSHAF_THEME_OPTIONS.map(({ id, label }) => {
+            const palette = THEMES[id];
+            const selected = id === themeId;
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => onSelectTheme(id)}
+                style={[styles.palette, {
+                  borderColor: selected ? theme.accent : theme.border,
+                  backgroundColor: selected ? theme.accentSoft : theme.surface,
+                }]}
+              >
+                <View style={[styles.paper, { backgroundColor: palette.background, borderColor: palette.border }]}>
+                  <Svg width="82%" height={28} viewBox={basmalaViewBox}>
+                    <Path d={basmalaPath} fill={palette.textPrimary} />
+                  </Svg>
+                </View>
+                <View style={styles.paletteFoot}>
+                  <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>{label}</Text>
+                  {selected && <Check size={15} strokeWidth={2.3} color={theme.accent} />}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showEngine }}
+          onPress={() => setShowEngine((open) => !open)}
+          style={[styles.engineRow, { borderTopColor: theme.border }]}
+        >
+          <View style={[styles.engineIcon, { backgroundColor: theme.accentSoft }]}>
+            <Cpu size={21} strokeWidth={1.65} color={theme.accent} />
+          </View>
+          <View style={styles.fill}>
+            <Text style={[styles.section, { color: theme.textPrimary }]}>Offline recitation</Text>
+            <Text style={[styles.detail, { color: theme.textMuted }]}>{status}</Text>
+          </View>
+          <ChevronDown
+            size={19}
+            color={theme.textMuted}
+            style={{ transform: [{ rotate: showEngine ? '180deg' : '0deg' }] }}
+          />
+        </Pressable>
+
+        {showEngine && (
+          <View style={styles.engine}>
+            <View style={styles.options}>
+              {(['lite', 'full'] as const).map((tier) => {
+                const selected = tier === selectedTier;
                 return (
                   <Pressable
-                    key={opt.id}
-                    onPress={() => onSelectTheme(opt.id)}
-                    style={[
-                      styles.themeChip,
-                      {
-                        backgroundColor: theme.surfaceElevated,
-                        borderColor: active ? theme.accent : theme.border,
-                      },
-                    ]}
+                    key={tier}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected, disabled: modelActionsDisabled }}
+                    disabled={modelActionsDisabled}
+                    onPress={() => onSelectTier(tier)}
+                    style={[styles.tier, {
+                      backgroundColor: selected ? theme.accentSoft : theme.background,
+                      borderColor: selected ? theme.accent : theme.border,
+                    }]}
                   >
-                    <View
-                      style={[
-                        styles.swatch,
-                        { backgroundColor: opt.swatch, borderColor: theme.border },
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        styles.themeLabel,
-                        { color: active ? theme.accent : theme.textPrimary },
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
+                    <Text style={[styles.label, { color: theme.textPrimary }]}>{tier === 'lite' ? 'Lite · 25 MB' : 'Full · 68 MB'}</Text>
+                    {tier === recommendedTier && <Text style={[styles.detail, { color: theme.textMuted }]}>Recommended</Text>}
                   </Pressable>
                 );
               })}
             </View>
-
-            <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>
-              MADANI QCF V2 SCRIPT FONTS
-            </Text>
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-              ]}
-            >
-              <View style={styles.rowBetween}>
-                <View style={styles.flexText}>
-                  <Text style={[styles.cardHeading, { color: theme.textPrimary }]}>
-                    KFGQPC QCF V2 Per-Page Glyphs
-                  </Text>
-                  <Text style={[styles.cardSub, { color: theme.textMuted }]}>
-                    Caches exact page fonts ({cachedQcfPages}/604 cached). Falls back cleanly to
-                    bundled Uthmanic Hafs offline.
-                  </Text>
-                </View>
-                <Switch
-                  value={qcfFontsEnabled}
-                  onValueChange={onToggleQcfFonts}
-                  trackColor={{ false: theme.border, true: theme.accent }}
-                />
+            {downloadProgress?.phase === 'downloading' && isPreparingModel && (
+              <View style={[styles.track, { backgroundColor: theme.surfaceElevated }]}>
+                <View style={{ backgroundColor: theme.accent, height: 4, width: `${downloadProgress.fraction * 100}%` }} />
               </View>
-              {cachedQcfPages > 0 && (
-                <Pressable
-                  onPress={onClearQcfFonts}
-                  style={[styles.secondaryBtn, { borderColor: theme.border }]}
-                >
-                  <Text style={[styles.secondaryText, { color: theme.textMuted }]}>
-                    Clear Cached Page Fonts
+            )}
+            {engineError && <Text style={[styles.detail, { color: theme.errorConfirmed }]}>{engineError}</Text>}
+            <View style={styles.options}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={modelActionsDisabled}
+                onPress={onDownloadAndInit}
+                style={[styles.primary, { backgroundColor: theme.accent }]}
+              >
+                {isPreparingModel ? <ActivityIndicator color={theme.onAccent} /> : (
+                  <Text style={[styles.label, { color: theme.onAccent }]}>
+                    {modelState?.status === 'verified' ? (engineInfo ? 'Reload model' : 'Load model') : 'Download model'}
                   </Text>
-                </Pressable>
-              )}
-            </View>
-
-            <Text style={[styles.sectionTitle, { color: theme.textMuted }]}>
-              TILAWA ON-DEVICE AI MODEL
-            </Text>
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-              ]}
-            >
-              <View style={styles.tierRow}>
-                {(['lite', 'full'] as ModelTierId[]).map((tier) => {
-                  const active = selectedTier === tier;
-                  return (
-                    <Pressable
-                      key={tier}
-                      disabled={isPreparingModel}
-                      onPress={() => onSelectTier(tier)}
-                      style={[
-                        styles.tierBtn,
-                        {
-                          borderColor: active ? theme.accent : theme.border,
-                          backgroundColor: active ? theme.accentSoft : theme.surface,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.tierTitle,
-                          { color: active ? theme.accent : theme.textPrimary },
-                        ]}
-                      >
-                        {tier === 'lite' ? 'Lite · 25 MB' : 'Full · 68 MB'}
-                      </Text>
-                      <Text style={[styles.cardSub, { color: theme.textMuted }]}>
-                        {tier === recommendedTier ? 'Recommended' : 'Optional'}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.cardSub, { color: theme.textMuted }]}>
-                Status: {modelState?.status ?? 'checking'} ·{' '}
-                {engineInfo ? `Active (${engineInfo.backend})` : 'Engine idle'}
-              </Text>
-
-              {downloadProgress?.phase === 'downloading' && (
-                <View style={[styles.progressTrack, { backgroundColor: theme.surface }]}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      {
-                        backgroundColor: theme.accent,
-                        width: `${Math.round(downloadProgress.fraction * 100)}%`,
-                      },
-                    ]}
-                  />
-                </View>
-              )}
-
-              {engineError && (
-                <Text style={[styles.cardSub, { color: theme.errorConfirmed }]}>
-                  {engineError}
-                </Text>
-              )}
-
-              <View style={styles.btnRow}>
-                <Pressable
-                  disabled={isPreparingModel}
-                  onPress={onDownloadAndInit}
-                  style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
-                >
-                  {isPreparingModel ? (
-                    <ActivityIndicator color={theme.onAccent} size="small" />
-                  ) : (
-                    <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
-                      {modelState?.status === 'verified'
-                        ? engineInfo
-                          ? 'Reload Engine'
-                          : 'Load Engine'
-                        : 'Download & Initialize'}
-                    </Text>
-                  )}
-                </Pressable>
-
-                {modelState && modelState.status !== 'missing' && (
-                  <Pressable
-                    disabled={isPreparingModel}
-                    onPress={onDeleteModel}
-                    style={[styles.secondaryBtn, { borderColor: theme.border }]}
-                  >
-                    <Text style={[styles.secondaryText, { color: theme.errorConfirmed }]}>
-                      Delete
-                    </Text>
-                  </Pressable>
                 )}
-              </View>
+              </Pressable>
+              {modelState && modelState.status !== 'missing' && (
+                <Pressable accessibilityRole="button" disabled={modelActionsDisabled} onPress={onDeleteModel} style={styles.secondary}>
+                  <Text style={[styles.label, { color: theme.errorConfirmed }]}>Delete</Text>
+                </Pressable>
+              )}
             </View>
-
-            <Pressable
-              onPress={onOpenPhase1Diagnostics}
-              style={[
-                styles.secondaryBtn,
-                { borderColor: theme.border, backgroundColor: theme.surfaceElevated },
-              ]}
-            >
-              <Text style={[styles.secondaryText, { color: theme.textPrimary }]}>
-                Open Phase 1 Engine & RTF Diagnostics
-              </Text>
+            <Pressable accessibilityRole="button" onPress={onOpenPhase1Diagnostics} style={styles.secondary}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Engine diagnostics</Text>
             </Pressable>
-
-            <Text style={[styles.disclaimer, { color: theme.textMuted }]}>
-              100% on-device recognition. Tilawa V1 checks wrong, omitted, added words,
-              and skipped passages; tajweed/makharij grading and fast hadr/children&apos;s
-              voices are not supported in V1.
-            </Text>
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+          </View>
+        )}
+      </ScrollView>
+    </ReaderSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '84%',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 24,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  title: {
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  scrollContent: {
-    gap: 12,
-    paddingBottom: 24,
-  },
-  sectionTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    marginTop: 4,
-  },
-  themeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  themeChip: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: 1.5,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  swatch: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  themeLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  card: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-    gap: 10,
-  },
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  flexText: {
-    flex: 1,
-    gap: 2,
-  },
-  cardHeading: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  cardSub: {
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  tierRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  tierBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 8,
-    gap: 2,
-  },
-  tierTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  progressTrack: {
-    height: 5,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
-  btnRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  primaryBtn: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    color: '#0B0F14',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  secondaryBtn: {
-    height: 38,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  disclaimer: {
-    fontSize: 11,
-    lineHeight: 16,
-    textAlign: 'center',
-    paddingHorizontal: 8,
-  },
+  content: { gap: 10, paddingBottom: 3 },
+  section: { fontSize: 15, fontWeight: '700' },
+  options: { flexDirection: 'row', gap: 8 },
+  palette: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 15, padding: 5, gap: 5 },
+  paper: { height: 55, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  paletteFoot: { minHeight: 24, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  label: { fontSize: 13, fontWeight: '700' },
+  engineRow: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 7, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  engineIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
+  fill: { flex: 1, gap: 3 },
+  detail: { fontSize: 12, lineHeight: 17 },
+  engine: { gap: 10 },
+  tier: { flex: 1, padding: 10, borderRadius: 13, borderWidth: 1, minHeight: 52, justifyContent: 'center', gap: 3 },
+  track: { height: 4, borderRadius: 4, overflow: 'hidden' },
+  primary: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  secondary: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
 });

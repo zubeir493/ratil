@@ -156,22 +156,24 @@ export function hideEntirePage(state: AutoRevealState): AutoRevealState {
 export function toggleAyahOverride(
   state: AutoRevealState,
   ayahKey: string,
-  pageData: MushafPageData
+  pageData: MushafPageData,
+  reveal: { blindMode: boolean; micRevealedWordCount: number }
 ): AutoRevealState {
-  const currentOverride = state.ayahOverrides[ayahKey];
+  if ((!reveal.blindMode && !state.active) || state.page !== pageData.page) return state;
+
   const bound = pageData.ayahWordBounds.find((b) => b.ayahKey === ayahKey);
-  const currentlyVisibleByCursor = bound
-    ? bound.endWordIdx < state.revealedWordCount
-    : false;
-  const currentlyVisible =
-    currentOverride !== undefined ? currentOverride : currentlyVisibleByCursor;
+  if (!bound) return state;
+  const words = pageData.recitableTokens.slice(bound.startWordIdx, bound.endWordIdx + 1);
+  const fullyVisible = words.every((word) => isWordVisibleInMask({
+    pageWordIndex: word.pageWordIndex, wordId: word.id, ayahKey, autoReveal: state, ...reveal,
+  }));
+  const peekingWordIds = { ...state.peekingWordIds };
+  for (const word of words) delete peekingWordIds[word.id];
 
   return {
     ...state,
-    ayahOverrides: {
-      ...state.ayahOverrides,
-      [ayahKey]: !currentlyVisible,
-    },
+    peekingWordIds,
+    ayahOverrides: { ...state.ayahOverrides, [ayahKey]: !fullyVisible },
   };
 }
 

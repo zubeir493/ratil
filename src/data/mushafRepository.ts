@@ -1,5 +1,5 @@
 import type { WordRef } from '@tilawa/core';
-import rawPagesJson from './mushaf-qpc2.json';
+import rawPagesJson from './mushaf-qpc4.json';
 import rawMetaJson from './quran-meta.json';
 
 export const TOTAL_MUSHAF_PAGES = 604;
@@ -41,9 +41,9 @@ export interface MushafWordToken {
   /** Optional inclusive end word index when one Mushaf token spans 2 Tilawa words. */
   wordEnd?: number;
   text: string;
-  qpcV2: string;
-  endMarker?: string;
-  endMarkerQpcV2?: string;
+  glyphs: string;
+  /** Advance in thousandths of an em in this page's V4 font. */
+  advance: number;
   isMarkerOnly?: boolean;
   /** 0-based order of recitable words within the page (-1 for marker-only tokens). */
   pageWordIndex: number;
@@ -53,18 +53,17 @@ export interface MushafSurahHeaderLine {
   lineNumber: number;
   type: 'surah-header';
   surah: number;
-  text: string;
 }
 
 export interface MushafBasmalaLine {
   lineNumber: number;
   type: 'basmala';
-  qpcV2: string;
 }
 
 export interface MushafTextLine {
   lineNumber: number;
   type: 'text';
+  centered: boolean;
   tokens: MushafWordToken[];
 }
 
@@ -93,16 +92,13 @@ interface CompactToken {
   we?: number;
   txt: string;
   q: string;
-  en?: string;
-  mq?: string;
+  u: number;
 }
 
 interface CompactLine {
   n: number;
-  t: 'h' | 'b' | 'x';
+  t: 'h' | 'b' | 'x' | 'c';
   s?: number;
-  txt?: string;
-  q?: string;
   w?: CompactToken[];
 }
 
@@ -167,7 +163,7 @@ export function getPageForAyah(surah: number, ayah: number): number {
     ayahPageIndexCache = new Map<string, number>();
     for (const page of rawPages) {
       for (const line of page.l) {
-        if (line.t === 'x' && line.w) {
+        if (line.w) {
           for (const tok of line.w) {
             const key = ayahCoordKey(tok.s, tok.a);
             if (!ayahPageIndexCache.has(key)) {
@@ -247,14 +243,12 @@ export function getMushafPage(pageNumber: number): MushafPageData {
         lineNumber: line.n,
         type: 'surah-header',
         surah: line.s ?? 1,
-        text: line.txt ?? '',
       };
     }
     if (line.t === 'b') {
       return {
         lineNumber: line.n,
         type: 'basmala',
-        qpcV2: line.q ?? 'ﭑﭒﭓ',
       };
     }
 
@@ -271,7 +265,8 @@ export function getMushafPage(pageNumber: number): MushafPageData {
           ayah: tok.a,
           word: 0,
           text: tok.txt,
-          qpcV2: tok.q,
+          glyphs: tok.q,
+          advance: tok.u,
           isMarkerOnly: true,
           pageWordIndex: -1,
         };
@@ -286,9 +281,8 @@ export function getMushafPage(pageNumber: number): MushafPageData {
         word: wIdx,
         ...(tok.we !== undefined && { wordEnd: tok.we }),
         text: tok.txt,
-        qpcV2: tok.q,
-        ...(tok.en !== undefined && { endMarker: tok.en }),
-        ...(tok.mq !== undefined && { endMarkerQpcV2: tok.mq }),
+        glyphs: tok.q,
+        advance: tok.u,
         pageWordIndex,
       };
       recitableTokens.push(token);
@@ -314,6 +308,7 @@ export function getMushafPage(pageNumber: number): MushafPageData {
     return {
       lineNumber: line.n,
       type: 'text',
+      centered: line.t === 'c',
       tokens,
     };
   });

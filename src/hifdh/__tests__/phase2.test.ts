@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { loadReferenceIndex, type CheckerEvent } from '@tilawa/core';
 import refV2 from '../../../node_modules/@tilawa/core/assets/ref-v2.json';
 import {
   TOTAL_MUSHAF_PAGES,
@@ -13,7 +14,8 @@ import {
   matchesWordRef,
   type MushafWordToken,
 } from '@/data/mushafRepository';
-import { LIVE_CONFIRM_POLICY } from '@/engine/RecitationEngineAdapter';
+import { getCheckerHighlightWords, LIVE_CONFIRM_POLICY } from '@/engine/RecitationEngineAdapter';
+import { measureMushaf } from '@/ui/components/mushafGeometry';
 import {
   AYAH_INTERVAL_MAX_MS,
   AYAH_INTERVAL_MIN_MS,
@@ -34,6 +36,28 @@ import {
 interface RefV2File {
   ayahs: { s: number; a: number; w: string[] }[];
 }
+
+it('highlights the exact skipped span across ayahs and keeps single-word mistakes local', () => {
+  const reference = loadReferenceIndex(refV2);
+  const affected = reference.words.slice(3, 7);
+  const first = affected[0]!;
+  const last = affected[affected.length - 1]!;
+  const location = { surah: first.surah, ayah: first.ayah, word: first.word };
+  const event: CheckerEvent = {
+    type: 'checker',
+    v: 1,
+    id: 'skip',
+    state: 'confirmed',
+    timeMs: 1000,
+    confidence: 0.9,
+    errorClass: 'skipped_passage',
+    location,
+    expected: reference.phonemes.slice(first.start, last.end),
+  };
+  expect(getCheckerHighlightWords(event)).toEqual(affected);
+  expect(getCheckerHighlightWords({ ...event, errorClass: 'wrong_word' })).toEqual([location]);
+  expect(getCheckerHighlightWords({ ...event, expected: undefined })).toEqual([location]);
+});
 
 describe('Phase 2: 604-page Madani Mushaf repository & Tilawa coordinate parity', () => {
   it('loads all 604 pages with 8-line opening spreads and 15-line standard pages', () => {
@@ -56,7 +80,7 @@ describe('Phase 2: 604-page Madani Mushaf repository & Tilawa coordinate parity'
     for (let p = 1; p <= TOTAL_MUSHAF_PAGES; p++) {
       const page = getMushafPage(p);
       for (const token of page.recitableTokens) {
-        expect(token.isMarkerOnly).toBeFalsy();
+        if (token.isMarkerOnly) throw new Error(`Verse marker in recitation sequence on page ${p}`);
         const key = ayahCoordKey(token.surah, token.ayah);
         let list = tokensByAyah.get(key);
         if (!list) {
@@ -74,44 +98,40 @@ describe('Phase 2: 604-page Madani Mushaf repository & Tilawa coordinate parity'
     for (const refAyah of refAyahs) {
       const key = ayahCoordKey(refAyah.s, refAyah.a);
       const mushafTokens = tokensByAyah.get(key);
-      expect(mushafTokens, `Missing Mushaf tokens for ayah ${key}`).toBeDefined();
+      if (!mushafTokens) throw new Error(`Missing Mushaf tokens for ayah ${key}`);
 
       for (let w = 1; w <= refAyah.w.length; w++) {
         totalRefWords++;
-        const matched = mushafTokens!.some((tok) =>
+        const matched = mushafTokens.some((tok) =>
           matchesWordRef(tok, { surah: refAyah.s, ayah: refAyah.a, word: w })
         );
-        expect(
-          matched,
-          `Missing Tilawa word coordinate ${refAyah.s}:${refAyah.a}:${w}`
-        ).toBe(true);
+        if (!matched) throw new Error(`Missing Tilawa word coordinate ${key}:${w}`);
       }
     }
 
     expect(totalRefWords).toBe(77433);
   });
 
-  it('handles merged two-word QPC tokens via matchesWordRef spans', () => {
-    const joinedCases: { surah: number; ayah: number; w1: number; w2: number }[] = [
+  it('maps V4 split words separately and retains the remaining joined span', () => {
+    const splitCases = [
       { surah: 2, ayah: 181, w1: 3, w2: 4 },
       { surah: 8, ayah: 6, w1: 4, w2: 5 },
       { surah: 13, ayah: 37, w1: 8, w2: 9 },
-      { surah: 37, ayah: 130, w1: 3, w2: 4 },
     ];
 
-    for (const c of joinedCases) {
-      const pageNum = getPageForWord({ surah: c.surah, ayah: c.ayah, word: c.w1 });
-      const page = getMushafPage(pageNum);
-      const token = page.recitableTokens.find((tok) =>
-        matchesWordRef(tok, { surah: c.surah, ayah: c.ayah, word: c.w1 })
-      );
-      expect(token).toBeDefined();
-      expect(token!.word).toBe(c.w1);
-      expect(token!.wordEnd).toBe(c.w2);
-      expect(
-        matchesWordRef(token!, { surah: c.surah, ayah: c.ayah, word: c.w2 })
-      ).toBe(true);
+    for (const { surah, ayah, w1, w2 } of splitCases) {
+      const first = { surah, ayah, word: w1 };
+      const second = { surah, ayah, word: w2 };
+      const tokens = getMushafPage(getPageForWord(first)).recitableTokens;
+      expect(tokens.find((token) => matchesWordRef(token, first))?.word).toBe(w1);
+      expect(tokens.find((token) => matchesWordRef(token, second))?.word).toBe(w2);
     }
+
+    const lastWord = { surah: 37, ayah: 130, word: 4 };
+    const joined = getMushafPage(getPageForWord(lastWord)).recitableTokens
+      .find((token) => matchesWordRef(token, lastWord));
+    expect(joined?.word).toBe(3);
+    expect(joined?.wordEnd).toBe(4);
   });
 
   it('resolves Surah, Juz, and Ayah page jumps cleanly', () => {
@@ -119,6 +139,28 @@ describe('Phase 2: 604-page Madani Mushaf repository & Tilawa coordinate parity'
     expect(getPageForAyah(2, 1)).toBe(2);
     expect(getPageForAyah(2, 255)).toBe(42);
     expect(getPageForAyah(114, 1)).toBe(604);
+    expect(getPageForAyah(80, 41)).toBe(586);
+    expect(getSurahList().find((surah) => surah.id === 80)?.endPage).toBe(586);
+  });
+
+  it('fits every V4 word and verse marker into its row on phones and tablets', () => {
+    const sizes = [{ width: 320, height: 430 }, { width: 390, height: 660 }, { width: 820, height: 980 }];
+    for (let page = 1; page <= TOTAL_MUSHAF_PAGES; page++) {
+      const data = getMushafPage(page);
+      for (const { width, height } of sizes) {
+        const layout = measureMushaf(data, width, height);
+        const ids = new Set<string>();
+        for (const word of layout.words) {
+          if (
+            ids.has(word.token.id) || !word.token.glyphs || word.width <= 0 ||
+            word.left < layout.left - 0.01 ||
+            word.left + word.width > layout.left + layout.lineWidth + 0.01 ||
+            word.top < -0.01 || word.top + layout.rowHeight > height + 0.01
+          ) throw new Error(`Invalid placement for ${word.token.id} on page ${page} at width ${width}`);
+          ids.add(word.token.id);
+        }
+      }
+    }
   });
 });
 
@@ -168,7 +210,9 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     state = revealEntirePage(state, page1);
     expect(state.revealedWordCount).toBe(page1.recitableTokens.length);
 
-    state = toggleAyahOverride(state, page1.ayahKeys[0]!, page1);
+    state = toggleAyahOverride(state, page1.ayahKeys[0]!, page1, {
+      blindMode: false, micRevealedWordCount: 0,
+    });
     expect(state.ayahOverrides[page1.ayahKeys[0]!]).toBe(false);
 
     state = hideEntirePage(state);
@@ -235,7 +279,9 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     ).toBe(true);
 
     // Ayah override exposes words in that ayah
-    state = toggleAyahOverride(state, secondAyahKey, page1);
+    state = toggleAyahOverride(state, secondAyahKey, page1, {
+      blindMode: true, micRevealedWordCount: 0,
+    });
     expect(
       isWordVisibleInMask({
         pageWordIndex: secondAyahWord.pageWordIndex,
@@ -260,6 +306,28 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     ).toBe(true);
   });
 
+  it('ignores ayah markers during reading and toggles only that ayah during recall', () => {
+    const page = getMushafPage(1);
+    const [first, second] = page.ayahWordBounds;
+    const peeked = page.recitableTokens[first!.startWordIdx]!;
+    const anotherPeek = page.recitableTokens[second!.startWordIdx]!;
+    const initial = {
+      ...createInitialAutoRevealState(page),
+      peekingWordIds: { [peeked.id]: true as const, [anotherPeek.id]: true as const },
+    };
+    const micRevealedWordCount = first!.endWordIdx + 1;
+    expect(toggleAyahOverride(initial, first!.ayahKey, page, {
+      blindMode: false, micRevealedWordCount,
+    })).toBe(initial);
+
+    const recall = { blindMode: true, micRevealedWordCount };
+    const hidden = toggleAyahOverride(initial, first!.ayahKey, page, recall);
+    expect(hidden.ayahOverrides).toEqual({ [first!.ayahKey]: false });
+    expect(hidden.peekingWordIds).toEqual({ [anotherPeek.id]: true });
+    const shown = toggleAyahOverride(hidden, first!.ayahKey, page, recall);
+    expect(shown.ayahOverrides).toEqual({ [first!.ayahKey]: true });
+  });
+
   it('resolves Uthmanic Arabic words cleanly from WordRef locations and configures fast confirmation', () => {
     const fatihaWord = getArabicTextForLocation({ surah: 1, ayah: 1, word: 1 });
     expect(fatihaWord).toEqual({
@@ -268,10 +336,9 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
       page: 1,
     });
 
-    // Joined two-word QPC token resolves to the Arabic compound phrase
-    const joinedWord = getArabicTextForLocation({ surah: 2, ayah: 181, word: 4 });
-    expect(joinedWord?.arabic).toBe('بَعْدَ مَا');
-    expect(joinedWord?.page).toBe(getPageForAyah(2, 181));
+    const splitWord = getArabicTextForLocation({ surah: 2, ayah: 181, word: 4 });
+    expect(splitWord?.arabic).toBe('مَا');
+    expect(splitWord?.page).toBe(getPageForAyah(2, 181));
 
     // Leading Rub el Hizb symbol ۞ is stripped cleanly from the Arabic mistake word
     const kahfWord = getArabicTextForLocation({ surah: 18, ayah: 99, word: 1 });

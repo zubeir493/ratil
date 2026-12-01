@@ -1,30 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Animated,
-  FlatList,
-  Platform,
-  Pressable,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
+import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import {
-  BookOpen,
-  ChevronDown,
-  Clock,
-  Eye,
-  EyeOff,
-  Settings,
-} from 'lucide-react-native';
+import { ChevronDown, ListTree, RotateCw, SlidersHorizontal } from 'lucide-react-native';
 import type {
   CheckerEvent,
   EngineEvent,
-  PositionEvent,
   TilawaModelInfo,
   WordRef,
 } from '@tilawa/core';
@@ -39,13 +22,6 @@ import {
   type MushafWordToken,
 } from '@/data/mushafRepository';
 import {
-  clearCachedQcfFonts,
-  ensurePageQcfFont,
-  getCachedQcfFontStats,
-  isPageQcfFontLoaded,
-  qcfFontFamilyForPage,
-} from '@/data/QcfFontManager';
-import {
   AudioCaptureService,
   type AudioLevelSample,
 } from '@/engine/AudioCaptureService';
@@ -58,8 +34,8 @@ import {
 } from '@/engine/ModelManager';
 import {
   LIVE_CONFIRM_POLICY,
+  getCheckerHighlightWords,
   OnnxRuntimeNativeAdapter,
-  type EnginePerformanceMetrics,
   type RecitationEngineAdapter,
   type RecitationSessionHandle,
 } from '@/engine/RecitationEngineAdapter';
@@ -78,17 +54,17 @@ import {
   type AutoRevealState,
   type RevealUnit,
 } from '@/hifdh/autoRevealController';
-import { AutoRevealBar } from '@/ui/components/AutoRevealBar';
-import { FloatingMicDock } from '@/ui/components/FloatingMicDock';
+import { PracticeSheet } from '@/ui/components/PracticeSheet';
+import { ReaderDock } from '@/ui/components/ReaderDock';
 import { JumpSheet } from '@/ui/components/JumpSheet';
 import { MistakeToast } from '@/ui/components/MistakeToast';
 import { MushafPage } from '@/ui/components/MushafPage';
+import { MushafPager } from '@/ui/components/MushafPager';
 import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
 import { SettingsSheet } from '@/ui/components/SettingsSheet';
 import type { WordErrorTone } from '@/ui/components/WordToken';
-import { THEMES, type MushafThemeId } from '@/ui/theme';
+import { DEFAULT_THEME, THEMES, type MushafThemeId } from '@/ui/theme';
 
-const ALL_PAGE_NUMBERS = Array.from({ length: TOTAL_MUSHAF_PAGES }, (_, i) => i + 1);
 const KEEP_AWAKE_TAG = 'ratil-mushaf-reader';
 const MISTAKE_TOAST_TTL_MS = 4500;
 
@@ -97,21 +73,27 @@ export interface MushafScreenProps {
 }
 
 export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
-  const [themeId, setThemeId] = useState<MushafThemeId>('parchment');
+  const insets = useSafeAreaInsets();
+  const [themeId, setThemeId] = useState<MushafThemeId>(() => {
+    try {
+      const saved = new File(Paths.document, 'mushaf-palette.txt').textSync();
+      if (saved === 'p3' || saved === 'sepia' || saved === 'black') return saved;
+    } catch {
+      // The first launch has no saved palette.
+    }
+    return DEFAULT_THEME.id;
+  });
   const theme = THEMES[themeId];
 
   const [activePage, setActivePage] = useState(1);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
-  const [chromeVisible, setChromeVisible] = useState(false);
   const [blindMode, setBlindMode] = useState(false);
   const [recitationMode, setRecitationMode] = useState<RecitationMode>('memorize');
 
-  const [qcfFontsEnabled, setQcfFontsEnabled] = useState(true);
-  const [loadedQcfPages, setLoadedQcfPages] = useState<Record<number, true>>({});
-  const [cachedQcfPages, setCachedQcfPages] = useState(0);
-
-  const [jumpOpen, setJumpOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [panel, setPanel] = useState<'contents' | 'settings' | 'practice' | null>(null);
+  const [destination, setDestination] = useState<number | null>(null);
+  const [pageError, setPageError] = useState<number | null>(null);
+  const [retry, setRetry] = useState<{ page: number; count: number } | null>(null);
 
   const recommendedTier = useMemo(() => getRecommendedModelTier(), []);
   const [selectedTier, setSelectedTier] = useState<ModelTierId>('lite');
@@ -123,15 +105,27 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const [engineError, setEngineError] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
+  const [startingMic, setStartingMic] = useState(false);
   const [audioLevel, setAudioLevel] = useState<AudioLevelSample>({
     rms: 0,
     dbfs: -60,
     normalized: 0,
   });
   const [lockedWord, setLockedWord] = useState<WordRef | null>(null);
-  const [micRevealedWordCount, setMicRevealedWordCount] = useState(0);
-  const [metrics, setMetrics] = useState<EnginePerformanceMetrics | null>(null);
-  const [wordErrors, setWordErrors] = useState<Record<string, WordErrorTone>>({});
+  const [micProgress, setMicProgress] = useState<Record<number, number>>({});
+  const [mistakeHighlights, setMistakeHighlights] = useState<Record<string, {
+    keys: string[];
+    tone: 'confirmed' | 'resolved';
+  }>>({});
+  const wordErrors = useMemo(() => {
+    const errors: Record<string, WordErrorTone> = {};
+    for (const { keys, tone } of Object.values(mistakeHighlights)) {
+      for (const key of keys) {
+        if (errors[key] !== 'confirmed') errors[key] = tone;
+      }
+    }
+    return errors;
+  }, [mistakeHighlights]);
   const [bookmarkedWords, setBookmarkedWords] = useState<Record<string, true>>({});
   const [activeToastMistake, setActiveToastMistake] = useState<CheckerEvent | null>(null);
 
@@ -140,28 +134,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     createInitialAutoRevealState(getMushafPage(1))
   );
 
-  const chromeOpacity = useRef(new Animated.Value(0)).current;
   const activePageRef = useRef(activePage);
-  const recitationModeRef = useRef(recitationMode);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    activePageRef.current = activePage;
-  }, [activePage]);
-
-  useEffect(() => {
-    recitationModeRef.current = recitationMode;
-  }, [recitationMode]);
-
-  useEffect(() => {
-    Animated.timing(chromeOpacity, {
-      toValue: chromeVisible ? 1 : 0,
-      duration: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [chromeOpacity, chromeVisible]);
-
-  const listRef = useRef<FlatList<number>>(null);
   const peekTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const modelManagerRef = useRef<ModelManager | null>(null);
   if (!modelManagerRef.current) modelManagerRef.current = new ModelManager();
@@ -170,15 +145,14 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const engineAdapterRef = useRef<RecitationEngineAdapter | null>(null);
   if (!engineAdapterRef.current) engineAdapterRef.current = new OnnxRuntimeNativeAdapter();
   const sessionRef = useRef<RecitationSessionHandle | null>(null);
+  const startingMicRef = useRef(false);
   const unmountedRef = useRef(false);
 
-  const refreshModelAndFontStats = useCallback(async (tier: ModelTierId) => {
+  const refreshModelState = useCallback(async (tier: ModelTierId) => {
     try {
       const state = await modelManagerRef.current!.getModelState(tier);
-      const fontStats = getCachedQcfFontStats();
       if (!unmountedRef.current) {
         setModelState(state);
-        setCachedQcfPages(fontStats.cachedPages);
       }
     } catch {
       // Non-fatal metadata refresh
@@ -187,7 +161,6 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   useEffect(() => {
     unmountedRef.current = false;
-    void refreshModelAndFontStats(selectedTier);
     const timers = peekTimersRef.current;
     return () => {
       unmountedRef.current = true;
@@ -203,41 +176,11 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       void engineAdapterRef.current?.dispose();
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
     };
-  }, [refreshModelAndFontStats, selectedTier]);
+  }, []);
 
-  // Keep autoReveal synchronized when user turns to a new Mushaf page.
   useEffect(() => {
-    setAutoReveal((prev) => ({
-      ...createInitialAutoRevealState(activePageData, {
-        unit: prev.unit,
-        wordIntervalMs: prev.wordIntervalMs,
-        ayahIntervalMs: prev.ayahIntervalMs,
-      }),
-      active: prev.active,
-      playing: false,
-    }));
-    setMicRevealedWordCount(0);
-  }, [activePageData]);
-
-  // Load QCF V2 font for active + adjacent pages when enabled.
-  useEffect(() => {
-    if (!qcfFontsEnabled) return;
-    const candidates = [activePage, activePage - 1, activePage + 1].filter(
-      (p) => p >= 1 && p <= TOTAL_MUSHAF_PAGES
-    );
-    for (const p of candidates) {
-      if (isPageQcfFontLoaded(p)) {
-        setLoadedQcfPages((prev) => (prev[p] ? prev : { ...prev, [p]: true }));
-        continue;
-      }
-      void ensurePageQcfFont(p).then((loadedFamily) => {
-        if (loadedFamily && !unmountedRef.current) {
-          setLoadedQcfPages((prev) => ({ ...prev, [p]: true }));
-          setCachedQcfPages(getCachedQcfFontStats().cachedPages);
-        }
-      });
-    }
-  }, [activePage, qcfFontsEnabled]);
+    void refreshModelState(selectedTier);
+  }, [refreshModelState, selectedTier]);
 
   // Auto-Reveal timed interval ticker (works 100% mic-free).
   useEffect(() => {
@@ -258,25 +201,30 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     autoReveal.wordIntervalMs,
   ]);
 
-  const jumpToPage = useCallback((page: number, animated = false) => {
-    const clamped = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, page));
-    activePageRef.current = clamped;
-    setActivePage(clamped);
-    listRef.current?.scrollToIndex({ index: clamped - 1, animated });
+  const requestPage = useCallback((page: number) => {
+    if (page === activePageRef.current || page < 1 || page > TOTAL_MUSHAF_PAGES) return;
+    setPageError(null);
+    setDestination(page);
   }, []);
 
-  const handleScrollEnd = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (canvasSize.width <= 0) return;
-      const idx = Math.round(e.nativeEvent.contentOffset.x / canvasSize.width);
-      const nextPage = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, idx + 1));
-      if (nextPage !== activePageRef.current) {
-        activePageRef.current = nextPage;
-        setActivePage(nextPage);
-      }
-    },
-    [canvasSize.width]
-  );
+  const commitPage = useCallback((page: number) => {
+    activePageRef.current = page;
+    setActivePage(page);
+    setDestination((pending) => pending === page ? null : pending);
+    setAutoReveal((previous) => ({
+      ...createInitialAutoRevealState(getMushafPage(page), {
+        unit: previous.unit,
+        wordIntervalMs: previous.wordIntervalMs,
+        ayahIntervalMs: previous.ayahIntervalMs,
+      }),
+      active: previous.active,
+    }));
+  }, []);
+
+  const failPage = useCallback((page: number) => {
+    setDestination((pending) => pending === page ? null : pending);
+    setPageError(page);
+  }, []);
 
   const ensureEngineReady = useCallback(async (): Promise<boolean> => {
     if (engineAdapterRef.current!.isReady) {
@@ -294,7 +242,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           if (!unmountedRef.current) setDownloadProgress(p);
         },
       });
-      await refreshModelAndFontStats(selectedTier);
+      await refreshModelState(selectedTier);
       const info = await engineAdapterRef.current!.initialize({
         modelPath: ensured.localPath,
         descriptor: ensured.descriptor,
@@ -314,7 +262,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         setIsPreparingModel(false);
       }
     }
-  }, [isPreparingModel, refreshModelAndFontStats, selectedTier]);
+  }, [isPreparingModel, refreshModelState, selectedTier]);
 
   const showLiveMistakeToast = useCallback((chk: CheckerEvent) => {
     if (toastTimerRef.current) {
@@ -334,67 +282,60 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       if (unmountedRef.current) return;
 
       if (event.type === 'position') {
-        const pos = event as PositionEvent;
-        if (pos.state === 'locked' && pos.observed[0]) {
-          const w = pos.observed[0].word;
-          setLockedWord(w);
-          const targetPage = getPageForWord(w);
-          const pageChanged = targetPage !== activePageRef.current;
+        const word = event.observed[0]?.word;
+        if (event.state !== 'locked' || !word) return;
 
-          if (pageChanged && recitationModeRef.current === 'free') {
-            jumpToPage(targetPage, true);
-          }
+        const targetPage = getPageForWord(word);
+        const matched = getMushafPage(targetPage).recitableTokens.find((token) => matchesWordRef(token, word));
+        if (!matched) return;
 
-          if (!pageChanged || recitationModeRef.current === 'free') {
-            const pageData = getMushafPage(targetPage);
-            const matched = pageData.recitableTokens.find((t) => matchesWordRef(t, w));
-            if (matched) {
-              setMicRevealedWordCount((prev) =>
-                Math.max(prev, matched.pageWordIndex + 1)
-              );
-            }
-          }
-        }
+        setLockedWord(word);
+        const count = matched.pageWordIndex + 1;
+        setMicProgress((previous) => (previous[targetPage] ?? 0) >= count
+          ? previous
+          : { ...previous, [targetPage]: count }
+        );
+        requestPage(targetPage);
         return;
       }
 
       if (event.type === 'checker') {
-        const chk = event as CheckerEvent;
-        const key = wordCoordKey(
-          chk.location.surah,
-          chk.location.ayah,
-          chk.location.word
+        if (event.state !== 'confirmed' && event.state !== 'resolved') return;
+        const tone = event.state;
+        const keys = getCheckerHighlightWords(event).map(({ surah, ayah, word }) =>
+          wordCoordKey(surah, ayah, word)
         );
-
-        if (chk.state === 'confirmed') {
+        setMistakeHighlights((previous) => ({
+          ...previous,
+          [event.id]: { keys: tone === 'resolved' ? previous[event.id]?.keys ?? keys : keys, tone },
+        }));
+        if (tone === 'confirmed') {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
             () => {}
           );
-          setWordErrors((prev) => ({ ...prev, [key]: 'confirmed' }));
-          showLiveMistakeToast(chk);
-        } else if (chk.state === 'resolved') {
-          setWordErrors((prev) => ({ ...prev, [key]: 'resolved' }));
+          showLiveMistakeToast(event);
         }
       }
     },
-    [jumpToPage, showLiveMistakeToast]
+    [requestPage, showLiveMistakeToast]
   );
 
   const handleStartListening = useCallback(async () => {
-    if (isListening || isPreparingModel) return;
+    if (isListening || isPreparingModel || startingMicRef.current) return;
+    startingMicRef.current = true;
+    setStartingMic(true);
     setEngineError(null);
 
-    const ready = await ensureEngineReady();
-    if (!ready) {
-      setSettingsOpen(true);
-      return;
-    }
-
     try {
-      setWordErrors({});
+      const ready = await ensureEngineReady();
+      if (!ready) {
+        setPanel('settings');
+        return;
+      }
+      setMistakeHighlights({});
       setActiveToastMistake(null);
       setLockedWord(null);
-      setMicRevealedWordCount(0);
+      setMicProgress({});
 
       const passage =
         recitationMode === 'memorize' ? activePageData.primaryPassage : null;
@@ -404,7 +345,6 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           : engineAdapterRef.current!.startFreeRecitation(LIVE_CONFIRM_POLICY);
 
       sessionRef.current = session;
-      setMetrics(session.getMetrics());
       session.subscribe(handleEngineEvent);
 
       await activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
@@ -419,11 +359,6 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
             if (!active || active.state !== 'active') return;
             void active
               .pushAudio(chunk.samples, chunk.sampleRate)
-              .then(() => {
-                if (!unmountedRef.current && sessionRef.current === active) {
-                  setMetrics(active.getMetrics());
-                }
-              })
               .catch((err) => {
                 if (!unmountedRef.current) {
                   setEngineError(err instanceof Error ? err.message : String(err));
@@ -439,7 +374,6 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
       if (!unmountedRef.current) {
         setIsListening(true);
-        setChromeVisible(false);
       }
     } catch (err) {
       sessionRef.current?.dispose();
@@ -447,7 +381,10 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       await audioServiceRef.current?.stop();
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
       setEngineError(err instanceof Error ? err.message : String(err));
-      setSettingsOpen(true);
+      setPanel('settings');
+    } finally {
+      startingMicRef.current = false;
+      if (!unmountedRef.current) setStartingMic(false);
     }
   }, [
     activePageData.primaryPassage,
@@ -466,7 +403,6 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       const active = sessionRef.current;
       if (active) {
         await active.end();
-        setMetrics(active.getMetrics());
         active.dispose();
         sessionRef.current = null;
       }
@@ -513,348 +449,254 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const handlePressAyahMarker = useCallback(
     (surah: number, ayah: number) => {
-      const aKey = `${surah}:${ayah}`;
-      if (!blindMode && !autoReveal.active) {
-        setBlindMode(true);
-      }
-      setAutoReveal((prev) => toggleAyahOverride(prev, aKey, activePageData));
+      setAutoReveal((prev) => toggleAyahOverride(prev, `${surah}:${ayah}`, activePageData, {
+        blindMode,
+        micRevealedWordCount: micProgress[activePageData.page] ?? 0,
+      }));
     },
-    [activePageData, autoReveal.active, blindMode]
+    [activePageData, blindMode, micProgress]
   );
+
+  const closePanel = useCallback(() => setPanel(null), []);
+  const warmReveal = useMemo(() => {
+    const states = new Map<number, AutoRevealState>();
+    for (const page of [activePage - 1, activePage + 1, destination]) {
+      if (page === null || page < 1 || page > TOTAL_MUSHAF_PAGES) continue;
+      states.set(page, {
+        ...createInitialAutoRevealState(getMushafPage(page)),
+        active: autoReveal.active,
+      });
+    }
+    return states;
+  }, [activePage, autoReveal.active, destination]);
+
+  const lockedPage = lockedWord ? getPageForWord(lockedWord) : null;
+  const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => (
+    <MushafPage
+      pageData={getMushafPage(page)}
+      isCurrent={page === activePage}
+      width={canvasSize.width}
+      height={canvasSize.height}
+      theme={theme}
+      blindMode={blindMode}
+      autoReveal={warmReveal.get(page) ?? autoReveal}
+      activeLockedWord={lockedPage === page ? lockedWord : null}
+      micRevealedWordCount={micProgress[page] ?? 0}
+      wordErrors={wordErrors}
+      bookmarkedWords={bookmarkedWords}
+      onPaint={onPaint}
+      onPeekWord={handlePeekWord}
+      onDoubleTapWord={handleDoubleTapWord}
+      onPressAyahMarker={handlePressAyahMarker}
+    />
+  ), [
+    activePage, canvasSize.width, canvasSize.height, theme, blindMode, warmReveal, autoReveal, lockedPage,
+    lockedWord, micProgress, wordErrors, bookmarkedWords, handlePeekWord, handleDoubleTapWord, handlePressAyahMarker,
+  ]);
 
   const pageMeta = getPageMeta(activePage);
   const activeSurah = getSurahMeta(pageMeta.surahs[0] ?? 1);
-  const topInset =
-    Platform.OS === 'ios' ? 48 : Math.max(24, (StatusBar.currentHeight ?? 24) + 4);
-  const bottomInset = Platform.OS === 'ios' ? 22 : 12;
+  const openingPage = destination !== null && Math.abs(destination - activePage) > 1;
+  const masked = blindMode || autoReveal.active;
+
+  const selectPalette = (id: MushafThemeId) => {
+    setThemeId(id);
+    try {
+      new File(Paths.document, 'mushaf-palette.txt').write(id);
+    } catch {
+      // The active palette can still be used if local storage is unavailable.
+    }
+  };
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }]}>
-      <StatusBar
-        barStyle={themeId === 'midnight' ? 'light-content' : 'dark-content'}
-      />
+    <View style={[styles.root, {
+      backgroundColor: theme.background,
+      paddingLeft: insets.left, paddingRight: insets.right,
+    }]}>
+      <StatusBar barStyle={themeId === 'black' ? 'light-content' : 'dark-content'} />
 
-      {/* Full-bleed 604-Page RTL Swipeable Mushaf Canvas */}
+      <View style={[styles.header, { paddingTop: insets.top, borderBottomColor: theme.border }]}>
+        <View style={styles.headerRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${activeSurah?.nameSimple ?? 'Mushaf'}, page ${activePage}. Open contents`}
+            accessibilityActions={[
+              ...(activePage < TOTAL_MUSHAF_PAGES ? [{ name: 'next', label: 'Next page' }] : []),
+              ...(activePage > 1 ? [{ name: 'previous', label: 'Previous page' }] : []),
+            ]}
+            onAccessibilityAction={({ nativeEvent }) => {
+              if (nativeEvent.actionName === 'next') requestPage(activePage + 1);
+              if (nativeEvent.actionName === 'previous') requestPage(activePage - 1);
+            }}
+            onPress={() => setPanel('contents')}
+            style={({ pressed }) => [styles.contents, pressed && { opacity: 0.7 }]}
+          >
+            <View style={[styles.contentsIcon, { backgroundColor: theme.accentSoft }]}>
+              <ListTree size={21} strokeWidth={1.7} color={theme.accent} />
+            </View>
+            <View style={styles.location}>
+              <View style={styles.titleRow}>
+                <Text numberOfLines={1} style={[styles.surah, { color: theme.textPrimary }]}>
+                  {activeSurah?.nameSimple ?? 'Mushaf'}
+                </Text>
+                <ChevronDown size={15} strokeWidth={1.8} color={theme.textMuted} />
+              </View>
+              <Text accessibilityLiveRegion="polite" style={[styles.detail, { color: theme.textMuted }]} numberOfLines={1}>
+                {openingPage ? `Opening page ${destination}…` : `Juz ${pageMeta.juz}  ·  Page ${activePage}`}
+              </Text>
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Reader settings"
+            onPress={() => setPanel('settings')}
+            style={({ pressed }) => [
+              styles.settingsButton,
+              { backgroundColor: pressed ? theme.accentSoft : theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <SlidersHorizontal size={20} strokeWidth={1.7} color={theme.textPrimary} />
+          </Pressable>
+        </View>
+      </View>
+
       <View
         style={styles.canvas}
-        onLayout={(e) => {
-          const { width, height } = e.nativeEvent.layout;
+        onLayout={({ nativeEvent: { layout: { width, height } } }) => {
           if (width > 0 && height > 0) {
-            setCanvasSize((prev) =>
-              prev.width === width && prev.height === height ? prev : { width, height }
+            setCanvasSize((previous) =>
+              previous.width === width && previous.height === height ? previous : { width, height }
             );
           }
         }}
       >
         {canvasSize.width > 0 && canvasSize.height > 0 && (
-          <FlatList
-            ref={listRef}
-            data={ALL_PAGE_NUMBERS}
-            keyExtractor={(p) => String(p)}
-            horizontal
-            inverted
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            initialScrollIndex={activePage - 1}
-            getItemLayout={(_, index) => ({
-              length: canvasSize.width,
-              offset: canvasSize.width * index,
-              index,
-            })}
-            windowSize={5}
-            initialNumToRender={3}
-            maxToRenderPerBatch={3}
-            removeClippedSubviews={Platform.OS === 'android'}
-            onMomentumScrollEnd={handleScrollEnd}
-            extraData={{
-              themeId,
-              blindMode,
-              autoReveal,
-              lockedWord,
-              micRevealedWordCount,
-              wordErrors,
-              bookmarkedWords,
-              loadedQcfPages,
-              qcfFontsEnabled,
-              topInset,
-              bottomInset,
-            }}
-            renderItem={({ item: pageNum }) => {
-              const pageData = getMushafPage(pageNum);
-              const isCurrent = pageNum === activePage;
-              const qcfFamily =
-                qcfFontsEnabled && loadedQcfPages[pageNum]
-                  ? qcfFontFamilyForPage(pageNum)
-                  : null;
-
-              return (
-                <MushafPage
-                  pageData={pageData}
-                  width={canvasSize.width}
-                  height={canvasSize.height}
-                  topInset={topInset}
-                  bottomInset={bottomInset}
-                  theme={theme}
-                  qcfFontFamily={qcfFamily}
-                  blindMode={blindMode}
-                  autoReveal={
-                    isCurrent
-                      ? autoReveal
-                      : createInitialAutoRevealState(pageData)
-                  }
-                  activeLockedWord={
-                    lockedWord && getPageForWord(lockedWord) === pageNum
-                      ? lockedWord
-                      : null
-                  }
-                  micRevealedWordCount={isCurrent ? micRevealedWordCount : 0}
-                  wordErrors={wordErrors}
-                  bookmarkedWords={bookmarkedWords}
-                  onTapCanvas={() => setChromeVisible((v) => !v)}
-                  onPeekWord={handlePeekWord}
-                  onDoubleTapWord={handleDoubleTapWord}
-                  onPressAyahMarker={handlePressAyahMarker}
-                />
-              );
-            }}
+          <MushafPager
+            page={activePage}
+            destination={destination}
+            retry={retry}
+            width={canvasSize.width}
+            height={canvasSize.height}
+            onRequestPage={requestPage}
+            onPageChange={commitPage}
+            onPageFailure={failPage}
+            backgroundColor={theme.background}
+            renderPage={renderPage}
           />
         )}
       </View>
 
-      {/* Auto-Hiding Top Overlay Bar (toggled by single tap on the page) */}
-      <Animated.View
-        pointerEvents={chromeVisible ? 'box-none' : 'none'}
-        style={[
-          styles.overlayTopWrap,
-          {
-            paddingTop: topInset,
-            backgroundColor: theme.surface,
-            borderBottomColor: theme.border,
-            opacity: chromeOpacity,
-            transform: [
-              {
-                translateY: chromeOpacity.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [-12, 0],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        <View style={styles.overlayTopRow}>
-          <Pressable
-            onPress={() => setJumpOpen(true)}
-            hitSlop={6}
-            style={styles.surahTrigger}
-          >
-            <BookOpen size={17} strokeWidth={1.5} color={theme.accent} />
-            <Text numberOfLines={1} style={[styles.surahTriggerText, { color: theme.textPrimary }]}>
-              {activeSurah ? `${activeSurah.nameSimple} · p.${activePage}` : `Page ${activePage}`}
-            </Text>
-            <ChevronDown size={15} strokeWidth={1.5} color={theme.accent} />
-          </Pressable>
-
-          <View style={styles.overlayActions}>
-            <Pressable
-              onPress={() =>
-                setRecitationMode((m) => (m === 'memorize' ? 'free' : 'memorize'))
-              }
-              hitSlop={6}
-              style={[
-                styles.modeChip,
-                {
-                  borderColor: theme.border,
-                  backgroundColor:
-                    recitationMode === 'memorize' ? theme.accentSoft : 'transparent',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.modeChipText,
-                  {
-                    color:
-                      recitationMode === 'memorize' ? theme.accent : theme.textMuted,
-                  },
-                ]}
-              >
-                {recitationMode === 'memorize' ? 'Memorize' : 'Free'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setBlindMode((b) => !b)}
-              hitSlop={8}
-              style={[
-                styles.iconAction,
-                blindMode && { backgroundColor: theme.accentSoft },
-              ]}
-              accessibilityLabel="Toggle Blind Mode"
-            >
-              {blindMode ? (
-                <EyeOff size={19} strokeWidth={1.5} color={theme.accent} />
-              ) : (
-                <Eye size={19} strokeWidth={1.5} color={theme.textPrimary} />
-              )}
-            </Pressable>
-
-            <Pressable
-              onPress={() =>
-                setAutoReveal((prev) => ({
-                  ...prev,
-                  active: !prev.active,
-                  playing: prev.active ? false : prev.playing,
-                }))
-              }
-              hitSlop={8}
-              style={[
-                styles.iconAction,
-                autoReveal.active && { backgroundColor: theme.accentSoft },
-              ]}
-              accessibilityLabel="Toggle Auto-Reveal timer"
-            >
-              <Clock
-                size={19}
-                strokeWidth={1.5}
-                color={autoReveal.active ? theme.accent : theme.textPrimary}
-              />
-            </Pressable>
-
-            <Pressable
-              onPress={() => setSettingsOpen(true)}
-              hitSlop={8}
-              style={styles.iconAction}
-              accessibilityLabel="Open settings"
-            >
-              <Settings size={19} strokeWidth={1.5} color={theme.textPrimary} />
-            </Pressable>
-          </View>
-        </View>
-      </Animated.View>
-
-      {/* Non-blocking Live Arabic Mistake Floating Pill */}
       <MistakeToast
         theme={theme}
         mistake={activeToastMistake}
-        topOffset={chromeVisible ? topInset + 54 : topInset + 8}
+        topOffset={insets.top + 72}
         onDismiss={(id) => {
-          if (toastTimerRef.current) {
-            clearTimeout(toastTimerRef.current);
-            toastTimerRef.current = null;
-          }
-          setActiveToastMistake((curr) => (curr?.id === id ? null : curr));
+          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = null;
+          setActiveToastMistake((current) => current?.id === id ? null : current);
         }}
       />
 
-      {isPreparingModel && downloadProgress && (
-        <View
-          style={[
-            styles.downloadBanner,
-            {
-              top: chromeVisible ? topInset + 56 : topInset + 10,
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-            },
-          ]}
+      {pageError !== null && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Retry opening page ${pageError}`}
+          onPress={() => {
+            setRetry((value) => ({ page: pageError, count: (value?.count ?? 0) + 1 }));
+            requestPage(pageError);
+          }}
+          style={[styles.notice, {
+            top: insets.top + 72, backgroundColor: theme.surface, borderColor: theme.border,
+          }]}
         >
-          <Text style={[styles.downloadText, { color: theme.textPrimary }]}>
+          <RotateCw size={16} color={theme.accent} />
+          <Text style={[styles.noticeText, { color: theme.textPrimary }]}>Retry page {pageError}</Text>
+        </Pressable>
+      )}
+
+      {isPreparingModel && downloadProgress && (
+        <View style={[styles.notice, {
+          top: insets.top + 72, backgroundColor: theme.surface, borderColor: theme.border,
+        }]}>
+          <Text accessibilityLiveRegion="polite" style={[styles.noticeText, { color: theme.textPrimary }]}>
             {downloadProgress.phase === 'downloading'
-              ? `Downloading Tilawa ${selectedTier} (${Math.round(downloadProgress.fraction * 100)}%)...`
-              : downloadProgress.phase === 'verifying'
-                ? 'Verifying SHA-256 checksum...'
-                : 'Warming up Quran tracker...'}
+              ? `Downloading recitation model · ${Math.round(downloadProgress.fraction * 100)}%`
+              : 'Preparing recitation model…'}
           </Text>
         </View>
       )}
 
-      {/* Floating Muhaffidh Auto-Reveal Bar (when enabled from overlay toolbar) */}
-      {autoReveal.active && !isListening && (
-        <View
-          style={[styles.floatingAutoRevealWrap, { bottom: bottomInset + 64 }]}
-          pointerEvents="box-none"
-        >
-          <AutoRevealBar
-            theme={theme}
-            state={autoReveal}
-            onTogglePlay={() =>
-              setAutoReveal((prev) => ({ ...prev, playing: !prev.playing }))
-            }
-            onReset={() => setAutoReveal((prev) => hideEntirePage(prev))}
-            onClose={() =>
-              setAutoReveal((prev) => ({ ...prev, active: false, playing: false }))
-            }
-            onStepNextAyah={() =>
-              setAutoReveal((prev) => stepRevealNextAyah(prev, activePageData))
-            }
-            onStepPrevAyah={() =>
-              setAutoReveal((prev) => stepHidePreviousAyah(prev, activePageData))
-            }
-            onRevealAllPage={() =>
-              setAutoReveal((prev) => revealEntirePage(prev, activePageData))
-            }
-            onHideAllPage={() => setAutoReveal((prev) => hideEntirePage(prev))}
-            onChangeUnit={(unit: RevealUnit) =>
-              setAutoReveal((prev) => ({ ...prev, unit }))
-            }
-            onChangeIntervalMs={(ms) =>
-              setAutoReveal((prev) =>
-                prev.unit === 'word'
-                  ? { ...prev, wordIntervalMs: clampWordIntervalMs(ms) }
-                  : { ...prev, ayahIntervalMs: clampAyahIntervalMs(ms) }
-              )
-            }
-          />
-        </View>
-      )}
-
-      {/* Single Compact Floating Mic Button / Live Waveform Pill */}
-      <FloatingMicDock
-        theme={theme}
-        bottomOffset={bottomInset + 6}
-        isListening={isListening}
-        isInitializingModel={isPreparingModel}
-        modelReady={Boolean(engineInfo)}
-        recitationMode={recitationMode}
-        audioLevel={audioLevel}
-        lockedWord={lockedWord}
-        cumulativeRtf={metrics?.cumulativeRtf ?? null}
-        onPressMic={handleStartListening}
-        onStopListening={handleStopListening}
-      />
+      <View style={[styles.footer, {
+        backgroundColor: theme.surface, borderTopColor: theme.border, paddingBottom: insets.bottom,
+      }]}>
+        <ReaderDock
+          theme={theme}
+          masked={masked}
+          practicing={autoReveal.active}
+          listening={isListening}
+          preparing={isPreparingModel || startingMic}
+          audioLevel={audioLevel.normalized}
+          onToggleRecall={() => {
+            setBlindMode(!masked);
+            setAutoReveal((previous) => ({ ...hideEntirePage(previous), active: false }));
+          }}
+          onPractice={() => setPanel('practice')}
+          onRecite={handleStartListening}
+          onStop={handleStopListening}
+        />
+      </View>
 
       <JumpSheet
-        visible={jumpOpen}
+        visible={panel === 'contents'}
         theme={theme}
         currentPage={activePage}
-        onClose={() => setJumpOpen(false)}
-        onJumpToPage={(p) => jumpToPage(p, false)}
+        onClose={closePanel}
+        onJumpToPage={requestPage}
+      />
+
+      <PracticeSheet
+        visible={panel === 'practice'}
+        theme={theme}
+        mode={recitationMode}
+        listening={isListening || startingMic}
+        state={autoReveal}
+        onClose={closePanel}
+        onChangeMode={setRecitationMode}
+        onToggleAutoReveal={(enabled) => {
+          setBlindMode(false);
+          setAutoReveal((previous) => ({ ...hideEntirePage(previous), active: enabled }));
+        }}
+        onTogglePlay={() => setAutoReveal((previous) => ({ ...previous, playing: !previous.playing }))}
+        onStepNextAyah={() => setAutoReveal((previous) => stepRevealNextAyah(previous, activePageData))}
+        onStepPrevAyah={() => setAutoReveal((previous) => stepHidePreviousAyah(previous, activePageData))}
+        onRevealAllPage={() => setAutoReveal((previous) => revealEntirePage(previous, activePageData))}
+        onHideAllPage={() => setAutoReveal(hideEntirePage)}
+        onChangeUnit={(unit: RevealUnit) => setAutoReveal((previous) => ({ ...previous, unit }))}
+        onChangeIntervalMs={(ms) => setAutoReveal((previous) =>
+          previous.unit === 'word'
+            ? { ...previous, wordIntervalMs: clampWordIntervalMs(ms) }
+            : { ...previous, ayahIntervalMs: clampAyahIntervalMs(ms) }
+        )}
       />
 
       <SettingsSheet
-        visible={settingsOpen}
+        visible={panel === 'settings'}
         theme={theme}
         themeId={themeId}
-        qcfFontsEnabled={qcfFontsEnabled}
-        cachedQcfPages={cachedQcfPages}
         selectedTier={selectedTier}
         recommendedTier={recommendedTier}
         modelState={modelState}
         downloadProgress={downloadProgress}
         isPreparingModel={isPreparingModel}
+        listening={isListening || startingMic}
         engineInfo={engineInfo}
         engineError={engineError}
-        onClose={() => setSettingsOpen(false)}
-        onSelectTheme={setThemeId}
-        onToggleQcfFonts={setQcfFontsEnabled}
-        onClearQcfFonts={() => {
-          clearCachedQcfFonts();
-          setLoadedQcfPages({});
-          setCachedQcfPages(0);
-        }}
-        onSelectTier={(t) => {
-          setSelectedTier(t);
+        onClose={closePanel}
+        onSelectTheme={selectPalette}
+        onSelectTier={(tier) => {
+          setSelectedTier(tier);
           setEngineInfo(null);
+          void engineAdapterRef.current!.dispose();
         }}
         onDownloadAndInit={() => void ensureEngineReady()}
         onDeleteModel={() => {
@@ -862,95 +704,35 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
             await engineAdapterRef.current!.dispose();
             setEngineInfo(null);
             await modelManagerRef.current!.deleteModel(selectedTier);
-            await refreshModelAndFontStats(selectedTier);
+            await refreshModelState(selectedTier);
           })();
         }}
-        onOpenPhase1Diagnostics={() => {
-          setSettingsOpen(false);
-          onOpenPhase1Diagnostics();
-        }}
+        onOpenPhase1Diagnostics={onOpenPhase1Diagnostics}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
+  root: { flex: 1 },
+  canvas: { flex: 1, minHeight: 0 },
+  header: { borderBottomWidth: StyleSheet.hairlineWidth },
+  headerRow: {
+    flexDirection: 'row', alignSelf: 'center', alignItems: 'center', width: '100%',
+    maxWidth: 660, minHeight: 64, paddingHorizontal: 16, paddingVertical: 6, gap: 12,
   },
-  canvas: {
-    flex: 1,
+  contents: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  contentsIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  location: { flex: 1, gap: 2 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  surah: { fontSize: 19, lineHeight: 23, fontWeight: '700', letterSpacing: -0.45, flexShrink: 1 },
+  detail: { fontSize: 12, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  settingsButton: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth },
+  notice: {
+    position: 'absolute', alignSelf: 'center', maxWidth: '90%', zIndex: 20, flexDirection: 'row',
+    alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 14,
+    paddingHorizontal: 14, paddingVertical: 10,
   },
-  overlayTopWrap: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingBottom: 10,
-    zIndex: 35,
-  },
-  overlayTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  surahTrigger: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
-  },
-  surahTriggerText: {
-    fontSize: 13,
-    fontWeight: '600',
-    flexShrink: 1,
-  },
-  overlayActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  modeChip: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 2,
-  },
-  modeChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  iconAction: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  downloadBanner: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    zIndex: 38,
-  },
-  downloadText: {
-    fontSize: 12,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  floatingAutoRevealWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    zIndex: 28,
-  },
+  noticeText: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
 });

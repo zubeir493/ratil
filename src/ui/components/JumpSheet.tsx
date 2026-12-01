@@ -1,23 +1,13 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ArrowLeft, ArrowRight, Check, Search } from 'lucide-react-native';
 import {
-  FlatList,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { X } from 'lucide-react-native';
-import {
-  TOTAL_MUSHAF_PAGES,
-  getJuzStarts,
-  getSurahList,
-  type SurahMeta,
+  TOTAL_MUSHAF_PAGES, getJuzStarts, getPageMeta, getSurahList, getSurahMeta,
 } from '@/data/mushafRepository';
 import type { ThemePalette } from '@/ui/theme';
+import { ReaderSheet } from './ReaderSheet';
 
-export interface JumpSheetProps {
+interface JumpSheetProps {
   visible: boolean;
   theme: ThemePalette;
   currentPage: number;
@@ -25,347 +15,211 @@ export interface JumpSheetProps {
   onJumpToPage: (page: number) => void;
 }
 
-type JumpTab = 'surah' | 'juz' | 'page';
+const TABS = ['Surah', 'Juz', 'Page'] as const;
+const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
 
-export function JumpSheet({
-  visible,
-  theme,
-  currentPage,
-  onClose,
-  onJumpToPage,
-}: JumpSheetProps) {
-  const [tab, setTab] = useState<JumpTab>('surah');
+export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }: JumpSheetProps) {
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Surah');
   const [query, setQuery] = useState('');
   const [pageInput, setPageInput] = useState(String(currentPage));
+  const current = getPageMeta(currentPage);
 
-  const surahs = useMemo(() => getSurahList(), []);
-  const juzs = useMemo(() => getJuzStarts(), []);
+  useEffect(() => {
+    if (visible) {
+      setPageInput(String(currentPage));
+      setQuery('');
+    }
+  }, [currentPage, visible]);
 
-  const filteredSurahs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return surahs;
-    return surahs.filter(
-      (s) =>
-        s.nameSimple.toLowerCase().includes(q) ||
-        s.nameArabic.includes(query.trim()) ||
-        String(s.id) === q
+  const surahs = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    return getSurahList().filter((surah) =>
+      surah.nameSimple.toLowerCase().includes(search) ||
+      surah.nameArabic.includes(search) ||
+      String(surah.id) === search
     );
-  }, [query, surahs]);
+  }, [query]);
 
-  const jumpPage = (p: number) => {
-    const clamped = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(p)));
-    onJumpToPage(clamped);
+  function jump(page: number) {
+    onJumpToPage(page);
     onClose();
-  };
+  }
 
-  const renderSurah = ({ item }: { item: SurahMeta }) => (
-    <Pressable
-      onPress={() => jumpPage(item.startPage)}
-      style={[
-        styles.rowItem,
-        { borderBottomColor: theme.border },
-      ]}
-    >
-      <View style={[styles.numBadge, { backgroundColor: theme.surfaceElevated }]}>
-        <Text style={[styles.numText, { color: theme.accent }]}>{item.id}</Text>
-      </View>
-      <View style={styles.rowCenter}>
-        <Text style={[styles.rowTitle, { color: theme.textPrimary }]}>
-          {item.nameSimple}
-        </Text>
-        <Text style={[styles.rowSub, { color: theme.textMuted }]}>
-          {item.versesCount} ayahs · Page {item.startPage}
-        </Text>
-      </View>
-      <Text style={[styles.arabicName, { color: theme.textPrimary }]}>
-        {item.nameArabic}
-      </Text>
-    </Pressable>
-  );
+  const target = Number(pageInput);
+  const validPage = Number.isInteger(target) && target >= 1 && target <= TOTAL_MUSHAF_PAGES;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <View style={styles.header}>
-            <Text style={[styles.title, { color: theme.textPrimary }]}>
-              Navigate Mushaf
-            </Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <X size={20} strokeWidth={1.5} color={theme.textMuted} />
+    <ReaderSheet visible={visible} title="Contents" theme={theme} onClose={onClose} large>
+      <View style={[styles.tabs, { backgroundColor: theme.surfaceElevated }]}>
+        {TABS.map((name) => {
+          const active = tab === name;
+          return (
+            <Pressable
+              key={name}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => setTab(name)}
+              style={[
+                styles.tab, active && { backgroundColor: theme.background },
+              ]}
+            >
+              <Text style={[styles.tabText, { color: active ? theme.accent : theme.textMuted }]}>{name}</Text>
             </Pressable>
-          </View>
+          );
+        })}
+      </View>
 
-          <View
-            style={[
-              styles.tabs,
-              { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-            ]}
-          >
-            {(['surah', 'juz', 'page'] as JumpTab[]).map((t) => {
-              const active = tab === t;
+      {tab === 'Surah' && (
+        <>
+          <View style={[styles.search, { backgroundColor: theme.background, borderColor: theme.border }]}>
+            <Search size={19} strokeWidth={1.7} color={theme.textMuted} />
+            <TextInput
+              accessibilityLabel="Search surahs"
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search surahs"
+              placeholderTextColor={theme.textMuted}
+              autoCorrect={false}
+              style={[styles.input, { color: theme.textPrimary }]}
+            />
+          </View>
+          <FlatList
+            style={styles.list}
+            data={surahs}
+            keyExtractor={(surah) => String(surah.id)}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={<Text style={[styles.detail, { color: theme.textMuted }]}>No matching surah</Text>}
+            renderItem={({ item }) => {
+              const selected = current.surahs.includes(item.id);
               return (
                 <Pressable
-                  key={t}
-                  onPress={() => setTab(t)}
-                  style={[styles.tabBtn, active && { backgroundColor: theme.accent }]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => jump(item.startPage)}
+                  style={({ pressed }) => [
+                    styles.item, { borderBottomColor: theme.border },
+                    pressed && { backgroundColor: theme.accentSoft },
+                  ]}
                 >
-                  <Text
-                    style={[
-                      styles.tabText,
-                      { color: active ? theme.onAccent : theme.textMuted },
-                    ]}
-                  >
-                    {t === 'surah' ? 'Surah' : t === 'juz' ? 'Part' : 'Page'}
-                  </Text>
+                  <View style={[styles.index, { backgroundColor: selected ? theme.accentSoft : theme.surfaceElevated }]}>
+                    <Text style={[styles.indexText, { color: theme.accent }]}>{item.id}</Text>
+                  </View>
+                  <View style={styles.fill}>
+                    <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>{item.nameSimple}</Text>
+                    <Text style={[styles.detail, { color: theme.textMuted }]}>Page {item.startPage} · {item.versesCount} ayahs</Text>
+                  </View>
+                  <Text style={[styles.arabic, { color: theme.textPrimary }]}>{item.nameArabic}</Text>
+                  {selected && <Check size={16} strokeWidth={2} color={theme.accent} />}
                 </Pressable>
               );
-            })}
-          </View>
+            }}
+          />
+        </>
+      )}
 
-          {tab === 'surah' && (
-            <>
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search surah name or number..."
-                placeholderTextColor={theme.textMuted}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.surfaceElevated,
-                    borderColor: theme.border,
-                    color: theme.textPrimary,
-                  },
-                ]}
-              />
-              <FlatList
-                data={filteredSurahs}
-                keyExtractor={(s) => String(s.id)}
-                renderItem={renderSurah}
-                keyboardShouldPersistTaps="handled"
-              />
-            </>
+      {tab === 'Juz' && (
+        <FlatList
+          style={styles.list}
+          data={getJuzStarts()}
+          keyExtractor={(juz) => String(juz.juz)}
+          renderItem={({ item }) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: item.juz === current.juz }}
+              onPress={() => jump(item.page)}
+              style={({ pressed }) => [
+                styles.item, { borderBottomColor: theme.border },
+                pressed && { backgroundColor: theme.accentSoft },
+              ]}
+            >
+              <View style={[styles.index, { backgroundColor: theme.accentSoft }]}>
+                <Text style={[styles.indexText, { color: theme.accent }]}>{item.juz}</Text>
+              </View>
+              <View style={styles.fill}>
+                <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>Juz {item.juz}</Text>
+                <Text style={[styles.detail, { color: theme.textMuted }]}>{getSurahMeta(item.surah)?.nameSimple} · Ayah {item.ayah}</Text>
+              </View>
+              <Text style={[styles.detail, { color: theme.textMuted }]}>Page {item.page}</Text>
+            </Pressable>
           )}
+        />
+      )}
 
-          {tab === 'juz' && (
-            <FlatList
-              data={juzs}
-              keyExtractor={(j) => String(j.juz)}
-              renderItem={({ item }) => (
-                <Pressable
-                  onPress={() => jumpPage(item.page)}
-                  style={[styles.rowItem, { borderBottomColor: theme.border }]}
-                >
-                  <View style={[styles.numBadge, { backgroundColor: theme.surfaceElevated }]}>
-                    <Text style={[styles.numText, { color: theme.accent }]}>{item.juz}</Text>
-                  </View>
-                  <View style={styles.rowCenter}>
-                    <Text style={[styles.rowTitle, { color: theme.textPrimary }]}>
-                      Juz {item.juz}
-                    </Text>
-                    <Text style={[styles.rowSub, { color: theme.textMuted }]}>
-                      Starts at Surah {item.surah}:{item.ayah}
-                    </Text>
-                  </View>
-                  <Text style={[styles.rowSub, { color: theme.textMuted }]}>
-                    Page {item.page}
-                  </Text>
-                </Pressable>
-              )}
+      {tab === 'Page' && (
+        <View style={styles.pageForm}>
+          <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>Page number</Text>
+          <View style={styles.pageControls}>
+            <TextInput
+              accessibilityLabel={`Page number, 1 to ${TOTAL_MUSHAF_PAGES}`}
+              value={pageInput}
+              onChangeText={(text) => setPageInput(text
+                .replace(/[٠-٩۰-۹]/g, (digit) => String(ARABIC_DIGITS.indexOf(digit) % 10))
+                .replace(/[^0-9]/g, ''))}
+              onSubmitEditing={() => { if (validPage) jump(target); }}
+              keyboardType="number-pad"
+              returnKeyType="go"
+              maxLength={3}
+              selectTextOnFocus
+              style={[styles.pageInput, {
+                backgroundColor: theme.background, borderColor: theme.border, color: theme.textPrimary,
+              }]}
             />
-          )}
-
-          {tab === 'page' && (
-            <View style={styles.pageJumpWrap}>
-              <Text style={[styles.rowSub, { color: theme.textMuted }]}>
-                Enter a Madani Mushaf page (1 – {TOTAL_MUSHAF_PAGES}):
-              </Text>
-              <View style={styles.pageInputRow}>
-                <TextInput
-                  value={pageInput}
-                  onChangeText={setPageInput}
-                  keyboardType="number-pad"
-                  maxLength={3}
-                  style={[
-                    styles.pageInput,
-                    {
-                      backgroundColor: theme.surfaceElevated,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
-                />
-                <Pressable
-                  onPress={() => {
-                    const parsed = Number(pageInput);
-                    if (!Number.isNaN(parsed) && parsed >= 1) {
-                      jumpPage(parsed);
-                    }
-                  }}
-                  style={[styles.goBtn, { backgroundColor: theme.accent }]}
-                >
-                  <Text style={[styles.goBtnText, { color: theme.onAccent }]}>
-                    Go to Page
-                  </Text>
-                </Pressable>
-              </View>
-              <View style={styles.quickRow}>
-                {[1, 2, 293, 496, 582, 604].map((p) => (
-                  <Pressable
-                    key={p}
-                    onPress={() => jumpPage(p)}
-                    style={[
-                      styles.quickChip,
-                      {
-                        backgroundColor: theme.surfaceElevated,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.quickChipText, { color: theme.textPrimary }]}>
-                      p.{p}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          )}
+            <Pressable
+              accessibilityRole="button"
+              disabled={!validPage}
+              onPress={() => jump(target)}
+              style={[styles.go, { backgroundColor: validPage ? theme.accent : theme.surfaceElevated }]}
+            >
+              <Text style={[styles.tabText, { color: validPage ? theme.onAccent : theme.textMuted }]}>Go to page</Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.detail, { color: theme.textMuted }]}>Pages 1–{TOTAL_MUSHAF_PAGES}</Text>
+          <View style={[styles.pageStep, { borderTopColor: theme.border }]}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={currentPage === TOTAL_MUSHAF_PAGES}
+              onPress={() => jump(currentPage + 1)}
+              style={[styles.step, currentPage === TOTAL_MUSHAF_PAGES && styles.disabled]}
+            >
+              <ArrowLeft size={17} color={theme.accent} />
+              <Text style={[styles.tabText, { color: theme.accent }]}>Next</Text>
+            </Pressable>
+            <Text style={[styles.detail, { color: theme.textMuted }]}>Page {currentPage}</Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={currentPage === 1}
+              onPress={() => jump(currentPage - 1)}
+              style={[styles.step, currentPage === 1 && styles.disabled]}
+            >
+              <Text style={[styles.tabText, { color: theme.accent }]}>Previous</Text>
+              <ArrowRight size={17} color={theme.accent} />
+            </Pressable>
+          </View>
         </View>
-      </View>
-    </Modal>
+      )}
+    </ReaderSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    height: '76%',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 24,
-    gap: 12,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  title: {
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  tabs: {
-    flexDirection: 'row',
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 3,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  tabText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  input: {
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 13,
-  },
-  rowItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 12,
-  },
-  numBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  numText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  rowCenter: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  rowSub: {
-    fontSize: 12,
-  },
-  arabicName: {
-    fontSize: 17,
-    fontWeight: '600',
-  },
-  pageJumpWrap: {
-    gap: 14,
-    paddingTop: 8,
-  },
-  pageInputRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  pageInput: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  goBtn: {
-    height: 44,
-    borderRadius: 10,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  goBtnText: {
-    color: '#0B0F14',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  quickRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  quickChip: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  quickChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  tabs: { padding: 4, borderRadius: 15, flexDirection: 'row' },
+  tab: { flex: 1, minHeight: 43, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
+  tabText: { fontSize: 14, fontWeight: '700' },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderWidth: 1, borderRadius: 14 },
+  input: { flex: 1, minHeight: 46, fontSize: 15 },
+  list: { flex: 1, minHeight: 0 },
+  item: { flexDirection: 'row', alignItems: 'center', minHeight: 64, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  index: { width: 35, height: 35, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  indexText: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  fill: { flex: 1, gap: 3 },
+  itemTitle: { fontSize: 15, fontWeight: '700' },
+  detail: { fontSize: 12, lineHeight: 17 },
+  arabic: { fontSize: 18, maxWidth: '38%' },
+  pageForm: { gap: 8 },
+  pageControls: { flexDirection: 'row', gap: 10 },
+  pageInput: { flex: 1, minHeight: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, fontSize: 17 },
+  go: { minHeight: 48, borderRadius: 12, paddingHorizontal: 16, justifyContent: 'center' },
+  pageStep: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', direction: 'ltr' },
+  step: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  disabled: { opacity: 0.3 },
 });

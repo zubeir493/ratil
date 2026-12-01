@@ -1,4 +1,4 @@
-export type MushafThemeId = 'parchment' | 'midnight' | 'light';
+﻿export type MushafThemeId = 'p3' | 'sepia' | 'black';
 
 export interface ThemePalette {
   id: MushafThemeId;
@@ -8,80 +8,80 @@ export interface ThemePalette {
   border: string;
   textPrimary: string;
   textMuted: string;
-  /** Muted warm bronze accent (Surah title, Juz/Part label, medallions, chrome icons). */
   accent: string;
-  /** Secondary lighter warm gold highlight. */
   accentGold: string;
   accentSoft: string;
   lockedHighlight: string;
-  /** Subtle crimson for confirmed mistakes (#C83E3B). */
   errorConfirmed: string;
   errorConfirmedSoft: string;
   errorResolved: string;
-  hesitation: string;
+  errorResolvedSoft: string;
+  hesitationSoft: string;
   manualMark: string;
-  /** Floating mic FAB icon tint when sitting on accent fill. */
   onAccent: string;
 }
 
+const p3: ThemePalette = {
+  id: 'p3',
+  background: '#FFFFFF',
+  surface: '#FAFAF7',
+  surfaceElevated: '#F2F3ED',
+  border: '#DFE3D9',
+  textPrimary: '#1B251F',
+  textMuted: '#546258',
+  accent: '#285E48',
+  accentGold: '#8E7646',
+  accentSoft: '#E7F0E8',
+  lockedHighlight: '#D9EEE3',
+  errorConfirmed: '#AD302C',
+  errorConfirmedSoft: '#F9E0DD',
+  errorResolved: '#8C622E',
+  errorResolvedSoft: '#DFEFFF',
+  hesitationSoft: '#F8EDD6',
+  manualMark: '#3869A2',
+  onAccent: '#FFFFFF',
+};
+
 export const THEMES: Record<MushafThemeId, ThemePalette> = {
-  parchment: {
-    id: 'parchment',
-    background: '#FCF9F2',
-    surface: '#F6F0E3',
-    surfaceElevated: '#EDE4D1',
-    border: '#DFD2B8',
-    textPrimary: '#1E1B18',
-    textMuted: '#6D6255',
-    accent: '#9E7B4F',
-    accentGold: '#B58E5A',
-    accentSoft: 'rgba(158, 123, 79, 0.13)',
-    lockedHighlight: 'rgba(181, 142, 90, 0.18)',
-    errorConfirmed: '#C83E3B',
-    errorConfirmedSoft: 'rgba(200, 62, 59, 0.12)',
-    errorResolved: '#B58E5A',
-    hesitation: '#B58E5A',
-    manualMark: '#4A6FA5',
-    onAccent: '#FCF9F2',
+  p3,
+  sepia: {
+    ...p3,
+    id: 'sepia',
+    background: '#FFF7EA',
+    surface: '#FBF0E0',
+    surfaceElevated: '#F4E7D4',
+    border: '#E6D4BA',
+    textPrimary: '#3D2914',
+    textMuted: '#6E5540',
+    accent: '#7B512B',
+    accentSoft: '#F1E2CB',
+    lockedHighlight: '#EEDBBA',
   },
-  midnight: {
-    id: 'midnight',
-    background: '#0B0F14',
-    surface: '#141920',
-    surfaceElevated: '#1C222B',
-    border: '#2B323D',
-    textPrimary: '#F1EFEA',
-    textMuted: '#9B9488',
-    accent: '#B58E5A',
-    accentGold: '#C8A572',
-    accentSoft: 'rgba(181, 142, 90, 0.16)',
-    lockedHighlight: 'rgba(181, 142, 90, 0.22)',
-    errorConfirmed: '#C83E3B',
-    errorConfirmedSoft: 'rgba(200, 62, 59, 0.18)',
-    errorResolved: '#C8A572',
-    hesitation: '#B58E5A',
-    manualMark: '#6B8EC2',
-    onAccent: '#0B0F14',
-  },
-  light: {
-    id: 'light',
-    background: '#FFFFFF',
-    surface: '#F7F5F0',
-    surfaceElevated: '#EDE9E0',
-    border: '#DFD8C8',
-    textPrimary: '#1E1B18',
-    textMuted: '#6D6255',
-    accent: '#9E7B4F',
-    accentGold: '#B58E5A',
-    accentSoft: 'rgba(158, 123, 79, 0.12)',
-    lockedHighlight: 'rgba(181, 142, 90, 0.18)',
-    errorConfirmed: '#C83E3B',
-    errorConfirmedSoft: 'rgba(200, 62, 59, 0.12)',
-    errorResolved: '#B58E5A',
-    hesitation: '#B58E5A',
-    manualMark: '#4A6FA5',
-    onAccent: '#FFFFFF',
+  black: {
+    id: 'black',
+    background: '#343A40',
+    surface: '#292F34',
+    surfaceElevated: '#394147',
+    border: '#535C63',
+    textPrimary: '#F6F6F1',
+    textMuted: '#C1C9C5',
+    accent: '#B4DFC9',
+    accentGold: '#BFAB7D',
+    accentSoft: '#42584E',
+    lockedHighlight: '#4D6458',
+    errorConfirmed: '#FFACA6',
+    errorConfirmedSoft: '#593B3C',
+    errorResolved: '#E6C18B',
+    errorResolvedSoft: '#3C5268',
+    hesitationSoft: '#524932',
+    manualMark: '#AACFFF',
+    onAccent: '#1B3026',
   },
 };
 
-export const DEFAULT_THEME = THEMES.parchment;
+export const DEFAULT_THEME = THEMES.p3;
+export const MUSHAF_THEME_OPTIONS = [
+  { id: 'p3', label: 'P3' },
+  { id: 'sepia', label: 'Sepia' },
+  { id: 'black', label: 'Black' },
+] as const;

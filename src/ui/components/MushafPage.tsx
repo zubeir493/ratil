@@ -1,348 +1,256 @@
-import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { WebView } from 'react-native-webview';
 import type { WordRef } from '@tilawa/core';
 import {
   ayahCoordKey,
   getSurahMeta,
   matchesWordRef,
-  type MushafLine,
   type MushafPageData,
   type MushafWordToken,
 } from '@/data/mushafRepository';
-import { BUNDLED_FONTS } from '@/data/QcfFontManager';
-import {
-  isWordVisibleInMask,
-  type AutoRevealState,
-} from '@/hifdh/autoRevealController';
+import { loadMushafPageFont } from '@/data/QcfFontManager';
+import decorations from '@/data/mushafDecoration.json';
+import { isWordVisibleInMask, type AutoRevealState } from '@/hifdh/autoRevealController';
 import type { ThemePalette } from '@/ui/theme';
+import { measureMushaf } from './mushafGeometry';
+import { createMushafHtml, mushafAppearanceScript, mushafLayoutScript, type WordAppearance } from './mushafHtml';
 import { WordToken, type WordErrorTone } from './WordToken';
 
 export interface MushafPageProps {
   pageData: MushafPageData;
+  isCurrent: boolean;
   width: number;
   height: number;
-  topInset: number;
-  bottomInset: number;
   theme: ThemePalette;
-  qcfFontFamily: string | null;
   blindMode: boolean;
   autoReveal: AutoRevealState;
   activeLockedWord: WordRef | null;
   micRevealedWordCount: number;
   wordErrors: Record<string, WordErrorTone>;
   bookmarkedWords: Record<string, true>;
-  onTapCanvas: () => void;
+  onPaint: (ready: boolean) => void;
   onPeekWord: (wordId: string) => void;
   onDoubleTapWord: (token: MushafWordToken) => void;
   onPressAyahMarker: (surah: number, ayah: number) => void;
 }
 
+interface GlyphCanvasProps {
+  html: string;
+  layout: string;
+  appearance: string;
+  onReady: () => void;
+  onError: () => void;
+}
+
+function GlyphCanvas({ html, layout, appearance, onReady, onError }: GlyphCanvasProps) {
+  const webView = useRef<WebView<Record<never, never>>>(null);
+  const ready = useRef(false);
+  const source = useMemo(() => ({ html }), [html]);
+
+  useEffect(() => {
+    if (ready.current) webView.current?.injectJavaScript(appearance);
+  }, [appearance]);
+
+  useEffect(() => {
+    if (ready.current) webView.current?.injectJavaScript(layout);
+  }, [layout]);
+
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={StyleSheet.absoluteFill}
+    >
+      <WebView<Record<never, never>>
+        ref={webView}
+        source={source}
+        originWhitelist={['about:blank']}
+        style={styles.webView}
+        containerStyle={styles.webView}
+        scrollEnabled={false}
+        bounces={false}
+        overScrollMode="never"
+        textZoom={100}
+        androidLayerType="hardware"
+        onError={onError}
+        onContentProcessDidTerminate={onError}
+        onRenderProcessGone={onError}
+        onMessage={({ nativeEvent }) => {
+          if (nativeEvent.data === 'ready') {
+            ready.current = true;
+            webView.current?.injectJavaScript(layout + appearance);
+          } else if (nativeEvent.data === 'painted') {
+            onReady();
+          } else if (nativeEvent.data === 'error') {
+            onError();
+          }
+        }}
+      />
+    </View>
+  );
+}
+
 export const MushafPage = React.memo(function MushafPage({
   pageData,
+  isCurrent,
   width,
   height,
-  topInset,
-  bottomInset,
   theme,
-  qcfFontFamily,
   blindMode,
   autoReveal,
   activeLockedWord,
   micRevealedWordCount,
   wordErrors,
   bookmarkedWords,
-  onTapCanvas,
+  onPaint,
   onPeekWord,
   onDoubleTapWord,
   onPressAyahMarker,
 }: MushafPageProps) {
-  const isOpeningSpread = pageData.page <= 2;
-  const horizontalPad = width >= 600 ? 48 : 18;
-  const frameInnerWidth = width - horizontalPad * 2;
-  const bodyVerticalBudget = Math.max(
-    360,
-    height - topInset - bottomInset - 54
-  );
+  const [font, setFont] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [rendered, setRendered] = useState(false);
 
-  // Scale script size proportionally so 15 Madani lines fill full-bleed height cleanly.
-  const fontSize = useMemo(() => {
-    const lineBudget = bodyVerticalBudget / (isOpeningSpread ? 11 : 15);
-    const fromHeight = lineBudget * 0.56;
-    const fromWidth = frameInnerWidth / (isOpeningSpread ? 15.2 : 17.2);
-    return Math.max(16, Math.min(28, Math.floor(Math.min(fromHeight, fromWidth))));
-  }, [bodyVerticalBudget, frameInnerWidth, isOpeningSpread]);
+  useEffect(() => {
+    let active = true;
+    void loadMushafPageFont(pageData.page).then(
+      (data) => { if (active) setFont(data); },
+      () => { if (active) { setFailed(true); onPaint(false); } }
+    );
+    return () => { active = false; };
+  }, [pageData.page, attempt, onPaint]);
 
-  const firstSurahMeta = getSurahMeta(pageData.surahs[0] ?? 1);
+  const geometry = useMemo(() => measureMushaf(pageData, width, height), [pageData, width, height]);
+  const { left, top, lineWidth, rowHeight, words } = geometry;
+  const html = useMemo(() => font ? createMushafHtml(font, pageData.lines.flatMap(
+    (line) => line.type === 'text' ? line.tokens : []
+  )) : null, [font, pageData]);
+  const layout = useMemo(() => mushafLayoutScript(geometry), [geometry]);
 
-  const renderLine = (line: MushafLine) => {
-    if (line.type === 'surah-header') {
-      const surahMeta = getSurahMeta(line.surah);
-      return (
-        <View
-          key={`h-${line.lineNumber}`}
-          style={[
-            styles.surahOrnamentBand,
-            { borderColor: theme.border },
-          ]}
-        >
-          <View style={[styles.hairlineRule, { backgroundColor: theme.border }]} />
-          <View style={styles.surahTitleWrap}>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.surahTitleArabic,
-                {
-                  fontFamily: BUNDLED_FONTS.UthmanicHafs,
-                  color: theme.textPrimary,
-                  fontSize: Math.min(20, fontSize + 1),
-                },
-              ]}
-            >
-              {line.text}
-            </Text>
-            {surahMeta && (
-              <Text
-                numberOfLines={1}
-                style={[styles.surahTitleSub, { color: theme.accent }]}
+  const appearances: WordAppearance[] = useMemo(() => words.map(({ token }) => {
+    let error = wordErrors[token.id] ?? null;
+    if (error !== 'confirmed' && token.wordEnd !== undefined) {
+      for (let word = token.word + 1; word <= token.wordEnd; word++) {
+        const tone = wordErrors[`${token.surah}:${token.ayah}:${word}`];
+        if (tone === 'confirmed') {
+          error = tone;
+          break;
+        }
+        error ??= tone ?? null;
+      }
+    }
+    return {
+      visible: token.isMarkerOnly || isWordVisibleInMask({
+        pageWordIndex: token.pageWordIndex,
+        wordId: token.id,
+        ayahKey: ayahCoordKey(token.surah, token.ayah),
+        blindMode,
+        autoReveal,
+        micRevealedWordCount,
+      }),
+      active: activeLockedWord !== null && matchesWordRef(token, activeLockedWord),
+      error,
+      bookmarked: Boolean(bookmarkedWords[token.id]),
+    };
+  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, activeLockedWord, bookmarkedWords]);
+
+  return (
+    <View
+      style={{ width, height, direction: 'ltr' }}
+      aria-hidden={!isCurrent}
+      accessibilityElementsHidden={!isCurrent}
+      importantForAccessibility={isCurrent ? 'auto' : 'no-hide-descendants'}
+    >
+      {html && !failed && (
+        <GlyphCanvas
+          key={attempt}
+          html={html}
+          layout={layout}
+          appearance={mushafAppearanceScript(theme, appearances)}
+          onReady={() => {
+            setRendered(true);
+            onPaint(true);
+          }}
+          onError={() => {
+            setFailed(true);
+            onPaint(false);
+          }}
+        />
+      )}
+
+      {rendered && !failed ? (
+        <>
+          {pageData.lines.map((line, row) => {
+            if (line.type === 'text') return null;
+            const isTitle = line.type === 'surah-header';
+            const art = isTitle ? decorations.titles[line.surah - 1] : decorations.basmala;
+            const path = art?.[0];
+            const viewBox = art?.[1];
+            if (!path || !viewBox) return null;
+            return (
+              <View
+                key={line.lineNumber}
+                pointerEvents="none"
+                accessibilityRole={isTitle ? 'header' : undefined}
+                accessibilityLabel={isTitle ? getSurahMeta(line.surah)?.nameSimple : 'Bismillah'}
+                style={[
+                  styles.decoration,
+                  { left, top: top + row * rowHeight, width: lineWidth, height: rowHeight },
+                ]}
               >
-                {surahMeta.nameSimple}
-              </Text>
-            )}
-          </View>
-          <View style={[styles.hairlineRule, { backgroundColor: theme.border }]} />
-        </View>
-      );
-    }
-
-    if (line.type === 'basmala') {
-      return (
-        <View key={`b-${line.lineNumber}`} style={styles.basmalaLine}>
-          <Text
-            allowFontScaling={false}
-            style={[
-              styles.basmalaText,
-              {
-                fontFamily: BUNDLED_FONTS.QPC2BSML,
-                color: theme.textPrimary,
-                fontSize: Math.min(26, fontSize + 3),
-              },
-            ]}
-          >
-            {line.qpcV2}
-          </Text>
-        </View>
-      );
-    }
-
-    const isShortLine = line.tokens.length <= 3;
-
-    return (
-      <View
-        key={`x-${line.lineNumber}`}
-        style={[
-          styles.textLine,
-          {
-            justifyContent:
-              isOpeningSpread || isShortLine ? 'center' : 'space-between',
-            gap: isOpeningSpread || isShortLine ? 10 : 2,
-          },
-        ]}
-      >
-        {line.tokens.map((token) => {
-          const aKey = ayahCoordKey(token.surah, token.ayah);
-          const visible = isWordVisibleInMask({
-            pageWordIndex: token.pageWordIndex,
-            wordId: token.id,
-            ayahKey: aKey,
-            blindMode,
-            autoReveal,
-            micRevealedWordCount,
-          });
-          const isActive =
-            activeLockedWord !== null && matchesWordRef(token, activeLockedWord);
-
-          let errorTone: WordErrorTone = wordErrors[token.id] ?? null;
-          if (!errorTone && token.wordEnd !== undefined) {
-            for (let w = token.word; w <= token.wordEnd; w++) {
-              const t = wordErrors[`${token.surah}:${token.ayah}:${w}`];
-              if (t) {
-                errorTone = t;
-                break;
-              }
-            }
-          }
-
-          return (
+                {isTitle && <View style={[styles.rule, { backgroundColor: theme.border }]} />}
+                <Svg width={lineWidth * (isTitle ? 0.41 : 0.39)} height={rowHeight * 0.68} viewBox={viewBox}>
+                  <Path d={path} fill={isTitle ? theme.accent : theme.textPrimary} />
+                </Svg>
+                {isTitle && <View style={[styles.rule, { backgroundColor: theme.border }]} />}
+              </View>
+            );
+          })}
+          {words.map(({ token, left: wordLeft, top: wordTop, width: wordWidth }, index) => (
             <WordToken
               key={token.id}
               token={token}
-              theme={theme}
-              fontSize={fontSize}
-              qcfFontFamily={qcfFontFamily}
-              visible={visible}
-              isActive={isActive}
-              errorTone={errorTone}
-              isBookmarked={Boolean(bookmarkedWords[token.id])}
+              visible={appearances[index]!.visible}
+              style={{ position: 'absolute', left: wordLeft, top: wordTop, width: wordWidth, height: rowHeight }}
               onPeekWord={onPeekWord}
               onDoubleTapWord={onDoubleTapWord}
-              onPressAyahMarker={onPressAyahMarker}
+              onPressAyahMarker={blindMode || autoReveal.active ? onPressAyahMarker : undefined}
             />
-          );
-        })}
-      </View>
-    );
-  };
-
-  return (
-    <Pressable
-      onPress={onTapCanvas}
-      style={[
-        styles.pageCanvas,
-        {
-          width,
-          height,
-          backgroundColor: theme.background,
-          paddingTop: topInset + 4,
-          paddingBottom: bottomInset + 10,
-          paddingHorizontal: horizontalPad,
-        },
-      ]}
-    >
-      {/* Ayah-style minimal running header: Surah (left) and Part/Juz (right) */}
-      <View style={styles.runningHeader}>
-        <Text numberOfLines={1} style={[styles.runningHeaderText, { color: theme.accent }]}>
-          {firstSurahMeta?.nameSimple ?? `Surah ${pageData.surahs[0] ?? 1}`}
-        </Text>
-        <Text style={[styles.runningHeaderText, { color: theme.accent }]}>
-          Part {pageData.juz}
-        </Text>
-      </View>
-
-      {/* Full-bleed manuscript lines */}
-      <View
-        style={[
-          styles.linesColumn,
-          isOpeningSpread ? styles.linesColumnCentered : styles.linesColumn15,
-        ]}
-      >
-        {pageData.lines.map(renderLine)}
-      </View>
-
-      {/* Slim bottom-left badge matching Ayah layout: [ 304 | Hizb 31 ] */}
-      <View style={styles.bottomBadgeRow}>
-        <View
-          style={[
-            styles.pageHizbBadge,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-            },
-          ]}
-        >
-          <Text style={[styles.badgePageNum, { color: theme.accent }]}>
-            {pageData.page}
-          </Text>
-          <View style={[styles.badgeDivider, { backgroundColor: theme.border }]} />
-          <Text style={[styles.badgeHizbLabel, { color: theme.accent }]}>
-            Hizb {pageData.hizb}
-          </Text>
+          ))}
+        </>
+      ) : (
+        <View style={styles.status}>
+          {failed ? (
+            <>
+              <Text style={{ color: theme.textPrimary }}>Couldn’t load page {pageData.page}</Text>
+              <Pressable
+                accessibilityRole="button"
+                style={[styles.retry, { backgroundColor: theme.accentSoft }]}
+                onPress={() => {
+                  setRendered(false);
+                  setFailed(false);
+                  setFont(null);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                <Text style={{ color: theme.accent, fontWeight: '600' }}>Retry</Text>
+              </Pressable>
+            </>
+          ) : <ActivityIndicator accessibilityLabel="Loading Mushaf page" color={theme.accent} />}
         </View>
-      </View>
-    </Pressable>
+      )}
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
-  pageCanvas: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  runningHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingBottom: 6,
-  },
-  runningHeaderText: {
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0.2,
-  },
-  linesColumn: {
-    flex: 1,
-  },
-  linesColumn15: {
-    justifyContent: 'space-between',
-  },
-  linesColumnCentered: {
-    justifyContent: 'center',
-    gap: 12,
-  },
-  surahOrnamentBand: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 3,
-    minHeight: 30,
-  },
-  hairlineRule: {
-    flex: 1,
-    height: StyleSheet.hairlineWidth,
-  },
-  surahTitleWrap: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 8,
-  },
-  surahTitleArabic: {
-    fontWeight: '600',
-    includeFontPadding: false,
-  },
-  surahTitleSub: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  basmalaLine: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 2,
-  },
-  basmalaText: {
-    textAlign: 'center',
-    includeFontPadding: false,
-  },
-  textLine: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    width: '100%',
-  },
-  bottomBadgeRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    alignItems: 'center',
-    paddingTop: 8,
-  },
-  pageHizbBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    gap: 7,
-  },
-  badgePageNum: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  badgeDivider: {
-    width: 1,
-    height: 11,
-  },
-  badgeHizbLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
+  webView: { flex: 1, backgroundColor: 'transparent' },
+  decoration: { position: 'absolute', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  rule: { flex: 1, height: StyleSheet.hairlineWidth },
+  status: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  retry: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 },
 });

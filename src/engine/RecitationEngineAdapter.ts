@@ -17,6 +17,7 @@ import {
   type SessionState,
   type TilawaModelInfo,
   type TilawaSession,
+  type WordRef,
 } from '@tilawa/core';
 import phrasesAsset from '@tilawa/core/assets/phrases-v1.json';
 import referenceAsset from '@tilawa/core/assets/ref-v2.json';
@@ -227,6 +228,26 @@ function getOrLoadReferenceIndex(rawReference: ReferenceAsset): ReferenceIndex {
   const loaded = loadReferenceIndex(rawReference);
   referenceIndexCache.set(rawReference, loaded);
   return loaded;
+}
+
+export function getCheckerHighlightWords(event: CheckerEvent): readonly WordRef[] {
+  const { errorClass, expected, location } = event;
+  if (!expected || (errorClass !== 'skipped_passage' && errorClass !== 'omitted_word')) {
+    return [location];
+  }
+
+  // Tilawa includes the omitted phonemes, but its event exposes only the first word coordinate.
+  const { phonemes, words, wordAt } = getOrLoadReferenceIndex(referenceAsset as ReferenceAsset);
+  const first = words.findIndex((word) =>
+    word.surah === location.surah && word.ayah === location.ayah && word.word === location.word
+  );
+  if (first === -1) return [location];
+
+  const start = words[first]!.start;
+  if (!phonemes.startsWith(expected, start)) return [location];
+  const end = start + expected.length;
+  const last = wordAt(end - 1);
+  return words[last]?.end === end ? words.slice(first, last + 1) : [location];
 }
 
 export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
