@@ -10,7 +10,8 @@ interface ReaderDockProps {
   practicing: boolean;
   listening: boolean;
   preparing: boolean;
-  audioLevel: number;
+  audioLevel?: number;
+  subscribeAudioLevel?: (listener: (level: number) => void) => () => void;
   onToggleRecall: () => void;
   onPractice: () => void;
   onRecite: () => void;
@@ -20,19 +21,31 @@ interface ReaderDockProps {
 const WAVE = [0.32, 0.65, 1, 0.57, 0.4];
 
 export function ReaderDock({
-  theme, masked, practicing, listening, preparing, audioLevel,
+  theme, masked, practicing, listening, preparing, audioLevel = 0, subscribeAudioLevel,
   onToggleRecall, onPractice, onRecite, onStop,
 }: ReaderDockProps) {
   const reduced = useReducedMotion();
   const amplitude = useRef(new Animated.Value(0)).current;
+
   useEffect(() => {
-    if (!listening || reduced) return;
+    if (!listening || reduced || !subscribeAudioLevel) return;
+    return subscribeAudioLevel((lvl) => {
+      Animated.timing(amplitude, {
+        toValue: lvl,
+        duration: 110,
+        useNativeDriver: true,
+      }).start();
+    });
+  }, [amplitude, listening, reduced, subscribeAudioLevel]);
+
+  useEffect(() => {
+    if (!listening || reduced || subscribeAudioLevel) return;
     const motion = Animated.timing(amplitude, {
-      toValue: audioLevel, duration: 120, useNativeDriver: true,
+      toValue: audioLevel, duration: 110, useNativeDriver: true,
     });
     motion.start();
     return () => motion.stop();
-  }, [amplitude, audioLevel, listening, reduced]);
+  }, [amplitude, audioLevel, listening, reduced, subscribeAudioLevel]);
 
   const RecallIcon = masked ? EyeClosed : Eye;
   return (

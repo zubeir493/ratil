@@ -125,7 +125,7 @@ export function Phase1DebugScreen() {
   const [isPreparingModel, setIsPreparingModel] = useState(false);
   const [engineInfo, setEngineInfo] = useState<TilawaModelInfo | null>(null);
   const [statusMessage, setStatusMessage] = useState(
-    'Ready. Download spliced-clean-lite@1-int8 (25 MB) to initialize Tilawa.'
+    'Ready. Download tilawa-v2-lite-c16-l128-int8 (23.5 MB) to initialize Tilawa v2.'
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -286,42 +286,45 @@ export function Phase1DebugScreen() {
 
       await activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
 
-      await audioServiceRef.current!.start({
-        onLevel: (level) => {
-          if (unmountedRef.current) return;
-          setLevelSample(level);
-          setWaveformHistory((prev) => [
-            ...prev.slice(1),
-            Math.max(0.06, level.normalized),
-          ]);
+      await audioServiceRef.current!.start(
+        {
+          onLevel: (level) => {
+            if (unmountedRef.current) return;
+            setLevelSample(level);
+            setWaveformHistory((prev) => [
+              ...prev.slice(1),
+              Math.max(0.06, level.normalized),
+            ]);
+          },
+          onChunk: (chunk) => {
+            const activeSession = sessionRef.current;
+            if (!activeSession || activeSession.state !== 'active') return;
+            void activeSession
+              .pushAudio(chunk.samples, chunk.sampleRate)
+              .then(() => {
+                if (!unmountedRef.current && sessionRef.current === activeSession) {
+                  setMetrics(activeSession.getMetrics());
+                }
+              })
+              .catch((err) => {
+                if (!unmountedRef.current) {
+                  setErrorMessage(err instanceof Error ? err.message : String(err));
+                }
+              });
+          },
+          onInterruption: (ev) => {
+            if (!unmountedRef.current) {
+              setStatusMessage(`Audio interruption: ${ev.reason} (paused=${ev.isPaused})`);
+            }
+          },
+          onError: (err) => {
+            if (!unmountedRef.current) {
+              setErrorMessage(err.message);
+            }
+          },
         },
-        onChunk: (chunk) => {
-          const activeSession = sessionRef.current;
-          if (!activeSession || activeSession.state !== 'active') return;
-          void activeSession
-            .pushAudio(chunk.samples, chunk.sampleRate)
-            .then(() => {
-              if (!unmountedRef.current && sessionRef.current === activeSession) {
-                setMetrics(activeSession.getMetrics());
-              }
-            })
-            .catch((err) => {
-              if (!unmountedRef.current) {
-                setErrorMessage(err instanceof Error ? err.message : String(err));
-              }
-            });
-        },
-        onInterruption: (ev) => {
-          if (!unmountedRef.current) {
-            setStatusMessage(`Audio interruption: ${ev.reason} (paused=${ev.isPaused})`);
-          }
-        },
-        onError: (err) => {
-          if (!unmountedRef.current) {
-            setErrorMessage(err.message);
-          }
-        },
-      });
+        { chunkDurationMs: 200 }
+      );
 
       const perm = await audioServiceRef.current!.getPermissionStatus();
       if (!unmountedRef.current) {
@@ -426,10 +429,10 @@ export function Phase1DebugScreen() {
                     { color: active ? theme.accent : theme.textPrimary },
                   ]}
                 >
-                  {tier === 'lite' ? 'Lite · 25 MB' : 'Full · 68 MB'}
+                  {tier === 'lite' ? 'Lite v2 · 23.5 MB' : 'Full v2 · 64.7 MB'}
                 </Text>
                 <Text style={[styles.tierSub, { color: theme.textMuted }]}>
-                  {tier === 'lite' ? 'spliced-clean-lite' : 'spliced-clean'}
+                  {tier === 'lite' ? 'tilawa-v2-lite-c16' : 'tilawa-v2-full-c16'}
                 </Text>
               </Pressable>
             );
@@ -575,9 +578,27 @@ export function Phase1DebugScreen() {
             </Text>
           </View>
           <View style={[styles.metricBox, { backgroundColor: theme.surfaceElevated }]}>
-            <Text style={[styles.metricLabel, { color: theme.textMuted }]}>Last Chunk RTF</Text>
-            <Text style={[styles.metricValue, { color: theme.textPrimary }]}>
-              {formatRtf(metrics?.lastChunkRtf ?? null)}
+            <Text style={[styles.metricLabel, { color: theme.textMuted }]}>pushAudio / chunk</Text>
+            <Text
+              style={[
+                styles.metricValue,
+                {
+                  color:
+                    metrics?.lastPushAudioMs != null &&
+                    metrics?.lastChunkDurationMs != null &&
+                    metrics.lastPushAudioMs > metrics.lastChunkDurationMs
+                      ? theme.errorConfirmed
+                      : theme.textPrimary,
+                },
+              ]}
+            >
+              {metrics?.lastPushAudioMs != null && metrics?.lastChunkDurationMs != null
+                ? `${metrics.lastPushAudioMs.toFixed(0)}/${metrics.lastChunkDurationMs.toFixed(0)} ms${
+                    metrics.lastOrtMs != null && metrics.lastJsMs != null
+                      ? ` (ORT ${metrics.lastOrtMs.toFixed(0)} · JS ${metrics.lastJsMs.toFixed(0)})`
+                      : ''
+                  }`
+                : formatRtf(metrics?.lastChunkRtf ?? null)}
             </Text>
           </View>
           <View style={[styles.metricBox, { backgroundColor: theme.surfaceElevated }]}>
@@ -587,7 +608,9 @@ export function Phase1DebugScreen() {
             </Text>
           </View>
           <View style={[styles.metricBox, { backgroundColor: theme.surfaceElevated }]}>
-            <Text style={[styles.metricLabel, { color: theme.textMuted }]}>Chunks / Audio</Text>
+            <Text style={[styles.metricLabel, { color: theme.textMuted }]}>
+              Chunks / Lag ({metrics?.fallingBehindChunks ?? 0})
+            </Text>
             <Text style={[styles.metricValue, { color: theme.textPrimary }]}>
               {metrics?.chunksProcessed ?? 0} · {((metrics?.totalAudioMs ?? 0) / 1000).toFixed(1)}s
             </Text>

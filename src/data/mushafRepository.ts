@@ -342,3 +342,28 @@ export function getMushafPage(pageNumber: number): MushafPageData {
   pageCache.set(page, built);
   return built;
 }
+
+export interface PageAyahRange {
+  surah: number;
+  fromAyah: number;
+  toAyah: number;
+}
+
+export function getPageAyahRanges(pageData: MushafPageData): PageAyahRange[] {
+  const ranges: PageAyahRange[] = [];
+  for (const key of pageData.ayahKeys) {
+    const sep = key.indexOf(':');
+    if (sep <= 0) continue;
+    const surah = Number(key.slice(0, sep));
+    const ayah = Number(key.slice(sep + 1));
+    if (!Number.isInteger(surah) || !Number.isInteger(ayah)) continue;
+    const last = ranges[ranges.length - 1];
+    if (last && last.surah === surah && ayah <= last.toAyah + 1) {
+      if (ayah > last.toAyah) last.toAyah = ayah;
+      if (ayah < last.fromAyah) last.fromAyah = ayah;
+    } else {
+      ranges.push({ surah, fromAyah: ayah, toAyah: ayah });
+    }
+  }
+  return ranges;
+}

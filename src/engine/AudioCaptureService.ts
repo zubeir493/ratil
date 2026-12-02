@@ -56,7 +56,7 @@ export interface MicrophonePermissionState {
 
 const DEFAULT_CONFIG: AudioCaptureConfig = {
   sampleRate: 16000,
-  chunkDurationMs: 250, // 4,000 samples per chunk at 16 kHz (true 250 ms live streaming)
+  chunkDurationMs: 200, // 3,200 samples per chunk at 16 kHz (160–250 ms continuous streaming)
   keepAwake: true,
 };
 
@@ -147,11 +147,19 @@ export function extractFloat32Samples(payload: AudioEventPayload): Float32Array 
 export class AudioCaptureService {
   private audioSub: EventSubscription | null = null;
   private interruptionSub: EventSubscription | null = null;
+  private levelListeners = new Set<(level: AudioLevelSample) => void>();
   private active = false;
   private sequence = 0;
 
   get isCapturing(): boolean {
     return this.active;
+  }
+
+  subscribeLevel(listener: (level: AudioLevelSample) => void): () => void {
+    this.levelListeners.add(listener);
+    return () => {
+      this.levelListeners.delete(listener);
+    };
   }
 
   async getPermissionStatus(): Promise<MicrophonePermissionState> {
@@ -210,6 +218,9 @@ export class AudioCaptureService {
         const durationMs = (samples.length / config.sampleRate) * 1000;
         const seq = ++this.sequence;
         callbacks.onLevel?.(level);
+        for (const listener of this.levelListeners) {
+          listener(level);
+        }
         callbacks.onChunk({
           samples,
           sampleRate: config.sampleRate,
@@ -247,6 +258,7 @@ export class AudioCaptureService {
         android: {
           audioFocusStrategy: 'communication',
         },
+        bufferDurationSeconds: 0.08,
         ios: {
           audioSession: {
             category: 'PlayAndRecord',

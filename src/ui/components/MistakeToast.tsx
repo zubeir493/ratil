@@ -9,6 +9,7 @@ import type { ThemePalette } from '@/ui/theme';
 export interface MistakeToastProps {
   theme: ThemePalette;
   mistake: CheckerEvent | null;
+  hideExpectedWord?: boolean;
   topOffset: number;
   onDismiss: (id: string) => void;
 }
@@ -23,6 +24,7 @@ const ERROR_LABELS: Record<string, string> = {
 export function MistakeToast({
   theme,
   mistake,
+  hideExpectedWord = false,
   topOffset,
   onDismiss,
 }: MistakeToastProps) {
@@ -32,7 +34,8 @@ export function MistakeToast({
 
   const label = ERROR_LABELS[mistake.errorClass] ?? 'Correction';
   const lookup = getArabicTextForLocation(mistake.location);
-  const locLabel = `${lookup?.surahName ?? `Surah ${mistake.location.surah}`} ${mistake.location.ayah}:${mistake.location.word}`;
+  const coordLabel = `${lookup?.surahName ?? `Surah ${mistake.location.surah}`} ${mistake.location.ayah}:${mistake.location.word}`;
+  const locLabel = hideExpectedWord ? `${coordLabel} · Recite or tap to reveal` : coordLabel;
 
   return (
     <View style={[styles.wrap, { top: topOffset }]} pointerEvents="box-none">
@@ -63,7 +66,7 @@ export function MistakeToast({
           </Text>
         </View>
 
-        {lookup?.arabic ? (
+        {!hideExpectedWord && lookup?.arabic ? (
           <Text
             numberOfLines={1}
             style={[

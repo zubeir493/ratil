@@ -10,13 +10,17 @@ import {
   ModelDownloadPausedError,
   ModelManager,
   buildModelDescriptors,
+  getRecommendedModelTier,
   stripFileScheme,
   type DownloadTaskHandle,
   type ModelFileSystem,
 } from '@/engine/ModelManager';
 import {
+  DEFAULT_INTRA_OP_THREADS,
   OnnxRuntimeNativeAdapter,
   computeRtf,
+  defaultProviderCandidatesForPlatform,
+  defaultThreadsForPlatform,
 } from '@/engine/RecitationEngineAdapter';
 
 function createMemoryModelFs(
@@ -140,14 +144,19 @@ function createMemoryModelFs(
 }
 
 describe('Phase 1 — ModelManager', () => {
-  it('exposes exact lite and full model descriptors from Tilawa registry', () => {
+  it('exposes exact v2 lite and full model descriptors from Tilawa registry and defaults phones to lite', () => {
     const descriptors = buildModelDescriptors();
-    expect(descriptors.lite.id).toBe('spliced-clean-lite');
-    expect(descriptors.lite.version).toBe('1-int8');
-    expect(descriptors.lite.bytes).toBe(24650054);
+    expect(descriptors.lite.id).toBe('tilawa-v2-lite-c16-l128-int8');
+    expect(descriptors.lite.version).toBe('1');
+    expect(descriptors.lite.bytes).toBe(24684101);
     expect(descriptors.lite.sha256).toHaveLength(64);
-    expect(descriptors.full.id).toBe('spliced-clean');
-    expect(descriptors.full.bytes).toBe(67759744);
+    expect(descriptors.full.id).toBe('tilawa-v2-full-c16-l128-int8');
+    expect(descriptors.full.bytes).toBe(67805289);
+    expect(getRecommendedModelTier()).toBe('lite');
+    expect(DEFAULT_INTRA_OP_THREADS).toBeGreaterThanOrEqual(2);
+    expect(DEFAULT_INTRA_OP_THREADS).toBeLessThanOrEqual(4);
+    expect(defaultThreadsForPlatform()).toBeGreaterThanOrEqual(2);
+    expect(defaultProviderCandidatesForPlatform().length).toBeGreaterThan(0);
     expect(stripFileScheme('file:///data/user/0/model.onnx')).toBe(
       '/data/user/0/model.onnx'
     );
@@ -281,6 +290,7 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
           }
           return {
             async run() {
+              fakeClock += 12; // simulate 12ms native ORT execution
               const out: Record<string, { type: string; data: unknown; dims: readonly number[] }> = {};
               const vocab = descriptor.manifest.tokens.length + 1;
               const frames = 8;
@@ -321,23 +331,53 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
     expect(providerAttempts).toEqual([['xnnpack', 'cpu'], ['cpu']]);
     expect(info.fallbacks).toHaveLength(1);
     expect(info.backend).toContain('cpu');
+    expect(info.backend).toContain('t=');
 
     const session = adapter.startFreeRecitation();
     const events: string[] = [];
     session.subscribe((ev) => events.push(ev.type));
     expect(events[0]).toBe('capabilities');
 
-    // Push 300ms (4800 samples @ 16kHz), simulate 45ms inference -> 0.15x RTF.
+    // Chunk 1: 200ms (3200 samples < 450ms Zipformer window) runs fbank only (ortCalls=0).
     const originalPush = session.pushAudio.bind(session);
     fakeClock = 1000;
+    const chunk1Promise = originalPush(new Float32Array(3200), 16000);
+    fakeClock = 1010;
+    const chunk1Result = await chunk1Promise;
+    expect(chunk1Result.audioDurationMs).toBe(200);
+    expect(chunk1Result.ortCalls).toBe(0);
+    expect(chunk1Result.ortTimeMs).toBe(0);
+
+    // Chunk 2: 300ms (4800 samples -> reaches window, 12ms mocked ORT + 33ms JS -> 0.15x RTF).
+    fakeClock = 1200;
     const chunkPromise = originalPush(new Float32Array(4800), 16000);
-    fakeClock = 1045;
+    fakeClock = 1233;
     const pushResult = await chunkPromise;
 
     expect(pushResult.audioDurationMs).toBe(300);
     expect(pushResult.inferenceTimeMs).toBe(45);
+    expect(pushResult.ortCalls).toBe(1);
+    expect(pushResult.ortTimeMs).toBe(12);
+    expect(pushResult.jsTimeMs).toBe(33);
     expect(pushResult.chunkRtf).toBeCloseTo(0.15, 5);
-    expect(session.now()).toBe(300);
+    expect(session.now()).toBe(500);
+
+    let metrics = session.getMetrics();
+    expect(metrics.lastChunkDurationMs).toBe(300);
+    expect(metrics.lastPushAudioMs).toBe(45);
+    expect(metrics.lastOrtMs).toBe(12);
+    expect(metrics.lastJsMs).toBe(33);
+    expect(metrics.lastOrtCalls).toBe(1);
+    expect(metrics.fallingBehindChunks).toBe(0);
+    expect(metrics.maxQueueDepth).toBe(1);
+
+    // Simulate falling behind real time (260ms total on 200ms chunk).
+    fakeClock = 2000;
+    const slowPromise = originalPush(new Float32Array(3200), 16000);
+    fakeClock = 2260;
+    await slowPromise;
+    metrics = session.getMetrics();
+    expect(metrics.fallingBehindChunks).toBe(1);
 
     await session.end();
     session.dispose();

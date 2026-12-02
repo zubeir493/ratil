@@ -184,6 +184,7 @@ export function isWordVisibleInMask(options: {
   blindMode: boolean;
   autoReveal: AutoRevealState;
   micRevealedWordCount: number;
+  manuallyRevealedIds?: Readonly<Record<string, true>>;
 }): boolean {
   const maskActive = options.blindMode || options.autoReveal.active;
   if (!maskActive) {
@@ -193,7 +194,7 @@ export function isWordVisibleInMask(options: {
     // Ayah markers remain visible so spatial page memory stays intact.
     return true;
   }
-  if (options.autoReveal.peekingWordIds[options.wordId]) {
+  if (options.autoReveal.peekingWordIds[options.wordId] || options.manuallyRevealedIds?.[options.wordId]) {
     return true;
   }
   const ayahOverride = options.autoReveal.ayahOverrides[options.ayahKey];
@@ -210,4 +211,46 @@ export function isWordVisibleInMask(options: {
     return true;
   }
   return false;
+}
+
+export interface RecallFrontier {
+  page: number;
+  wordCount: number;
+}
+
+export function advanceRecallFrontier(
+  current: RecallFrontier | null,
+  page: number,
+  wordCount: number
+): RecallFrontier | null {
+  if (wordCount <= 0) return current;
+  if (!current || page > current.page) return { page, wordCount };
+  if (page === current.page && wordCount > current.wordCount) return { page, wordCount };
+  return current;
+}
+
+export function setRecallFrontierForPage(
+  page: number,
+  wordCount: number,
+  previousPageWordCount?: number
+): RecallFrontier | null {
+  if (wordCount > 0) return { page, wordCount };
+  if (page > 1 && previousPageWordCount && previousPageWordCount > 0) {
+    return { page: page - 1, wordCount: previousPageWordCount };
+  }
+  return null;
+}
+
+export function getEffectiveMicRevealedCount(options: {
+  page: number;
+  pageTotalWords: number;
+  frontier: RecallFrontier | null;
+  micProgress: Record<number, number>;
+}): number {
+  const localMic = options.micProgress[options.page] ?? 0;
+  const { frontier } = options;
+  if (!frontier) return localMic;
+  if (options.page < frontier.page) return options.pageTotalWords;
+  if (options.page === frontier.page) return Math.max(localMic, frontier.wordCount);
+  return localMic;
 }

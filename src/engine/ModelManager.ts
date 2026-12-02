@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-import * as Device from 'expo-device';
 import { Directory, DownloadTask, File, Paths } from 'expo-file-system';
 import type { DownloadPauseState, DownloadProgress } from 'expo-file-system';
 import {
@@ -217,21 +215,24 @@ interface VerifiedMarker {
   verifiedAt: string;
 }
 
-const FOUR_GB_BYTES = 4 * 1024 * 1024 * 1024;
+function formatModelMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function buildModelDescriptors(assetBase: string = DEFAULTS.assetBase): Record<ModelTierId, ModelDescriptor> {
   const registry = withBase(MODEL_REGISTRY, assetBase);
   const byTier = new Map<ModelTierId, ModelDescriptor>();
 
   for (const t of registry.tiers) {
+    const sizeLabel = formatModelMb(t.bytes);
     const label =
       t.tier === 'lite'
-        ? 'Lite (spliced-clean-lite @ 25 MB)'
-        : 'Full (spliced-clean @ 68 MB)';
+        ? `Lite (${t.id} @ ${sizeLabel})`
+        : `Full (${t.id} @ ${sizeLabel})`;
     const description =
       t.tier === 'lite'
-        ? 'Default for iOS/iPadOS and devices under 4 GB RAM. Fast streaming int8 Zipformer.'
-        : 'Higher recall int8 Zipformer model for flagship Android devices (>= 4 GB RAM).';
+        ? 'Default Tilawa v2 lite model for phones/tablets (93.3% held-out precision, lowest latency).'
+        : 'Larger Tilawa v2 full int8 Zipformer model (higher recall, heavier compute).';
     byTier.set(t.tier, {
       tier: t.tier,
       id: t.id,
@@ -256,13 +257,9 @@ export function buildModelDescriptors(assetBase: string = DEFAULTS.assetBase): R
 }
 
 export function getRecommendedModelTier(): ModelTierId {
-  if (Platform.OS === 'ios') {
-    return 'lite';
-  }
-  if (typeof Device.totalMemory === 'number' && Device.totalMemory < FOUR_GB_BYTES) {
-    return 'lite';
-  }
-  return 'full';
+  // Per Tilawa 2.0 benchmarks, lite c16 int8 scores higher precision (93.3% vs 91.9%)
+  // at ~2.7x smaller size and sustains lower real-time latency on both iOS and Android phones.
+  return 'lite';
 }
 
 export class ModelManager {

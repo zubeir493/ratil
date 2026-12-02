@@ -13,7 +13,9 @@ import type {
 } from '@tilawa/core';
 import {
   TOTAL_MUSHAF_PAGES,
+  ayahCoordKey,
   getMushafPage,
+  getPageAyahRanges,
   getPageForWord,
   getPageMeta,
   getSurahMeta,
@@ -21,10 +23,7 @@ import {
   wordCoordKey,
   type MushafWordToken,
 } from '@/data/mushafRepository';
-import {
-  AudioCaptureService,
-  type AudioLevelSample,
-} from '@/engine/AudioCaptureService';
+import { AudioCaptureService } from '@/engine/AudioCaptureService';
 import {
   ModelManager,
   getRecommendedModelTier,
@@ -42,18 +41,32 @@ import {
 import {
   PEEK_DURATION_MS,
   activeIntervalMs,
+  advanceRecallFrontier,
   clampAyahIntervalMs,
   clampWordIntervalMs,
   createInitialAutoRevealState,
+  getEffectiveMicRevealedCount,
   hideEntirePage,
+  isWordVisibleInMask,
   revealEntirePage,
+  setRecallFrontierForPage,
   stepHidePreviousAyah,
   stepRevealNextAyah,
   stepRevealTick,
-  toggleAyahOverride,
   type AutoRevealState,
+  type RecallFrontier,
   type RevealUnit,
 } from '@/hifdh/autoRevealController';
+import {
+  activateErrorGate,
+  clampFrontierForGate,
+  clampMicProgressForGate,
+  compareWordRef,
+  isBlockingSkipErrorClass,
+  stepErrorGateOnPosition,
+  tapErrorGateWord,
+  type RecitationErrorGate,
+} from '@/hifdh/errorGate';
 import { PracticeSheet } from '@/ui/components/PracticeSheet';
 import { ReaderDock } from '@/ui/components/ReaderDock';
 import { JumpSheet } from '@/ui/components/JumpSheet';
@@ -88,7 +101,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const [activePage, setActivePage] = useState(1);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [blindMode, setBlindMode] = useState(false);
-  const [recitationMode, setRecitationMode] = useState<RecitationMode>('memorize');
+  const [recitationMode, setRecitationMode] = useState<RecitationMode>('free');
 
   const [panel, setPanel] = useState<'contents' | 'settings' | 'practice' | null>(null);
   const [destination, setDestination] = useState<number | null>(null);
@@ -106,22 +119,23 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const [isListening, setIsListening] = useState(false);
   const [startingMic, setStartingMic] = useState(false);
-  const [audioLevel, setAudioLevel] = useState<AudioLevelSample>({
-    rms: 0,
-    dbfs: -60,
-    normalized: 0,
-  });
   const [lockedWord, setLockedWord] = useState<WordRef | null>(null);
   const [micProgress, setMicProgress] = useState<Record<number, number>>({});
+  const [recallFrontier, setRecallFrontier] = useState<RecallFrontier | null>(null);
+  const [manuallyRevealedWords, setManuallyRevealedWords] = useState<Record<string, true>>({});
   const [mistakeHighlights, setMistakeHighlights] = useState<Record<string, {
     keys: string[];
-    tone: 'confirmed' | 'resolved';
+    tone: 'hesitation' | 'confirmed' | 'resolved';
   }>>({});
   const wordErrors = useMemo(() => {
     const errors: Record<string, WordErrorTone> = {};
     for (const { keys, tone } of Object.values(mistakeHighlights)) {
       for (const key of keys) {
-        if (errors[key] !== 'confirmed') errors[key] = tone;
+        const current = errors[key];
+        if (current === 'confirmed') continue;
+        if (tone === 'confirmed' || tone === 'hesitation' || !current) {
+          errors[key] = tone;
+        }
       }
     }
     return errors;
@@ -145,8 +159,23 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const engineAdapterRef = useRef<RecitationEngineAdapter | null>(null);
   if (!engineAdapterRef.current) engineAdapterRef.current = new OnnxRuntimeNativeAdapter();
   const sessionRef = useRef<RecitationSessionHandle | null>(null);
+  const activeSessionTokenRef = useRef(0);
+  const unsubscribeSessionRef = useRef<(() => void) | null>(null);
+  const sessionLockedSurahRef = useRef<number | null>(null);
+  const sessionLastLockedWordRef = useRef<WordRef | null>(null);
+  const rawLockedWordRef = useRef<WordRef | null>(null);
+  const rawLockedSpanStartRef = useRef<WordRef | null>(null);
+  const approvedLockedWordRef = useRef<WordRef | null>(null);
+  const errorGateRef = useRef<RecitationErrorGate | null>(null);
+  const hesitationWordsRef = useRef<Map<string, WordRef[]>>(new Map());
   const startingMicRef = useRef(false);
   const unmountedRef = useRef(false);
+
+  const subscribeAudioLevel = useCallback(
+    (listener: (level: number) => void) =>
+      audioServiceRef.current!.subscribeLevel((sample) => listener(sample.normalized)),
+    []
+  );
 
   const refreshModelState = useCallback(async (tier: ModelTierId) => {
     try {
@@ -164,6 +193,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     const timers = peekTimersRef.current;
     return () => {
       unmountedRef.current = true;
+      activeSessionTokenRef.current += 1;
+      unsubscribeSessionRef.current?.();
+      unsubscribeSessionRef.current = null;
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
       if (toastTimerRef.current) {
@@ -201,8 +233,21 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     autoReveal.wordIntervalMs,
   ]);
 
+  useEffect(() => {
+    if (autoReveal.active && autoReveal.revealedWordCount > 0) {
+      setRecallFrontier((prev) =>
+        advanceRecallFrontier(prev, autoReveal.page, autoReveal.revealedWordCount)
+      );
+    }
+  }, [autoReveal.active, autoReveal.page, autoReveal.revealedWordCount]);
+
   const requestPage = useCallback((page: number) => {
-    if (page === activePageRef.current || page < 1 || page > TOTAL_MUSHAF_PAGES) return;
+    if (page < 1 || page > TOTAL_MUSHAF_PAGES) return;
+    if (page === activePageRef.current) {
+      setPageError(null);
+      setDestination(null);
+      return;
+    }
     setPageError(null);
     setDestination(page);
   }, []);
@@ -211,15 +256,23 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     activePageRef.current = page;
     setActivePage(page);
     setDestination((pending) => pending === page ? null : pending);
+    const targetData = getMushafPage(page);
+    const frontierCount = getEffectiveMicRevealedCount({
+      page,
+      pageTotalWords: targetData.recitableTokens.length,
+      frontier: recallFrontier,
+      micProgress,
+    });
     setAutoReveal((previous) => ({
-      ...createInitialAutoRevealState(getMushafPage(page), {
+      ...createInitialAutoRevealState(targetData, {
         unit: previous.unit,
         wordIntervalMs: previous.wordIntervalMs,
         ayahIntervalMs: previous.ayahIntervalMs,
       }),
       active: previous.active,
+      revealedWordCount: frontierCount,
     }));
-  }, []);
+  }, [micProgress, recallFrontier]);
 
   const failPage = useCallback((page: number) => {
     setDestination((pending) => pending === page ? null : pending);
@@ -277,6 +330,83 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     }, MISTAKE_TOAST_TTL_MS);
   }, []);
 
+  const dismissToastForEvent = useCallback((eventId: string) => {
+    setActiveToastMistake((curr) => {
+      if (curr?.id !== eventId) return curr;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      return null;
+    });
+  }, []);
+
+  const getRevealCap = useCallback((): { page: number; count: number } | null => {
+    let earliest: WordRef | null = errorGateRef.current?.blockedWords[0] ?? null;
+    for (const words of hesitationWordsRef.current.values()) {
+      for (const w of words) {
+        if (!earliest || compareWordRef(w, earliest) < 0) {
+          earliest = w;
+        }
+      }
+    }
+    if (!earliest) return null;
+    const capPage = getPageForWord(earliest);
+    const idx = getMushafPage(capPage).recitableTokens.findIndex((tok) =>
+      matchesWordRef(tok, earliest!)
+    );
+    return { page: capPage, count: idx >= 0 ? idx : 0 };
+  }, []);
+
+  const clampRevealToCap = useCallback((cap: { page: number; count: number }) => {
+    setMicProgress((prev) => clampMicProgressForGate(prev, cap.page, cap.count));
+    setRecallFrontier((prev) => clampFrontierForGate(prev, cap.page, cap.count));
+  }, []);
+
+  const applyApprovedPosition = useCallback(
+    (word: WordRef) => {
+      const targetPage = getPageForWord(word);
+      const matched = getMushafPage(targetPage).recitableTokens.find((token) =>
+        matchesWordRef(token, word)
+      );
+      if (!matched) return;
+
+      setLockedWord((previous) =>
+        previous &&
+        previous.surah === word.surah &&
+        previous.ayah === word.ayah &&
+        previous.word === word.word
+          ? previous
+          : word
+      );
+
+      let revealPage = targetPage;
+      let revealCount = matched.pageWordIndex + 1;
+      const cap = getRevealCap();
+      if (cap) {
+        if (revealPage > cap.page) {
+          revealPage = cap.page;
+          revealCount = cap.count;
+        } else if (revealPage === cap.page && revealCount > cap.count) {
+          revealCount = cap.count;
+        }
+      }
+
+      if (revealCount > 0) {
+        setMicProgress((previous) =>
+          (previous[revealPage] ?? 0) >= revealCount
+            ? previous
+            : { ...previous, [revealPage]: revealCount }
+        );
+        setRecallFrontier((previous) =>
+          advanceRecallFrontier(previous, revealPage, revealCount)
+        );
+      }
+      requestPage(cap && targetPage > cap.page ? cap.page : targetPage);
+    },
+    [getRevealCap, requestPage]
+  );
+
   const handleEngineEvent = useCallback(
     (event: EngineEvent) => {
       if (unmountedRef.current) return;
@@ -285,109 +415,267 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         const word = event.observed[0]?.word;
         if (event.state !== 'locked' || !word) return;
 
-        const targetPage = getPageForWord(word);
-        const matched = getMushafPage(targetPage).recitableTokens.find((token) => matchesWordRef(token, word));
-        if (!matched) return;
+        // Lock onto the active surah, allowing seamless continuation when finishing the surah's last ayah.
+        if (sessionLockedSurahRef.current === null) {
+          sessionLockedSurahRef.current = word.surah;
+        } else if (word.surah !== sessionLockedSurahRef.current) {
+          const prevWord = sessionLastLockedWordRef.current;
+          const prevMaxAyah = prevWord ? (getSurahMeta(prevWord.surah)?.versesCount ?? Infinity) : Infinity;
+          const isValidContinuation =
+            prevWord !== null &&
+            prevWord.surah === sessionLockedSurahRef.current &&
+            prevWord.ayah >= prevMaxAyah &&
+            (word.ayah <= 2 || event.observed[0]?.span?.start?.ayah === 1) &&
+            (prevWord.surah === 1 || word.surah === prevWord.surah + 1);
+          if (!isValidContinuation) return;
+          sessionLockedSurahRef.current = word.surah;
+        }
 
-        setLockedWord(word);
-        const count = matched.pageWordIndex + 1;
-        setMicProgress((previous) => (previous[targetPage] ?? 0) >= count
-          ? previous
-          : { ...previous, [targetPage]: count }
-        );
-        requestPage(targetPage);
+        const spanStart = event.observed[0]?.span?.start ?? null;
+        const prevRawWord = rawLockedWordRef.current;
+        const prevRawSpanStart = rawLockedSpanStartRef.current;
+        rawLockedWordRef.current = word;
+        rawLockedSpanStartRef.current = spanStart;
+
+        const activeGate = errorGateRef.current;
+        if (activeGate) {
+          const res = stepErrorGateOnPosition({
+            gate: activeGate,
+            word,
+            spanStart,
+            prevRawWord,
+            prevRawSpanStart,
+          });
+          errorGateRef.current = res.gate;
+          if (!res.allowTrackingUpdate) {
+            return;
+          }
+          if (res.cleared) {
+            setMistakeHighlights((previous) => {
+              const entry = previous[activeGate.eventId];
+              if (!entry || entry.tone !== 'confirmed') return previous;
+              return { ...previous, [activeGate.eventId]: { ...entry, tone: 'resolved' } };
+            });
+            dismissToastForEvent(activeGate.eventId);
+          }
+        }
+
+        sessionLastLockedWordRef.current = word;
+        approvedLockedWordRef.current = word;
+        applyApprovedPosition(word);
         return;
       }
 
       if (event.type === 'checker') {
-        if (event.state !== 'confirmed' && event.state !== 'resolved') return;
-        const tone = event.state;
-        const keys = getCheckerHighlightWords(event).map(({ surah, ayah, word }) =>
+        const affectedWords = getCheckerHighlightWords(event);
+        const keys = affectedWords.map(({ surah, ayah, word }) =>
           wordCoordKey(surah, ayah, word)
         );
+        const blocksProgress = isBlockingSkipErrorClass(event.errorClass);
+        if (event.state === 'suspected') {
+          if (blocksProgress) {
+            hesitationWordsRef.current.set(event.id, [...affectedWords]);
+            const cap = getRevealCap();
+            if (cap) {
+              clampRevealToCap(cap);
+              requestPage(cap.page);
+            }
+          }
+          setMistakeHighlights((previous) => {
+            if (previous[event.id]?.tone === 'confirmed') return previous;
+            return { ...previous, [event.id]: { keys, tone: 'hesitation' } };
+          });
+          return;
+        }
+        if (event.state === 'uncertain') {
+          const hadSkipHesitation = hesitationWordsRef.current.delete(event.id);
+          setMistakeHighlights((previous) => {
+            if (previous[event.id]?.tone !== 'hesitation') return previous;
+            const next = { ...previous };
+            delete next[event.id];
+            return next;
+          });
+          if (hadSkipHesitation && !errorGateRef.current && approvedLockedWordRef.current) {
+            applyApprovedPosition(approvedLockedWordRef.current);
+          }
+          return;
+        }
+        if (event.state !== 'confirmed' && event.state !== 'resolved') return;
+        const tone = event.state;
+        const hadSkipHesitation = hesitationWordsRef.current.delete(event.id);
         setMistakeHighlights((previous) => ({
           ...previous,
           [event.id]: { keys: tone === 'resolved' ? previous[event.id]?.keys ?? keys : keys, tone },
         }));
         if (tone === 'confirmed') {
+          if (blocksProgress) {
+            const nextGate = activateErrorGate(errorGateRef.current, event.id, affectedWords);
+            errorGateRef.current = nextGate;
+            if (nextGate) {
+              approvedLockedWordRef.current = nextGate.anchorTokenBeforeError;
+              if (nextGate.anchorTokenBeforeError) {
+                sessionLastLockedWordRef.current = nextGate.anchorTokenBeforeError;
+              }
+              setLockedWord(nextGate.anchorTokenBeforeError);
+              clampRevealToCap({ page: nextGate.gatePage, count: nextGate.preErrorRevealCount });
+              requestPage(nextGate.gatePage);
+            }
+          }
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
             () => {}
           );
           showLiveMistakeToast(event);
+        } else if (hadSkipHesitation && !errorGateRef.current && approvedLockedWordRef.current) {
+          applyApprovedPosition(approvedLockedWordRef.current);
         }
       }
     },
-    [requestPage, showLiveMistakeToast]
+    [
+      applyApprovedPosition,
+      clampRevealToCap,
+      dismissToastForEvent,
+      getRevealCap,
+      requestPage,
+      showLiveMistakeToast,
+    ]
   );
 
   const handleStartListening = useCallback(async () => {
     if (isListening || isPreparingModel || startingMicRef.current) return;
     startingMicRef.current = true;
+    const sessionToken = ++activeSessionTokenRef.current;
     setStartingMic(true);
     setEngineError(null);
 
     try {
       const ready = await ensureEngineReady();
+      if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+        return;
+      }
       if (!ready) {
         setPanel('settings');
         return;
       }
+
+      unsubscribeSessionRef.current?.();
+      unsubscribeSessionRef.current = null;
+      sessionRef.current?.dispose();
+      sessionRef.current = null;
+
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      for (const timer of peekTimersRef.current.values()) clearTimeout(timer);
+      peekTimersRef.current.clear();
+
       setMistakeHighlights({});
       setActiveToastMistake(null);
       setLockedWord(null);
       setMicProgress({});
+      setRecallFrontier(null);
+      setManuallyRevealedWords({});
+      setAutoReveal((prev) => ({
+        ...prev,
+        peekingWordIds: {},
+        revealedWordCount: prev.active ? 0 : prev.revealedWordCount,
+      }));
+      errorGateRef.current = null;
+      hesitationWordsRef.current.clear();
+      rawLockedWordRef.current = null;
+      rawLockedSpanStartRef.current = null;
+      approvedLockedWordRef.current = null;
+      sessionLockedSurahRef.current = null;
+      sessionLastLockedWordRef.current = null;
 
       const passage =
         recitationMode === 'memorize' ? activePageData.primaryPassage : null;
+      const sessionPolicy = {
+        ...LIVE_CONFIRM_POLICY,
+        lockSessionSurah: true,
+        pageRanges: getPageAyahRanges(activePageData),
+      };
       const session =
         passage !== null
-          ? engineAdapterRef.current!.startMemorization(passage, LIVE_CONFIRM_POLICY)
-          : engineAdapterRef.current!.startFreeRecitation(LIVE_CONFIRM_POLICY);
+          ? engineAdapterRef.current!.startMemorization(passage, sessionPolicy)
+          : engineAdapterRef.current!.startFreeRecitation(sessionPolicy);
 
       sessionRef.current = session;
-      session.subscribe(handleEngineEvent);
+      unsubscribeSessionRef.current = session.subscribe((event) => {
+        if (activeSessionTokenRef.current !== sessionToken) return;
+        handleEngineEvent(event);
+      });
 
       await activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+      if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+        unsubscribeSessionRef.current?.();
+        unsubscribeSessionRef.current = null;
+        session.dispose();
+        if (sessionRef.current === session) sessionRef.current = null;
+        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+        return;
+      }
 
       await audioServiceRef.current!.start(
         {
-          onLevel: (lvl) => {
-            if (!unmountedRef.current) setAudioLevel(lvl);
-          },
           onChunk: (chunk) => {
+            if (activeSessionTokenRef.current !== sessionToken) return;
             const active = sessionRef.current;
-            if (!active || active.state !== 'active') return;
+            if (!active || active !== session || active.state !== 'active') return;
             void active
               .pushAudio(chunk.samples, chunk.sampleRate)
               .catch((err) => {
-                if (!unmountedRef.current) {
+                if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
                   setEngineError(err instanceof Error ? err.message : String(err));
                 }
               });
           },
           onError: (err) => {
-            if (!unmountedRef.current) setEngineError(err.message);
+            if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
+              setEngineError(err.message);
+            }
           },
         },
-        { chunkDurationMs: 250 }
+        { chunkDurationMs: 200 }
       );
 
-      if (!unmountedRef.current) {
-        setIsListening(true);
+      if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+        await audioServiceRef.current!.stop();
+        unsubscribeSessionRef.current?.();
+        unsubscribeSessionRef.current = null;
+        session.dispose();
+        if (sessionRef.current === session) sessionRef.current = null;
+        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+        return;
       }
+
+      setIsListening(true);
     } catch (err) {
+      unsubscribeSessionRef.current?.();
+      unsubscribeSessionRef.current = null;
       sessionRef.current?.dispose();
       sessionRef.current = null;
       await audioServiceRef.current?.stop();
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
-      setEngineError(err instanceof Error ? err.message : String(err));
-      setPanel('settings');
+      errorGateRef.current = null;
+      hesitationWordsRef.current.clear();
+      rawLockedWordRef.current = null;
+      rawLockedSpanStartRef.current = null;
+      approvedLockedWordRef.current = null;
+      sessionLockedSurahRef.current = null;
+      sessionLastLockedWordRef.current = null;
+      if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
+        setEngineError(err instanceof Error ? err.message : String(err));
+        setPanel('settings');
+      }
     } finally {
-      startingMicRef.current = false;
-      if (!unmountedRef.current) setStartingMic(false);
+      if (activeSessionTokenRef.current === sessionToken) {
+        startingMicRef.current = false;
+        if (!unmountedRef.current) setStartingMic(false);
+      }
     }
   }, [
-    activePageData.primaryPassage,
+    activePageData,
     ensureEngineReady,
     handleEngineEvent,
     isListening,
@@ -396,20 +684,73 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   ]);
 
   const handleStopListening = useCallback(async () => {
-    if (!isListening) return;
+    if (!isListening && !startingMicRef.current && !sessionRef.current) return;
+    activeSessionTokenRef.current += 1;
+    startingMicRef.current = false;
+    setStartingMic(false);
     setIsListening(false);
+    unsubscribeSessionRef.current?.();
+    unsubscribeSessionRef.current = null;
+
+    const active = sessionRef.current;
+    sessionRef.current = null;
+    errorGateRef.current = null;
+    hesitationWordsRef.current.clear();
+    rawLockedWordRef.current = null;
+    rawLockedSpanStartRef.current = null;
+    approvedLockedWordRef.current = null;
+    sessionLockedSurahRef.current = null;
+    sessionLastLockedWordRef.current = null;
+    setLockedWord(null);
+
     try {
       await audioServiceRef.current!.stop();
-      const active = sessionRef.current;
-      if (active) {
-        await active.end();
-        active.dispose();
-        sessionRef.current = null;
-      }
+      active?.dispose();
     } finally {
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
     }
   }, [isListening]);
+
+  const handleTapErrorWord = useCallback(
+    (token: MushafWordToken) => {
+      const existingPeek = peekTimersRef.current.get(token.id);
+      if (existingPeek) {
+        clearTimeout(existingPeek);
+        peekTimersRef.current.delete(token.id);
+      }
+      setManuallyRevealedWords((prev) =>
+        prev[token.id] ? prev : { ...prev, [token.id]: true }
+      );
+
+      const gate = errorGateRef.current;
+      if (gate && gate.blockedWords.some((w) => matchesWordRef(token, w))) {
+        const res = tapErrorGateWord(gate, token);
+        errorGateRef.current = res.gate;
+        if (res.cleared) {
+          setMistakeHighlights((previous) => {
+            const entry = previous[gate.eventId];
+            if (!entry || entry.tone !== 'confirmed') return previous;
+            return { ...previous, [gate.eventId]: { ...entry, tone: 'resolved' } };
+          });
+          dismissToastForEvent(gate.eventId);
+          const tokRef: WordRef = { surah: token.surah, ayah: token.ayah, word: token.word };
+          sessionLastLockedWordRef.current = tokRef;
+          approvedLockedWordRef.current = tokRef;
+          setLockedWord(tokRef);
+        }
+        if (res.revealedUpTo) {
+          const { page, count } = res.revealedUpTo;
+          if (count > 0) {
+            setMicProgress((prev) =>
+              (prev[page] ?? 0) >= count ? prev : { ...prev, [page]: count }
+            );
+            setRecallFrontier((prev) => advanceRecallFrontier(prev, page, count));
+          }
+        }
+      }
+    },
+    [dismissToastForEvent]
+  );
 
   const handlePeekWord = useCallback((wordId: string) => {
     const existing = peekTimersRef.current.get(wordId);
@@ -449,12 +790,47 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const handlePressAyahMarker = useCallback(
     (surah: number, ayah: number) => {
-      setAutoReveal((prev) => toggleAyahOverride(prev, `${surah}:${ayah}`, activePageData, {
-        blindMode,
-        micRevealedWordCount: micProgress[activePageData.page] ?? 0,
+      if (!blindMode && !autoReveal.active) return;
+      const ayahKey = `${surah}:${ayah}`;
+      const bound = activePageData.ayahWordBounds.find((b) => b.ayahKey === ayahKey);
+      if (!bound) return;
+
+      const currentMic = getEffectiveMicRevealedCount({
+        page: activePageData.page,
+        pageTotalWords: activePageData.recitableTokens.length,
+        frontier: recallFrontier,
+        micProgress,
+      });
+      const ayahTokens = activePageData.recitableTokens.slice(bound.startWordIdx, bound.endWordIdx + 1);
+      const fullyVisible = ayahTokens.every((word) =>
+        isWordVisibleInMask({
+          pageWordIndex: word.pageWordIndex,
+          wordId: word.id,
+          ayahKey,
+          blindMode,
+          autoReveal,
+          micRevealedWordCount: currentMic,
+        })
+      );
+
+      const targetCount = fullyVisible ? bound.startWordIdx : bound.endWordIdx + 1;
+      const prevPageTotal = activePageData.page > 1
+        ? getMushafPage(activePageData.page - 1).recitableTokens.length
+        : 0;
+
+      setAutoReveal((prev) => ({
+        ...prev,
+        playing: false,
+        ayahOverrides: {},
+        peekingWordIds: {},
+        revealedWordCount: targetCount,
       }));
+      setMicProgress((prev) => ({ ...prev, [activePageData.page]: targetCount }));
+      setRecallFrontier(
+        setRecallFrontierForPage(activePageData.page, targetCount, prevPageTotal)
+      );
     },
-    [activePageData, blindMode, micProgress]
+    [activePageData, autoReveal, blindMode, micProgress, recallFrontier]
   );
 
   const closePanel = useCallback(() => setPanel(null), []);
@@ -471,33 +847,76 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   }, [activePage, autoReveal.active, destination]);
 
   const lockedPage = lockedWord ? getPageForWord(lockedWord) : null;
-  const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => (
-    <MushafPage
-      pageData={getMushafPage(page)}
-      isCurrent={page === activePage}
-      width={canvasSize.width}
-      height={canvasSize.height}
-      theme={theme}
-      blindMode={blindMode}
-      autoReveal={warmReveal.get(page) ?? autoReveal}
-      activeLockedWord={lockedPage === page ? lockedWord : null}
-      micRevealedWordCount={micProgress[page] ?? 0}
-      wordErrors={wordErrors}
-      bookmarkedWords={bookmarkedWords}
-      onPaint={onPaint}
-      onPeekWord={handlePeekWord}
-      onDoubleTapWord={handleDoubleTapWord}
-      onPressAyahMarker={handlePressAyahMarker}
-    />
-  ), [
+  const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => {
+    const pageData = getMushafPage(page);
+    const effectiveMicCount = getEffectiveMicRevealedCount({
+      page,
+      pageTotalWords: pageData.recitableTokens.length,
+      frontier: recallFrontier,
+      micProgress,
+    });
+    return (
+      <MushafPage
+        pageData={pageData}
+        isCurrent={page === activePage}
+        width={canvasSize.width}
+        height={canvasSize.height}
+        theme={theme}
+        blindMode={blindMode}
+        autoReveal={warmReveal.get(page) ?? autoReveal}
+        activeLockedWord={lockedPage === page ? lockedWord : null}
+        micRevealedWordCount={effectiveMicCount}
+        manuallyRevealedWords={manuallyRevealedWords}
+        wordErrors={wordErrors}
+        bookmarkedWords={bookmarkedWords}
+        onPaint={onPaint}
+        onPeekWord={handlePeekWord}
+        onTapErrorWord={handleTapErrorWord}
+        onDoubleTapWord={handleDoubleTapWord}
+        onPressAyahMarker={handlePressAyahMarker}
+      />
+    );
+  }, [
     activePage, canvasSize.width, canvasSize.height, theme, blindMode, warmReveal, autoReveal, lockedPage,
-    lockedWord, micProgress, wordErrors, bookmarkedWords, handlePeekWord, handleDoubleTapWord, handlePressAyahMarker,
+    lockedWord, micProgress, recallFrontier, manuallyRevealedWords, wordErrors, bookmarkedWords,
+    handlePeekWord, handleTapErrorWord, handleDoubleTapWord, handlePressAyahMarker,
   ]);
 
   const pageMeta = getPageMeta(activePage);
   const activeSurah = getSurahMeta(pageMeta.surahs[0] ?? 1);
   const openingPage = destination !== null && Math.abs(destination - activePage) > 1;
   const masked = blindMode || autoReveal.active;
+  const hideToastExpectedWord = useMemo(() => {
+    if (!activeToastMistake || !masked) return false;
+    const affected = getCheckerHighlightWords(activeToastMistake);
+    return affected.some((w) => {
+      const p = getPageForWord(w);
+      const pageData = getMushafPage(p);
+      const tok = pageData.recitableTokens.find((t) => matchesWordRef(t, w));
+      if (!tok) return true;
+      const effectiveMic = getEffectiveMicRevealedCount({
+        page: p,
+        pageTotalWords: pageData.recitableTokens.length,
+        frontier: recallFrontier,
+        micProgress,
+      });
+      const revealState = p === activePage
+        ? autoReveal
+        : { ...createInitialAutoRevealState(pageData), active: autoReveal.active };
+      return !isWordVisibleInMask({
+        pageWordIndex: tok.pageWordIndex,
+        wordId: tok.id,
+        ayahKey: ayahCoordKey(tok.surah, tok.ayah),
+        blindMode,
+        autoReveal: revealState,
+        micRevealedWordCount: effectiveMic,
+        manuallyRevealedIds: manuallyRevealedWords,
+      });
+    });
+  }, [
+    activePage, activeToastMistake, autoReveal, blindMode,
+    manuallyRevealedWords, masked, micProgress, recallFrontier,
+  ]);
 
   const selectPalette = (id: MushafThemeId) => {
     setThemeId(id);
@@ -589,6 +1008,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       <MistakeToast
         theme={theme}
         mistake={activeToastMistake}
+        hideExpectedWord={hideToastExpectedWord}
         topOffset={insets.top + 72}
         onDismiss={(id) => {
           if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -635,10 +1055,16 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           practicing={autoReveal.active}
           listening={isListening}
           preparing={isPreparingModel || startingMic}
-          audioLevel={audioLevel.normalized}
+          subscribeAudioLevel={subscribeAudioLevel}
           onToggleRecall={() => {
-            setBlindMode(!masked);
+            const nextBlind = !masked;
+            setBlindMode(nextBlind);
             setAutoReveal((previous) => ({ ...hideEntirePage(previous), active: false }));
+            setManuallyRevealedWords({});
+            if (!nextBlind || !isListening) {
+              setMicProgress({});
+              setRecallFrontier(null);
+            }
           }}
           onPractice={() => setPanel('practice')}
           onRecite={handleStartListening}
@@ -665,12 +1091,47 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onToggleAutoReveal={(enabled) => {
           setBlindMode(false);
           setAutoReveal((previous) => ({ ...hideEntirePage(previous), active: enabled }));
+          setManuallyRevealedWords({});
+          setMicProgress({});
+          setRecallFrontier(null);
         }}
         onTogglePlay={() => setAutoReveal((previous) => ({ ...previous, playing: !previous.playing }))}
-        onStepNextAyah={() => setAutoReveal((previous) => stepRevealNextAyah(previous, activePageData))}
-        onStepPrevAyah={() => setAutoReveal((previous) => stepHidePreviousAyah(previous, activePageData))}
-        onRevealAllPage={() => setAutoReveal((previous) => revealEntirePage(previous, activePageData))}
-        onHideAllPage={() => setAutoReveal(hideEntirePage)}
+        onStepNextAyah={() => {
+          const next = stepRevealNextAyah(autoReveal, activePageData);
+          setAutoReveal(next);
+          if (next.revealedWordCount > 0) {
+            setRecallFrontier((prev) =>
+              advanceRecallFrontier(prev, activePageData.page, next.revealedWordCount)
+            );
+          }
+        }}
+        onStepPrevAyah={() => {
+          const next = stepHidePreviousAyah(autoReveal, activePageData);
+          const prevTotal = activePageData.page > 1
+            ? getMushafPage(activePageData.page - 1).recitableTokens.length
+            : 0;
+          setAutoReveal(next);
+          setMicProgress((prev) => ({ ...prev, [activePageData.page]: next.revealedWordCount }));
+          setRecallFrontier(
+            setRecallFrontierForPage(activePageData.page, next.revealedWordCount, prevTotal)
+          );
+        }}
+        onRevealAllPage={() => {
+          const next = revealEntirePage(autoReveal, activePageData);
+          setAutoReveal(next);
+          setRecallFrontier((prev) =>
+            advanceRecallFrontier(prev, activePageData.page, next.revealedWordCount)
+          );
+        }}
+        onHideAllPage={() => {
+          const prevTotal = activePage > 1
+            ? getMushafPage(activePage - 1).recitableTokens.length
+            : 0;
+          setAutoReveal(hideEntirePage);
+          setManuallyRevealedWords({});
+          setMicProgress((prev) => ({ ...prev, [activePage]: 0 }));
+          setRecallFrontier(setRecallFrontierForPage(activePage, 0, prevTotal));
+        }}
         onChangeUnit={(unit: RevealUnit) => setAutoReveal((previous) => ({ ...previous, unit }))}
         onChangeIntervalMs={(ms) => setAutoReveal((previous) =>
           previous.unit === 'word'

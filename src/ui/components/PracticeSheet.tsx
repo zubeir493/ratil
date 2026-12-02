@@ -28,8 +28,8 @@ interface PracticeSheetProps {
 }
 
 const MODES = [
-  { id: 'memorize', title: 'This passage', description: 'Check the selected passage', Icon: BookOpenCheck },
-  { id: 'free', title: 'Follow recitation', description: 'Find and follow your place', Icon: ScanLine },
+  { id: 'free', title: 'Follow recitation', description: 'Detect your surah or ayah & check errors', Icon: ScanLine },
+  { id: 'memorize', title: 'This passage', description: 'Strictly check from start of current page', Icon: BookOpenCheck },
 ] as const;
 
 export function PracticeSheet({

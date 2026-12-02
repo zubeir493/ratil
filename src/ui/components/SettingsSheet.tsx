@@ -87,7 +87,11 @@ export function SettingsSheet({
           </View>
           <View style={styles.fill}>
             <Text style={[styles.section, { color: theme.textPrimary }]}>Offline recitation</Text>
-            <Text style={[styles.detail, { color: theme.textMuted }]}>{status}</Text>
+            <Text style={[styles.detail, { color: theme.textMuted }]}>
+              {engineInfo
+                ? `${status} · ${engineInfo.id}@${engineInfo.version} · ${engineInfo.backend}`
+                : status}
+            </Text>
           </View>
           <ChevronDown
             size={19}
@@ -113,8 +117,10 @@ export function SettingsSheet({
                       borderColor: selected ? theme.accent : theme.border,
                     }]}
                   >
-                    <Text style={[styles.label, { color: theme.textPrimary }]}>{tier === 'lite' ? 'Lite · 25 MB' : 'Full · 68 MB'}</Text>
-                    {tier === recommendedTier && <Text style={[styles.detail, { color: theme.textMuted }]}>Recommended</Text>}
+                    <Text style={[styles.label, { color: theme.textPrimary }]}>
+                      {tier === 'lite' ? 'Lite v2 · 23.5 MB' : 'Full v2 · 64.7 MB'}
+                    </Text>
+                    {tier === recommendedTier && <Text style={[styles.detail, { color: theme.textMuted }]}>Recommended (93.3%)</Text>}
                   </Pressable>
                 );
               })}

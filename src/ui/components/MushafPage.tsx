@@ -28,10 +28,12 @@ export interface MushafPageProps {
   autoReveal: AutoRevealState;
   activeLockedWord: WordRef | null;
   micRevealedWordCount: number;
+  manuallyRevealedWords?: Readonly<Record<string, true>>;
   wordErrors: Record<string, WordErrorTone>;
   bookmarkedWords: Record<string, true>;
   onPaint: (ready: boolean) => void;
   onPeekWord: (wordId: string) => void;
+  onTapErrorWord?: (token: MushafWordToken) => void;
   onDoubleTapWord: (token: MushafWordToken) => void;
   onPressAyahMarker: (surah: number, ayah: number) => void;
 }
@@ -103,10 +105,12 @@ export const MushafPage = React.memo(function MushafPage({
   autoReveal,
   activeLockedWord,
   micRevealedWordCount,
+  manuallyRevealedWords,
   wordErrors,
   bookmarkedWords,
   onPaint,
   onPeekWord,
+  onTapErrorWord,
   onDoubleTapWord,
   onPressAyahMarker,
 }: MushafPageProps) {
@@ -151,12 +155,13 @@ export const MushafPage = React.memo(function MushafPage({
         blindMode,
         autoReveal,
         micRevealedWordCount,
+        manuallyRevealedIds: manuallyRevealedWords,
       }),
       active: activeLockedWord !== null && matchesWordRef(token, activeLockedWord),
       error,
       bookmarked: Boolean(bookmarkedWords[token.id]),
     };
-  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, activeLockedWord, bookmarkedWords]);
+  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeLockedWord, bookmarkedWords]);
 
   return (
     <View
@@ -210,17 +215,22 @@ export const MushafPage = React.memo(function MushafPage({
               </View>
             );
           })}
-          {words.map(({ token, left: wordLeft, top: wordTop, width: wordWidth }, index) => (
-            <WordToken
-              key={token.id}
-              token={token}
-              visible={appearances[index]!.visible}
-              style={{ position: 'absolute', left: wordLeft, top: wordTop, width: wordWidth, height: rowHeight }}
-              onPeekWord={onPeekWord}
-              onDoubleTapWord={onDoubleTapWord}
-              onPressAyahMarker={blindMode || autoReveal.active ? onPressAyahMarker : undefined}
-            />
-          ))}
+          {words.map(({ token, left: wordLeft, top: wordTop, width: wordWidth }, index) => {
+            const wordError = appearances[index]!.error;
+            return (
+              <WordToken
+                key={token.id}
+                token={token}
+                visible={appearances[index]!.visible}
+                hasError={wordError === 'confirmed' || wordError === 'hesitation'}
+                style={{ position: 'absolute', left: wordLeft, top: wordTop, width: wordWidth, height: rowHeight }}
+                onPeekWord={onPeekWord}
+                onTapErrorWord={onTapErrorWord}
+                onDoubleTapWord={onDoubleTapWord}
+                onPressAyahMarker={blindMode || autoReveal.active ? onPressAyahMarker : undefined}
+              />
+            );
+          })}
         </>
       ) : (
         <View style={styles.status}>

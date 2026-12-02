@@ -15,7 +15,7 @@
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",
     "@siteed/audio-studio": "^3.2.2",
-    "@tilawa/core": "1.0.0-rc.1",
+    "@tilawa/core": "^2.0.1",
     "expo": "~58.1.0",
     "expo-asset": "~58.0.21",
     "expo-crypto": "~58.0.9",

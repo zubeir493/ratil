@@ -8,7 +8,9 @@ interface WordTokenProps {
   token: MushafWordToken;
   style: ViewStyle;
   visible: boolean;
+  hasError?: boolean;
   onPeekWord: (id: string) => void;
+  onTapErrorWord?: (token: MushafWordToken) => void;
   onDoubleTapWord: (token: MushafWordToken) => void;
   onPressAyahMarker?: (surah: number, ayah: number) => void;
 }
@@ -17,7 +19,9 @@ export const WordToken = React.memo(function WordToken({
   token,
   style,
   visible,
+  hasError = false,
   onPeekWord,
+  onTapErrorWord,
   onDoubleTapWord,
   onPressAyahMarker,
 }: WordTokenProps) {
@@ -30,6 +34,10 @@ export const WordToken = React.memo(function WordToken({
   function handlePress() {
     if (token.isMarkerOnly) {
       onPressAyahMarker?.(token.surah, token.ayah);
+      return;
+    }
+    if (hasError && onTapErrorWord) {
+      onTapErrorWord(token);
       return;
     }
     const now = Date.now();
