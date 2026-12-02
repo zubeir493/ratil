@@ -1,16 +1,19 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AlertCircle, X } from 'lucide-react-native';
+import { AlertCircle, ArrowRightLeft, X } from 'lucide-react-native';
 import type { CheckerEvent } from '@tilawa/core';
 import { BUNDLED_FONTS } from '@/data/QcfFontManager';
 import { getArabicTextForLocation } from '@/data/mushafRepository';
+import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
 import type { ThemePalette } from '@/ui/theme';
 
 export interface MistakeToastProps {
   theme: ThemePalette;
   mistake: CheckerEvent | null;
+  mutashabihatSlip?: MutashabihatSlip | null;
   hideExpectedWord?: boolean;
   topOffset: number;
+  onOpenMutashabihat?: (slip: MutashabihatSlip) => void;
   onDismiss: (id: string) => void;
 }
 
@@ -24,41 +27,69 @@ const ERROR_LABELS: Record<string, string> = {
 export function MistakeToast({
   theme,
   mistake,
+  mutashabihatSlip = null,
   hideExpectedWord = false,
   topOffset,
+  onOpenMutashabihat,
   onDismiss,
 }: MistakeToastProps) {
   if (!mistake) {
     return null;
   }
 
-  const label = ERROR_LABELS[mistake.errorClass] ?? 'Correction';
+  const label = mutashabihatSlip
+    ? `Mutashabihat (${mutashabihatSlip.sibling.surah}:${mutashabihatSlip.sibling.ayah})`
+    : ERROR_LABELS[mistake.errorClass] ?? 'Correction';
   const lookup = getArabicTextForLocation(mistake.location);
   const coordLabel = `${lookup?.surahName ?? `Surah ${mistake.location.surah}`} ${mistake.location.ayah}:${mistake.location.word}`;
-  const locLabel = hideExpectedWord ? `${coordLabel} · Recite or tap to reveal` : coordLabel;
+  const locLabel = hideExpectedWord
+    ? `${coordLabel} · Recite or tap to reveal`
+    : mutashabihatSlip
+      ? `${coordLabel} · Tap to compare verses`
+      : coordLabel;
 
   return (
     <View style={[styles.wrap, { top: topOffset }]} pointerEvents="box-none">
-      <View
+      <Pressable
+        disabled={!mutashabihatSlip || !onOpenMutashabihat}
+        onPress={() => {
+          if (mutashabihatSlip && onOpenMutashabihat) {
+            onOpenMutashabihat(mutashabihatSlip);
+          }
+        }}
         style={[
           styles.pill,
           {
             backgroundColor: theme.surface,
-            borderColor: theme.errorConfirmed,
+            borderColor: mutashabihatSlip ? theme.errorResolved : theme.errorConfirmed,
           },
         ]}
       >
         <View
           style={[
             styles.iconCircle,
-            { backgroundColor: theme.errorConfirmedSoft },
+            {
+              backgroundColor: mutashabihatSlip
+                ? theme.hesitationSoft
+                : theme.errorConfirmedSoft,
+            },
           ]}
         >
-          <AlertCircle size={16} strokeWidth={1.5} color={theme.errorConfirmed} />
+          {mutashabihatSlip ? (
+            <ArrowRightLeft size={15} strokeWidth={1.65} color={theme.errorResolved} />
+          ) : (
+            <AlertCircle size={16} strokeWidth={1.5} color={theme.errorConfirmed} />
+          )}
         </View>
 
         <View style={styles.metaCol}>
-          <Text numberOfLines={1} style={[styles.errorKind, { color: theme.errorConfirmed }]}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.errorKind,
+              { color: mutashabihatSlip ? theme.errorResolved : theme.errorConfirmed },
+            ]}
+          >
             {label}
           </Text>
           <Text numberOfLines={1} style={[styles.locText, { color: theme.textMuted }]}>
@@ -88,7 +119,7 @@ export function MistakeToast({
         >
           <X size={15} strokeWidth={1.5} color={theme.textMuted} />
         </Pressable>
-      </View>
+      </Pressable>
     </View>
   );
 }

@@ -8,6 +8,7 @@ export default defineConfig({
       'react-native': path.resolve(__dirname, 'src/engine/__tests__/mocks/react-native.ts'),
       'expo-device': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-device.ts'),
       'expo-file-system': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-file-system.ts'),
+      'expo-sqlite': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-sqlite.ts'),
       'expo-modules-core': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-modules-core.ts'),
       '@siteed/audio-studio': path.resolve(__dirname, 'src/engine/__tests__/mocks/audio-studio.ts'),
     },

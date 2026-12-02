@@ -1,1 +1,1 @@
-export type RecitationMode = 'memorize' | 'free';
+export type RecitationMode = 'free' | 'memorize' | 'takrar';

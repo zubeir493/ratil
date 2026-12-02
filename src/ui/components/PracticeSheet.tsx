@@ -1,6 +1,6 @@
 ﻿import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { BookOpenCheck, Minus, Pause, Play, Plus, ScanLine, Timer } from 'lucide-react-native';
+import { BookOpenCheck, Minus, Pause, Play, Plus, Repeat, ScanLine, Timer } from 'lucide-react-native';
 import {
   AYAH_INTERVAL_MAX_MS, AYAH_INTERVAL_MIN_MS, WORD_INTERVAL_MAX_MS, WORD_INTERVAL_MIN_MS,
   type AutoRevealState, type RevealUnit,
@@ -13,10 +13,14 @@ interface PracticeSheetProps {
   visible: boolean;
   theme: ThemePalette;
   mode: RecitationMode;
+  takrarGoal: number;
+  takrarScope: 'page' | 'first-ayah';
   listening: boolean;
   state: AutoRevealState;
   onClose: () => void;
   onChangeMode: (mode: RecitationMode) => void;
+  onChangeTakrarGoal: (goal: number) => void;
+  onChangeTakrarScope: (scope: 'page' | 'first-ayah') => void;
   onToggleAutoReveal: (enabled: boolean) => void;
   onTogglePlay: () => void;
   onStepNextAyah: () => void;
@@ -28,12 +32,16 @@ interface PracticeSheetProps {
 }
 
 const MODES = [
-  { id: 'free', title: 'Follow recitation', description: 'Detect your surah or ayah & check errors', Icon: ScanLine },
-  { id: 'memorize', title: 'This passage', description: 'Strictly check from start of current page', Icon: BookOpenCheck },
+  { id: 'free', title: 'Follow', description: 'Detect surah & errors freely', Icon: ScanLine },
+  { id: 'memorize', title: 'Memorize', description: 'Check passage on this page', Icon: BookOpenCheck },
+  { id: 'takrar', title: 'Takrar', description: 'Track clean repeat goals', Icon: Repeat },
 ] as const;
 
+const TAKRAR_GOALS = [3, 5, 10, 20] as const;
+
 export function PracticeSheet({
-  visible, theme, mode, listening, state, onClose, onChangeMode, onToggleAutoReveal,
+  visible, theme, mode, takrarGoal, takrarScope, listening, state, onClose, onChangeMode,
+  onChangeTakrarGoal, onChangeTakrarScope, onToggleAutoReveal,
   onTogglePlay, onStepNextAyah, onStepPrevAyah, onRevealAllPage, onHideAllPage,
   onChangeUnit, onChangeIntervalMs,
 }: PracticeSheetProps) {
@@ -71,6 +79,54 @@ export function PracticeSheet({
             );
           })}
         </View>
+
+        {mode === 'takrar' && (
+          <View style={styles.takrarBox}>
+            <View style={styles.config}>
+              <Text style={[styles.detail, { color: theme.textMuted }]}>Target repeats</Text>
+              <View style={styles.goalRow}>
+                {TAKRAR_GOALS.map((g) => (
+                  <Pressable
+                    key={g}
+                    disabled={listening}
+                    onPress={() => onChangeTakrarGoal(g)}
+                    style={[
+                      styles.goalPill,
+                      {
+                        backgroundColor: takrarGoal === g ? theme.accentSoft : theme.background,
+                        borderColor: takrarGoal === g ? theme.accent : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.segmentText, { color: takrarGoal === g ? theme.accent : theme.textPrimary }]}>
+                      {g}×
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+            <View style={[styles.segments, { backgroundColor: theme.surfaceElevated }]}>
+              {([
+                { id: 'first-ayah', label: 'Lead Ayah' },
+                { id: 'page', label: 'Page Passage' },
+              ] as const).map((opt) => (
+                <Pressable
+                  key={opt.id}
+                  disabled={listening}
+                  onPress={() => onChangeTakrarScope(opt.id)}
+                  style={[
+                    styles.segment,
+                    takrarScope === opt.id && { backgroundColor: theme.accentSoft },
+                  ]}
+                >
+                  <Text style={[styles.segmentText, { color: takrarScope === opt.id ? theme.accent : theme.textMuted }]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
 
         <View style={[styles.timerHeader, { borderTopColor: theme.border }]}>
           <Timer size={23} strokeWidth={1.65} color={theme.accent} />
@@ -186,4 +242,7 @@ const styles = StyleSheet.create({
   track: { height: 3, borderRadius: 3, overflow: 'hidden', marginVertical: 3 },
   secondary: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: 'transparent', borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   primary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, borderRadius: 14 },
+  takrarBox: { gap: 8, paddingTop: 4 },
+  goalRow: { flexDirection: 'row', gap: 6 },
+  goalPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
 });

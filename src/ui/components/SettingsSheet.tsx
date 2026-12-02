@@ -12,6 +12,10 @@ interface SettingsSheetProps {
   visible: boolean;
   theme: ThemePalette;
   themeId: MushafThemeId;
+  showStabilityHeatmap: boolean;
+  hesitationThresholdMs: number;
+  confirmAfter: 'next-word' | 'delay';
+  minConfidence: number;
   selectedTier: ModelTierId;
   recommendedTier: ModelTierId;
   modelState: LocalModelState | null;
@@ -22,16 +26,25 @@ interface SettingsSheetProps {
   engineError: string | null;
   onClose: () => void;
   onSelectTheme: (id: MushafThemeId) => void;
+  onToggleStabilityHeatmap: (enabled: boolean) => void;
+  onChangeHesitationThresholdMs: (ms: number) => void;
+  onChangeConfirmAfter: (mode: 'next-word' | 'delay') => void;
+  onChangeMinConfidence: (conf: number) => void;
   onSelectTier: (tier: ModelTierId) => void;
   onDownloadAndInit: () => void;
   onDeleteModel: () => void;
   onOpenPhase1Diagnostics: () => void;
 }
 
+const HESITATION_OPTIONS = [1500, 2500, 3500, 4500] as const;
+const CONFIDENCE_OPTIONS = [0.5, 0.6, 0.75] as const;
+
 export function SettingsSheet({
-  visible, theme, themeId, selectedTier, recommendedTier, modelState, downloadProgress,
-  isPreparingModel, listening, engineInfo, engineError, onClose, onSelectTheme, onSelectTier,
-  onDownloadAndInit, onDeleteModel, onOpenPhase1Diagnostics,
+  visible, theme, themeId, showStabilityHeatmap, hesitationThresholdMs, confirmAfter, minConfidence,
+  selectedTier, recommendedTier, modelState, downloadProgress,
+  isPreparingModel, listening, engineInfo, engineError, onClose, onSelectTheme,
+  onToggleStabilityHeatmap, onChangeHesitationThresholdMs, onChangeConfirmAfter, onChangeMinConfidence,
+  onSelectTier, onDownloadAndInit, onDeleteModel, onOpenPhase1Diagnostics,
 }: SettingsSheetProps) {
   const [showEngine, setShowEngine] = useState(false);
   useEffect(() => {
@@ -74,6 +87,116 @@ export function SettingsSheet({
               </Pressable>
             );
           })}
+        </View>
+
+        <View style={[styles.hifdhBlock, { borderTopColor: theme.border }]}>
+          <View style={styles.hifdhRow}>
+            <View style={styles.fill}>
+              <Text style={[styles.section, { color: theme.textPrimary }]}>Stability heatmap</Text>
+              <Text style={[styles.detail, { color: theme.textMuted }]}>
+                Show past mistakes, self-corrections & hesitations on Mushaf
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showStabilityHeatmap }}
+              onPress={() => onToggleStabilityHeatmap(!showStabilityHeatmap)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: showStabilityHeatmap ? theme.accentSoft : theme.background,
+                  borderColor: showStabilityHeatmap ? theme.accent : theme.border,
+                },
+              ]}
+            >
+              <Text style={[styles.label, { color: showStabilityHeatmap ? theme.accent : theme.textMuted }]}>
+                {showStabilityHeatmap ? 'Shown' : 'Hidden'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.hifdhSub}>
+            <Text style={[styles.detail, { color: theme.textMuted }]}>Mid-ayah hesitation pause threshold</Text>
+            <View style={styles.options}>
+              {HESITATION_OPTIONS.map((ms) => {
+                const selected = hesitationThresholdMs === ms;
+                return (
+                  <Pressable
+                    key={ms}
+                    disabled={listening}
+                    onPress={() => onChangeHesitationThresholdMs(ms)}
+                    style={[
+                      styles.chip,
+                      styles.chipFlex,
+                      {
+                        backgroundColor: selected ? theme.accentSoft : theme.background,
+                        borderColor: selected ? theme.accent : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>
+                      {(ms / 1000).toFixed(1)}s
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.hifdhSub}>
+            <Text style={[styles.detail, { color: theme.textMuted }]}>Error confirmation & confidence</Text>
+            <View style={styles.options}>
+              {([
+                { id: 'next-word', label: 'Next word' },
+                { id: 'delay', label: '2.5s delay' },
+              ] as const).map((opt) => {
+                const selected = confirmAfter === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    disabled={listening}
+                    onPress={() => onChangeConfirmAfter(opt.id)}
+                    style={[
+                      styles.chip,
+                      styles.chipFlex,
+                      {
+                        backgroundColor: selected ? theme.accentSoft : theme.background,
+                        borderColor: selected ? theme.accent : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={styles.options}>
+              {CONFIDENCE_OPTIONS.map((conf) => {
+                const selected = Math.abs(minConfidence - conf) < 0.02;
+                return (
+                  <Pressable
+                    key={conf}
+                    disabled={listening}
+                    onPress={() => onChangeMinConfidence(conf)}
+                    style={[
+                      styles.chip,
+                      styles.chipFlex,
+                      {
+                        backgroundColor: selected ? theme.accentSoft : theme.background,
+                        borderColor: selected ? theme.accent : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>
+                      {Math.round(conf * 100)}%
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         </View>
 
         <Pressable
@@ -177,4 +300,9 @@ const styles = StyleSheet.create({
   track: { height: 4, borderRadius: 4, overflow: 'hidden' },
   primary: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   secondary: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  hifdhBlock: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 6, paddingTop: 10, gap: 10 },
+  hifdhRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  hifdhSub: { gap: 6 },
+  chip: { paddingHorizontal: 12, minHeight: 38, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  chipFlex: { flex: 1 },
 });

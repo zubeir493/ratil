@@ -10,6 +10,8 @@ interface ReaderDockProps {
   practicing: boolean;
   listening: boolean;
   preparing: boolean;
+  takrarCount?: number;
+  takrarGoal?: number | null;
   audioLevel?: number;
   subscribeAudioLevel?: (listener: (level: number) => void) => () => void;
   onToggleRecall: () => void;
@@ -21,7 +23,8 @@ interface ReaderDockProps {
 const WAVE = [0.32, 0.65, 1, 0.57, 0.4];
 
 export function ReaderDock({
-  theme, masked, practicing, listening, preparing, audioLevel = 0, subscribeAudioLevel,
+  theme, masked, practicing, listening, preparing, takrarCount = 0, takrarGoal = null,
+  audioLevel = 0, subscribeAudioLevel,
   onToggleRecall, onPractice, onRecite, onStop,
 }: ReaderDockProps) {
   const reduced = useReducedMotion();
@@ -92,7 +95,13 @@ export function ReaderDock({
                 />
               ))}
             </View>
-            <Text style={[styles.reciteLabel, { color: theme.accent }]}>Listening</Text>
+            <Text style={[styles.reciteLabel, { color: theme.accent }]}>
+              {takrarGoal
+                ? `${takrarCount} / ${takrarGoal}`
+                : takrarCount > 0
+                  ? `Takrar ${takrarCount}`
+                  : 'Listening'}
+            </Text>
             <Square size={12} fill={theme.accent} color={theme.accent} />
           </>
         ) : (
