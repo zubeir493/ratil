@@ -130,7 +130,7 @@ export interface ReaderSettingsPersisted {
 
 const DEFAULT_READER_SETTINGS: ReaderSettingsPersisted = {
   hesitationThresholdMs: 2500,
-  confirmAfter: 'next-word',
+  confirmAfter: 'delay',
   minConfidence: 0.6,
 };
 
@@ -385,7 +385,7 @@ export class RatilDatabase {
       hesitationThresholdMs: Number.isFinite(threshold)
         ? Math.max(800, Math.min(8000, threshold))
         : DEFAULT_READER_SETTINGS.hesitationThresholdMs,
-      confirmAfter: rawConfirm === 'delay' ? 'delay' : 'next-word',
+      confirmAfter: rawConfirm === 'next-word' ? 'next-word' : 'delay',
       minConfidence: Number.isFinite(minConfidence)
         ? Math.max(0.35, Math.min(0.95, minConfidence))
         : DEFAULT_READER_SETTINGS.minConfidence,

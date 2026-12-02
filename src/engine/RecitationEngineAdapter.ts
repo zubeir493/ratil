@@ -108,10 +108,207 @@ export interface RecitationEngineAdapter {
 
 /** Match Tilawa Zipformer 320 ms shift so evidenceGrid emits once per step instead of 8×40 ms. */
 export const DEFAULT_EVIDENCE_MS = 320;
-export const DEFAULT_ACQUIRE_MS = 320;
+export const DEFAULT_ACQUIRE_MS = 640;
+
+/**
+ * Lightweight adaptive noise-floor gate (16 kHz / 20 ms frames) with 4.8 s hangover.
+ * Stops ambient room hum / breathing before speech or long silences from triggering
+ * hallucinated CTC phonemes, while preserving pauses up to 4.8 s for hesitation timing.
+ */
+export class SpeechGate {
+  private floorDb = -60;
+  private speaking = false;
+  private silentMs = 0;
+  private pre: Float32Array[] = [];
+  private rest = new Float32Array(0);
+  private readonly marginDb: number;
+  private readonly hangMs: number;
+  private readonly preRollMs: number;
+  private readonly frameSamples = 320;
+
+  constructor(options?: { marginDb?: number; hangMs?: number; preRollMs?: number }) {
+    this.marginDb = options?.marginDb ?? 11;
+    this.hangMs = options?.hangMs ?? 4800;
+    this.preRollMs = options?.preRollMs ?? 300;
+  }
+
+  get isSpeaking(): boolean {
+    return this.speaking;
+  }
+
+  reset(): void {
+    this.floorDb = -60;
+    this.speaking = false;
+    this.silentMs = 0;
+    this.pre = [];
+    this.rest = new Float32Array(0);
+  }
+
+  push(samples: Float32Array): Float32Array {
+    if (samples.length === 0) return samples;
+    const buf = new Float32Array(this.rest.length + samples.length);
+    buf.set(this.rest);
+    buf.set(samples, this.rest.length);
+
+    const out: Float32Array[] = [];
+    let off = 0;
+    for (; off + this.frameSamples <= buf.length; off += this.frameSamples) {
+      const f = buf.subarray(off, off + this.frameSamples);
+      let e = 0;
+      for (let i = 0; i < f.length; i++) {
+        const s = f[i]!;
+        e += s * s;
+      }
+      const db = 10 * Math.log10(e / f.length + 1e-12);
+      const loud = db > this.floorDb + this.marginDb;
+      if (!loud) {
+        this.floorDb += (db - this.floorDb) * (db < this.floorDb ? 0.2 : 0.015);
+      }
+      if (loud) {
+        if (!this.speaking) {
+          for (const p of this.pre) out.push(p);
+          this.pre = [];
+        }
+        this.speaking = true;
+        this.silentMs = 0;
+      } else if (this.speaking) {
+        this.silentMs += 20;
+        if (this.silentMs > this.hangMs) {
+          this.speaking = false;
+        }
+      }
+
+      if (this.speaking) {
+        out.push(f.slice());
+      } else {
+        this.pre.push(f.slice());
+        if (this.pre.length * 20 > this.preRollMs) {
+          this.pre.shift();
+        }
+      }
+    }
+    this.rest = buf.slice(off);
+
+    if (out.length === 0) return new Float32Array(0);
+    if (out.length === 1) return out[0]!;
+    let total = 0;
+    for (const chunk of out) total += chunk.length;
+    const merged = new Float32Array(total);
+    let pos = 0;
+    for (const chunk of out) {
+      merged.set(chunk, pos);
+      pos += chunk.length;
+    }
+    return merged;
+  }
+}
+
+/**
+ * Coalesces rapid PCM chunks so at most one `pushAudio` inference runs in flight,
+ * keeping batched chunks bounded and yielding between catch-up bursts without dropping speech.
+ */
+export class AudioCoalescingPump {
+  private pending: Float32Array[] = [];
+  private pendingSamples = 0;
+  private inFlight = false;
+  private disposed = false;
+  private readonly maxBacklogSamples: number;
+  private readonly maxBatchSamples: number;
+  private readonly sampleRate: number;
+  private readonly deliver: (samples: Float32Array, sampleRate: number) => Promise<void>;
+  private readonly onError?: (err: unknown) => void;
+
+  constructor(options: {
+    sampleRate?: number;
+    maxBacklogMs?: number;
+    maxBatchMs?: number;
+    deliver: (samples: Float32Array, sampleRate: number) => Promise<void>;
+    onError?: (err: unknown) => void;
+  }) {
+    this.sampleRate = options.sampleRate ?? 16000;
+    this.maxBacklogSamples =
+      options.maxBacklogMs !== undefined && Number.isFinite(options.maxBacklogMs)
+        ? Math.round((options.maxBacklogMs / 1000) * this.sampleRate)
+        : Number.POSITIVE_INFINITY;
+    this.maxBatchSamples = Math.max(
+      Math.round(0.32 * this.sampleRate),
+      Math.round(((options.maxBatchMs ?? 800) / 1000) * this.sampleRate)
+    );
+    this.deliver = options.deliver;
+    this.onError = options.onError;
+  }
+
+  enqueue(samples: Float32Array): void {
+    if (this.disposed || samples.length === 0) return;
+    this.pending.push(samples);
+    this.pendingSamples += samples.length;
+
+    while (this.pendingSamples > this.maxBacklogSamples && this.pending.length > 1) {
+      const dropped = this.pending.shift()!;
+      this.pendingSamples -= dropped.length;
+    }
+
+    if (!this.inFlight) {
+      void this.drain();
+    }
+  }
+
+  private async drain(): Promise<void> {
+    if (this.inFlight || this.disposed) return;
+    this.inFlight = true;
+    try {
+      while (!this.disposed && this.pending.length > 0) {
+        let takeCount = 0;
+        let takeSamples = 0;
+        while (takeCount < this.pending.length) {
+          const partLen = this.pending[takeCount]!.length;
+          if (takeCount > 0 && takeSamples + partLen > this.maxBatchSamples) break;
+          takeSamples += partLen;
+          takeCount += 1;
+        }
+
+        let batch: Float32Array;
+        if (takeCount === 1) {
+          batch = this.pending.shift()!;
+        } else {
+          const parts = this.pending.splice(0, takeCount);
+          batch = new Float32Array(takeSamples);
+          let offset = 0;
+          for (const part of parts) {
+            batch.set(part, offset);
+            offset += part.length;
+          }
+        }
+        this.pendingSamples = Math.max(0, this.pendingSamples - batch.length);
+
+        await this.deliver(batch, this.sampleRate);
+
+        // Yield to the event loop between catch-up bursts so UI touches & scrolling stay responsive.
+        if (!this.disposed && this.pending.length > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+    } catch (err) {
+      if (!this.disposed) {
+        this.onError?.(err);
+      }
+    } finally {
+      this.inFlight = false;
+      if (!this.disposed && this.pending.length > 0) {
+        void this.drain();
+      }
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.pending = [];
+    this.pendingSamples = 0;
+  }
+}
 
 export const LIVE_CONFIRM_POLICY: SessionPolicy = {
-  confirm: { after: 'next-word' },
+  confirm: { after: 'delay', ms: 2500 },
   minConfidence: 0.6,
   countSelfCorrections: false,
   evidenceMs: DEFAULT_EVIDENCE_MS,
@@ -130,7 +327,7 @@ export function resolveLiveSessionPolicy(policy?: SessionPolicy): SessionPolicy 
   };
 }
 
-export const DEFAULT_INTRA_OP_THREADS = 4;
+export const DEFAULT_INTRA_OP_THREADS = 2;
 
 export function computeRtf(inferenceTimeMs: number, audioDurationMs: number): number {
   if (audioDurationMs <= 0 || !Number.isFinite(inferenceTimeMs)) {
@@ -141,7 +338,7 @@ export function computeRtf(inferenceTimeMs: number, audioDurationMs: number): nu
 
 export function defaultProvidersForPlatform(): string[] {
   if (Platform.OS === 'ios') {
-    return ['coreml', 'cpu'];
+    return ['cpu'];
   }
   if (Platform.OS === 'android') {
     return ['xnnpack', 'cpu'];
@@ -151,10 +348,10 @@ export function defaultProvidersForPlatform(): string[] {
 
 export function defaultProviderCandidatesForPlatform(): string[][] {
   if (Platform.OS === 'ios') {
-    return [['coreml', 'cpu'], ['cpu']];
+    return [['cpu'], ['coreml', 'cpu']];
   }
   if (Platform.OS === 'android') {
-    return [['xnnpack', 'cpu'], ['nnapi', 'cpu'], ['cpu']];
+    return [['xnnpack', 'cpu'], ['cpu']];
   }
   return [['cpu']];
 }
@@ -286,15 +483,13 @@ class TilawaSessionWrapper implements RecitationSessionHandle {
 
     if (audioDurationMs > 0) {
       const behind = inferenceTimeMs > audioDurationMs;
-      const breakdown = `ortMs=${ortTimeMs.toFixed(1)} calls=${ortCalls} jsMs=${jsTimeMs.toFixed(1)}`;
       if (behind) {
         this.fallingBehindChunks += 1;
-        console.warn(
-          `[Tilawa][Latency] BEHIND REAL-TIME chunk=#${this.chunksProcessed} chunkDurationMs=${audioDurationMs.toFixed(1)} pushAudioMs=${inferenceTimeMs.toFixed(1)} (${breakdown}) rtf=${chunkRtf.toFixed(2)}x queue=${queueDepth} ep=${this.providers.join('+')} threads=${this.threads}`
-        );
-      } else {
+      }
+      // Log only at chunk #1 or every 50 chunks; frequent console.warn calls capture stack traces and stall Hermes.
+      if (this.chunksProcessed === 1 || this.chunksProcessed % 50 === 0) {
         console.info(
-          `[Tilawa][Latency] chunk=#${this.chunksProcessed} chunkDurationMs=${audioDurationMs.toFixed(1)} pushAudioMs=${inferenceTimeMs.toFixed(1)} (${breakdown}) rtf=${chunkRtf.toFixed(2)}x queue=${queueDepth}`
+          `[Tilawa][Latency] chunk=#${this.chunksProcessed} chunkDurationMs=${audioDurationMs.toFixed(1)} pushAudioMs=${inferenceTimeMs.toFixed(1)} rtf=${chunkRtf.toFixed(2)}x cumRtf=${cumulativeRtf.toFixed(2)}x behind=${this.fallingBehindChunks} queue=${queueDepth}`
         );
       }
     }

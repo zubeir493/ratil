@@ -364,14 +364,14 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     expect(kahfWord?.surahName).toBe('Al-Kahf');
     expect(kahfWord?.page).toBe(304);
 
-    // Live confirmation policy uses immediate next-word confirmation + 320 ms batched evidence + surah lock
+    // Live confirmation policy matches Tilawa web 2.5s delay confirmation + 320ms evidence + surah lock
     expect(DEFAULT_EVIDENCE_MS).toBe(320);
-    expect(DEFAULT_ACQUIRE_MS).toBe(320);
-    expect(LIVE_CONFIRM_POLICY.confirm).toEqual({ after: 'next-word' });
+    expect(DEFAULT_ACQUIRE_MS).toBe(640);
+    expect(LIVE_CONFIRM_POLICY.confirm).toEqual({ after: 'delay', ms: 2500 });
     expect(LIVE_CONFIRM_POLICY.minConfidence).toBe(0.6);
     expect(LIVE_CONFIRM_POLICY.evidenceMs).toBe(320);
     expect(LIVE_CONFIRM_POLICY.lockSessionSurah).toBe(true);
-    expect(LIVE_CONFIRM_POLICY.acquireMs).toBe(320);
+    expect(LIVE_CONFIRM_POLICY.acquireMs).toBe(640);
     expect(resolveLiveSessionPolicy()).toEqual(LIVE_CONFIRM_POLICY);
     expect(resolveLiveSessionPolicy({ evidenceMs: 200 }).evidenceMs).toBe(200);
 
@@ -514,4 +514,91 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
       wordCount: page2.recitableTokens.length - 1,
     });
   });
+
+  it('keeps clean recitation error-free and isolates a single mid-page mistake without cascading', async () => {
+    const { createEngine } = await import('@tilawa/core');
+    const reference = loadReferenceIndex(refV3);
+    const words = reference.words.filter(
+      (w) => w.surah === 2 && w.ayah >= 6 && w.ayah <= 16 && w.end > w.start
+    );
+    const wrongWord = reference.words.find((w) => w.surah === 3 && w.ayah === 2 && w.end - w.start >= 5)!;
+    const wrongPhones = reference.phonemes.slice(wrongWord.start, wrongWord.end);
+    const tokenId = new Map([...reference.tokens].map((t, i) => [t, i + 1]));
+
+    const mockModel = {
+      manifest: {
+        id: 'mock',
+        inventory: reference.inventoryId,
+        sampleRate: 16000,
+        frameMs: 40,
+        blankId: 0,
+        tokens: [...reference.tokens],
+        states: [],
+        window: 45,
+        shift: 32,
+        fbank: { mels: 80, padValue: -15 },
+      },
+      supported: ['streaming', 'posteriors'] as const,
+      backend: { name: 'cpu', async run() { return {}; }, async release() {} },
+    };
+
+    const runPage = (mistakeAtMid: boolean) => {
+      const engine = createEngine({ reference, model: mockModel as never });
+      const session = engine.startMemorization(
+        { surah: 2, fromAyah: 6, toAyah: 16 },
+        { ...LIVE_CONFIRM_POLICY, pageRanges: [{ surah: 2, fromAyah: 6, toAyah: 16 }] }
+      );
+      const confirmed: CheckerEvent[] = [];
+      session.subscribe((ev) => {
+        if (ev.type === 'checker' && ev.state === 'confirmed') confirmed.push(ev);
+      });
+
+      let frame = 0;
+      const mid = Math.floor(words.length / 2);
+      for (let i = 0; i < words.length; i += 2) {
+        let str = '';
+        for (let j = i; j < Math.min(words.length, i + 2); j++) {
+          str += mistakeAtMid && j === mid
+            ? wrongPhones
+            : reference.phonemes.slice(words[j]!.start, words[j]!.end);
+        }
+        const k = 3;
+        const stride = 4;
+        const nFrames = str.length * stride;
+        const ids = new Int32Array(nFrames * k);
+        const probs = new Float32Array(nFrames * k);
+        const phonemes: { p: string; start: number; end: number; conf: number }[] = [];
+        const startFrame = frame;
+        for (const ch of str) {
+          const id = tokenId.get(ch) ?? 1;
+          const i0 = (frame - startFrame) * k;
+          ids[i0] = id; probs[i0] = 0.9;
+          ids[i0 + 1] = 0; probs[i0 + 1] = 0.08;
+          ids[i0 + 2] = 1; probs[i0 + 2] = 0.02;
+          for (let f = 1; f < stride; f++) {
+            const idx = (frame + f - startFrame) * k;
+            ids[idx] = 0; probs[idx] = 0.96;
+            ids[idx + 1] = id; probs[idx + 1] = 0.03;
+            ids[idx + 2] = 1; probs[idx + 2] = 0.01;
+          }
+          phonemes.push({ p: ch, start: frame, end: frame, conf: 0.9 });
+          frame += stride;
+        }
+        session.pushEvidence({
+          inventory: reference.inventoryId,
+          frameMs: 40,
+          phonemes,
+          posteriors: { startFrame, nFrames, k, ids, probs },
+        });
+      }
+      session.endEvidence();
+      return confirmed;
+    };
+
+    expect(runPage(false)).toHaveLength(0);
+    const withMistake = runPage(true);
+    expect(withMistake.length).toBeGreaterThanOrEqual(1);
+    expect(withMistake.length).toBeLessThanOrEqual(2);
+    expect(withMistake.some((e) => e.location.ayah === 11 && e.location.word === 8)).toBe(true);
+  }, 20000);
 });

@@ -24,7 +24,8 @@ export const MushafPager = React.memo(function MushafPager({
   const [paintVersion, setPaintVersion] = useState(0);
   const motion = useRef<Animated.CompositeAnimation | null>(null);
   const dragging = useRef(false);
-  const completed = useRef<number | null>(null);
+  const committing = useRef<{ from: number; to: number } | null>(null);
+  const [warmForcedPage, setWarmForcedPage] = useState<number | null>(null);
   const reduced = useReducedMotion();
   const live = useRef({ page, destination, width, onRequestPage, reduced });
   useLayoutEffect(() => {
@@ -34,28 +35,48 @@ export const MushafPager = React.memo(function MushafPager({
   // A change in viewport width changes the pixel origin of every page.
   useLayoutEffect(() => {
     motion.current?.stop();
+    motion.current = null;
     dragging.current = false;
-    completed.current = null;
+    committing.current = null;
     offset.setValue((live.current.page - 1) * width);
     return () => motion.current?.stop();
   }, [offset, width]);
 
   useEffect(() => {
-    if (completed.current === page) completed.current = null;
-    if (destination === null || destination === page || !ready.has(destination)) return;
-    if (dragging.current || completed.current !== null) return;
+    if (destination === null || destination === page) {
+      committing.current = null;
+      if (warmForcedPage !== null) setWarmForcedPage(null);
+      if (!dragging.current) {
+        motion.current?.stop();
+        motion.current = null;
+        offset.setValue((page - 1) * width);
+      }
+      return;
+    }
+    if (dragging.current) return;
+    if (committing.current?.from === page && committing.current?.to === destination) return;
 
     motion.current?.stop();
+    motion.current = null;
     const finish = () => {
-      completed.current = destination;
+      committing.current = { from: page, to: destination };
       offset.setValue((destination - 1) * width);
       onPageChange(destination);
     };
 
-    // For jumps, swap directly after painting instead of flying past unloaded pages.
+    // For jumps (or reduced motion), swap immediately instead of hanging on off-screen WebView paints.
     if (Math.abs(destination - page) !== 1 || reduced) {
       finish();
       return;
+    }
+
+    // Give an adjacent warming WebView briefly to paint, then proceed cleanly so slow paints never lock navigation.
+    if (!ready.has(destination) && warmForcedPage !== destination) {
+      const target = destination;
+      const timer = setTimeout(() => {
+        setWarmForcedPage(target);
+      }, 240);
+      return () => clearTimeout(timer);
     }
 
     const turn = Animated.timing(offset, {
@@ -70,9 +91,12 @@ export const MushafPager = React.memo(function MushafPager({
       if (finished) finish();
     });
     return () => {
-      if (motion.current === turn) turn.stop();
+      if (motion.current === turn) {
+        motion.current = null;
+        turn.stop();
+      }
     };
-  }, [destination, offset, onPageChange, page, paintVersion, ready, reduced, width]);
+  }, [destination, offset, onPageChange, page, paintVersion, ready, reduced, warmForcedPage, width]);
 
   const pan = useMemo(() => {
     const reset = () => {
@@ -93,16 +117,19 @@ export const MushafPager = React.memo(function MushafPager({
 
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, { dx, dy }) =>
-        live.current.destination === null && completed.current === null &&
-        ready.has(live.current.page) && Math.abs(dx) > 9 && Math.abs(dx) > Math.abs(dy) * 1.25,
+        Math.abs(dx) > 9 && Math.abs(dx) > Math.abs(dy) * 1.25,
+      onPanResponderTerminationRequest: () => true,
       onPanResponderGrant: () => {
         motion.current?.stop();
+        motion.current = null;
+        committing.current = null;
         dragging.current = true;
       },
       onPanResponderMove: (_, { dx }) => {
         const { page, width: currentWidth, reduced } = live.current;
         const candidate = page + Math.sign(dx);
-        const travel = !reduced && ready.has(candidate)
+        const canSlide = !reduced && candidate >= 1 && candidate <= TOTAL_MUSHAF_PAGES;
+        const travel = canSlide
           ? Math.min(currentWidth, Math.abs(dx)) * Math.sign(dx)
           : 0;
         offset.setValue((page - 1) * currentWidth + travel);
@@ -110,23 +137,24 @@ export const MushafPager = React.memo(function MushafPager({
       onPanResponderRelease: (_, { dx, vx }) => {
         dragging.current = false;
         const { page, destination, width: currentWidth, onRequestPage } = live.current;
-        if (destination !== null) {
-          setPaintVersion((version) => version + 1);
-          return;
-        }
         const candidate = page + Math.sign(dx);
         const turns = Math.abs(dx) >= currentWidth * 0.2 ||
           (Math.abs(dx) > 20 && Math.abs(vx) > 0.34 && Math.sign(dx) === Math.sign(vx));
         if (turns && candidate >= 1 && candidate <= TOTAL_MUSHAF_PAGES) {
+          if (destination === candidate) {
+            setPaintVersion((version) => version + 1);
+          }
           onRequestPage(candidate);
         } else {
+          if (destination !== null) {
+            onRequestPage(page);
+          }
           reset();
         }
       },
       onPanResponderTerminate: () => {
         dragging.current = false;
-        if (live.current.destination === null) reset();
-        else setPaintVersion((version) => version + 1);
+        reset();
       },
     });
   }, [offset, ready]);

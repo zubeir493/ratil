@@ -130,6 +130,17 @@ export const MushafPage = React.memo(function MushafPage({
 
   const geometry = useMemo(() => measureMushaf(pageData, width, height), [pageData, width, height]);
   const { left, top, lineWidth, rowHeight, words } = geometry;
+  const wordStyles = useMemo(
+    () =>
+      words.map(({ left: wordLeft, top: wordTop, width: wordWidth }) => ({
+        position: 'absolute' as const,
+        left: wordLeft,
+        top: wordTop,
+        width: wordWidth,
+        height: rowHeight,
+      })),
+    [words, rowHeight]
+  );
   const html = useMemo(() => font ? createMushafHtml(font, pageData.lines.flatMap(
     (line) => line.type === 'text' ? line.tokens : []
   )) : null, [font, pageData]);
@@ -215,15 +226,15 @@ export const MushafPage = React.memo(function MushafPage({
               </View>
             );
           })}
-          {words.map(({ token, left: wordLeft, top: wordTop, width: wordWidth }, index) => {
+          {words.map(({ token }, index) => {
             const wordError = appearances[index]!.error;
             return (
               <WordToken
                 key={token.id}
                 token={token}
                 visible={appearances[index]!.visible}
-                hasError={wordError === 'confirmed' || wordError === 'hesitation'}
-                style={{ position: 'absolute', left: wordLeft, top: wordTop, width: wordWidth, height: rowHeight }}
+                hasError={wordError === 'confirmed'}
+                style={wordStyles[index]!}
                 onPeekWord={onPeekWord}
                 onTapErrorWord={onTapErrorWord}
                 onDoubleTapWord={onDoubleTapWord}

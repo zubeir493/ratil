@@ -30,7 +30,7 @@ index 81f9a85..c819337 100644
      };
      // Sukun and pause marks. They are not consonants; a spelled word stays the same word without them.
 diff --git a/node_modules/@tilawa/core/dist/engine/checker.js b/node_modules/@tilawa/core/dist/engine/checker.js
-index eaa9949..c706e1c 100644
+index eaa9949..a6f5ee0 100644
 --- a/node_modules/@tilawa/core/dist/engine/checker.js
 +++ b/node_modules/@tilawa/core/dist/engine/checker.js
 @@ -1,7 +1,7 @@
@@ -42,26 +42,178 @@ index eaa9949..c706e1c 100644
  import { channelFromCounts, spanLogP } from "./noisy-channel.js";
  import { LISTENER_CHANNEL } from "./listener-channel.js";
  import { insertionDropFit, issueDropFit } from "./tracker.js";
-@@ -172,12 +172,16 @@ export function createChecker(index, options = {}) {
-     const ayahOf = [];
-     const ayahFirst = [];
-     const ayahLast = [];
+@@ -99,11 +99,79 @@ const OP_DIAG = 2;
+ const OP_DEL = 3;
+ const OP_JUMP = 4;
+ const OP_LEAD = 5;
++const checkerIndexCache = new WeakMap();
++const phraseMetaCache = new WeakMap();
++function getCheckerIndexMeta(index, spans) {
++    let hit = checkerIndexCache.get(index);
++    if (hit)
++        return hit;
++    const ref = index.phonemes;
++    const words = index.words;
++    const tokenId = new Map([...index.tokens].map((t, i) => [t, i + 1]));
++    const wordStarts = new Set();
++    const ayahOf = new Int32Array(words.length);
++    const ayahFirst = [];
++    const ayahLast = [];
 +    const surahLastAyah = new Map();
-     words.forEach((w, i) => {
-         const prev = words[i - 1];
-         if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah)
-             ayahFirst.push(i);
--        ayahOf.push(ayahFirst.length - 1);
--        ayahLast[ayahFirst.length - 1] = i;
++    const wordCoordIndex = new Map();
++    const fatiha = [];
++    for (let i = 0; i < words.length; i++) {
++        const w = words[i];
++        wordStarts.add(w.start);
++        if (w.word < 1000)
++            wordCoordIndex.set(w.surah * 1000000 + w.ayah * 1000 + w.word, i);
++        const prev = i > 0 ? words[i - 1] : null;
++        if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah)
++            ayahFirst.push(i);
 +        const ayahIdx = ayahFirst.length - 1;
-+        ayahOf.push(ayahIdx);
++        ayahOf[i] = ayahIdx;
 +        ayahLast[ayahIdx] = i;
 +        if (w.end > w.start)
 +            surahLastAyah.set(w.surah, Math.max(surahLastAyah.get(w.surah) ?? -1, ayahIdx));
-     });
-     const fatiha = words.filter((w) => w.surah === 1 && w.ayah === 1);
++        if (w.surah === 1 && w.ayah === 1)
++            fatiha.push(w);
++    }
++    const ayahTextAt = (ayah) => {
++        let s = "";
++        for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++)
++            s += `${letterSkeleton(index.wordText?.[i] ?? "")}\0`;
++        return s || ref.slice(words[ayahFirst[ayah]].start, words[ayahLast[ayah]].end);
++    };
++    const copyText = new Set();
++    const skel = new Array(ayahFirst.length);
++    const copies = new Map();
++    for (let a = 0; a < ayahFirst.length; a++) {
++        const t = ayahTextAt(a);
++        skel[a] = t;
++        copies.set(t, (copies.get(t) ?? 0) + 1);
++    }
++    for (let a = 0; a < skel.length; a++)
++        if ((copies.get(skel[a]) ?? 0) > 1) {
++            for (let w = ayahFirst[a]; w <= ayahLast[a]; w++)
++                copyText.add(w);
++        }
++    for (const s of spans) {
++        const slot = new Set(s.slots);
++        for (const st of s.starts)
++            for (let off = 0; off < s.length; off++)
++                if (!slot.has(off))
++                    copyText.add(st + off);
++    }
++    const basmalaPhone = fatiha.length ? ref.slice(fatiha[0].start, fatiha.at(-1).end) : "";
++    hit = { tokenId, wordStarts, ayahOf, ayahFirst, ayahLast, surahLastAyah, wordCoordIndex, basmalaPhone, copyText, ayahSkel: skel };
++    checkerIndexCache.set(index, hit);
++    return hit;
++}
+ export function createChecker(index, options = {}) {
+     const policy = options.policy ?? {};
+     const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
+     const minConfidence = policy.minConfidence ?? 0.6;
+-    const tokenId = new Map([...index.tokens].map((t, i) => [t, i + 1]));
++    const parallels = parallelPaths(index);
++    const madd = maddSites(index);
++    const formulas = formulaSlots(index);
++    const allSpans = slotSpans(index);
++    const indexMeta = getCheckerIndexMeta(index, allSpans);
++    const tokenId = indexMeta.tokenId;
+     /** `ref-v3`: `|` is split out of the phonemes and merged into blank wherever identity is scored. */
+     const boundaryToken = index.boundary;
+     const boundaryId = boundaryToken ? tokenId.get(boundaryToken) : undefined;
+@@ -136,10 +204,6 @@ export function createChecker(index, options = {}) {
+     // immutable rows and tokens need only be certified once. Coordinates in a
+     // cached result are relative to that window, so commits may trim obs safely.
+     const seamExcisionCache = new Map();
+-    const parallels = parallelPaths(index);
+-    const madd = maddSites(index);
+-    const formulas = formulaSlots(index);
+-    const allSpans = slotSpans(index);
+     const spanById = new Map(allSpans.map((s) => [spanId(s), s]));
+     /** Spans whose continuation already picked a copy. Their slots are no longer held. */
+     const resolvedSpans = new Set();
+@@ -168,20 +232,13 @@ export function createChecker(index, options = {}) {
+      * for the copy. The same-copy release confirms them, a move to the other copy drops them.
+      */
+     const frozen = new Map();
+-    const wordStarts = new Set(words.map((w) => w.start));
+-    const ayahOf = [];
+-    const ayahFirst = [];
+-    const ayahLast = [];
+-    words.forEach((w, i) => {
+-        const prev = words[i - 1];
+-        if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah)
+-            ayahFirst.push(i);
+-        ayahOf.push(ayahFirst.length - 1);
+-        ayahLast[ayahFirst.length - 1] = i;
+-    });
+-    const fatiha = words.filter((w) => w.surah === 1 && w.ayah === 1);
++    const wordStarts = indexMeta.wordStarts;
++    const ayahOf = indexMeta.ayahOf;
++    const ayahFirst = indexMeta.ayahFirst;
++    const ayahLast = indexMeta.ayahLast;
++    const surahLastAyah = indexMeta.surahLastAyah;
      const phrases = [...(options.phrases?.phrases.map(({ p }) => normalizePhonemesForReference(p, index)) ?? []),
-@@ -975,7 +979,14 @@ export function createChecker(index, options = {}) {
+-        ref.slice(fatiha[0].start, fatiha.at(-1).end)];
++        indexMeta.basmalaPhone];
+     const nextWord = (wi) => {
+         let k = wi + 1;
+         while (k < words.length && words[k].end === words[k].start)
+@@ -194,7 +251,9 @@ export function createChecker(index, options = {}) {
+             k--;
+         return k;
+     };
+-    const wordIndex = (r) => words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
++    const wordIndex = (r) => r.word < 1000
++        ? (indexMeta.wordCoordIndex.get(r.surah * 1000000 + r.ayah * 1000 + r.word) ?? -1)
++        : words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
+     const toRef = (i) => ({ surah: words[i].surah, ayah: words[i].ayah, word: words[i].word });
+     /**
+      * Free recitation latches onto the tracker's first lock as if it were declared, growing it as the reciter goes on,
+@@ -811,38 +870,12 @@ export function createChecker(index, options = {}) {
+         }
+     };
+     /** Letter identity of an ayah. A refrain copy occurs among its neighbours; a skipped unique ayah does not. */
+-    const ayahText = (ayah) => {
+-        let s = "";
+-        for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++)
+-            s += `${letterSkeleton(index.wordText?.[i] ?? "")}\0`;
+-        return s || ref.slice(words[ayahFirst[ayah]].start, words[ayahLast[ayah]].end);
+-    };
++    const ayahText = (ayah) => indexMeta.ayahSkel[ayah];
+     /**
+      * Refrain words (an ayah whose letter text occurs again) and the shared words of a near-duplicate span.
+      * The word a span's members disagree on is the slot, not duplicate text.
+      */
+-    const copyText = new Set();
+-    {
+-        const skel = [];
+-        const copies = new Map();
+-        for (let a = 0; a < ayahFirst.length; a++) {
+-            const t = ayahText(a);
+-            skel.push(t);
+-            copies.set(t, (copies.get(t) ?? 0) + 1);
+-        }
+-        for (let a = 0; a < skel.length; a++)
+-            if ((copies.get(skel[a]) ?? 0) > 1) {
+-                for (let w = ayahFirst[a]; w <= ayahLast[a]; w++)
+-                    copyText.add(w);
+-            }
+-        for (const s of allSpans) {
+-            const slot = new Set(s.slots);
+-            for (const st of s.starts)
+-                for (let off = 0; off < s.length; off++)
+-                    if (!slot.has(off))
+-                        copyText.add(st + off);
+-        }
+-    }
++    const copyText = indexMeta.copyText;
+     const wordPhones = (from, to) => {
+         const out = [];
+         for (let i = from; i <= to; i++)
+@@ -975,7 +1008,14 @@ export function createChecker(index, options = {}) {
      let costLo = -1;
      let costHi = -1;
      let delCost = new Float64Array(0);
@@ -76,7 +228,7 @@ index eaa9949..c706e1c 100644
      const costsFor = (p) => {
          let c = rowCosts.get(p);
          if (!c) {
-@@ -995,34 +1006,44 @@ export function createChecker(index, options = {}) {
+@@ -995,34 +1035,44 @@ export function createChecker(index, options = {}) {
              costLo = lo;
              costHi = hi;
              rowCosts.clear();
@@ -139,7 +291,7 @@ index eaa9949..c706e1c 100644
                      op[row + s] = OP_JUMP;
                  }
              }
-@@ -1033,42 +1054,54 @@ export function createChecker(index, options = {}) {
+@@ -1033,42 +1083,54 @@ export function createChecker(index, options = {}) {
              d[i] = d[i - 1] + delCost[i - 1];
              op[i] = OP_DEL;
          }
@@ -215,15 +367,20 @@ index eaa9949..c706e1c 100644
                  i = k;
          const steps = [];
          let j = m;
-@@ -1095,13 +1128,32 @@ export function createChecker(index, options = {}) {
+@@ -1095,13 +1157,37 @@ export function createChecker(index, options = {}) {
       * Mark phrases that end at each phoneme from `from` on: the alignment consumes them for `PHRASE`. Once anchored, a run
       * the window's own text fits at least as well is that text (ءَامِنِينَ, not آمين).
       */
-+    const phraseMeta = phrases.map((p) => ({
-+        p,
-+        len: p.length,
-+        filter: compilePhraseFilter(p, PHRASE_MAX_COST * UNIT * p.length),
-+    }));
++    let phraseMeta = options.phrases ? phraseMetaCache.get(options.phrases) : undefined;
++    if (!phraseMeta) {
++        phraseMeta = phrases.map((p) => ({
++            p,
++            len: p.length,
++            filter: compilePhraseFilter(p, PHRASE_MAX_COST * UNIT * p.length),
++        }));
++        if (options.phrases)
++            phraseMetaCache.set(options.phrases, phraseMeta);
++    }
      const markPhrases = (from) => {
          for (let end = from + 1; end <= obs.length; end++) {
 -            for (const p of phrases) {
@@ -253,7 +410,7 @@ index eaa9949..c706e1c 100644
                      continue;
                  if (anchor !== null) {
                      const text = alignSubstring(ref, lo, hi, tail.slice(a.start), () => true);
-@@ -1850,25 +1902,50 @@ export function createChecker(index, options = {}) {
+@@ -1850,25 +1936,50 @@ export function createChecker(index, options = {}) {
                  continue;
              if (added.some(a => a.obsFrom < to && a.obsTo > from))
                  continue;
@@ -319,7 +476,7 @@ index eaa9949..c706e1c 100644
              });
          }
          // No visit of the next word: its phones were matched as the ending. The span is this visit plus whatever was
-@@ -1894,41 +1971,75 @@ export function createChecker(index, options = {}) {
+@@ -1894,41 +2005,75 @@ export function createChecker(index, options = {}) {
                  continue;
              if (added.some(a => a.obsFrom < to && a.obsTo > from))
                  continue;
@@ -426,7 +583,36 @@ index eaa9949..c706e1c 100644
              });
          }
          // An added word at an ayah start sits in the greedy phones before word 1, after both seam words already
-@@ -2629,8 +2740,17 @@ export function createChecker(index, options = {}) {
+@@ -2489,6 +2634,8 @@ export function createChecker(index, options = {}) {
+         }
+         return out;
+     };
++    let obsDirty = true;
++    let lastEvalHead = -1;
+     const evaluate = (out, final) => {
+         // The session ended, or the cursor left the span, before a unique continuation arrived.
+         // Frozen slot accusations were judged on the committed window; this copy is the one they name.
+@@ -2498,6 +2645,19 @@ export function createChecker(index, options = {}) {
+         }
+         if (anchor === null || !obs.length)
+             return;
++        if (!final && !obsDirty && !pendingGap && !watching.size) {
++            for (const o of [...open.values()]) {
++                const { issue } = o;
++                const omission = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
++                if (omission || heldSlot(issue.word))
++                    continue;
++                const followed = issue.pairOnset || onset(steps, issue);
++                const past = lastEvalHead !== issue.word;
++                if (past && followed && confirm.after !== "next-word" && nowMs - o.sinceMs >= confirm.ms)
++                    decide(o, out);
++            }
++            return;
++        }
+         setWindow();
+         steps = align();
+         const judged = judge(steps);
+@@ -2629,8 +2789,17 @@ export function createChecker(index, options = {}) {
              // the passage end so earlier audio can still resolve the suspicion.
              const followed = issue.pairOnset || onset(steps, issue);
              const past = head !== issue.word || (issue.pairOnset === true && final);
@@ -445,7 +631,21 @@ index eaa9949..c706e1c 100644
                  : past &&
                      followed &&
                      (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
-@@ -2711,6 +2831,7 @@ export function createChecker(index, options = {}) {
+@@ -2650,8 +2819,12 @@ export function createChecker(index, options = {}) {
+         }
+         // Same commit a locked step uses, including while a span is held. Skipping it left `lead` set and the
+         // whole opening in one alignment, so the word-1 gap the spelled-surplus rule reads was no longer that gap.
+-        if (!final && obs.length > MAX_WINDOW)
++        lastEvalHead = head;
++        obsDirty = false;
++        if (!final && obs.length > MAX_WINDOW) {
+             commit(steps, out);
++            obsDirty = true;
++        }
+     };
+     /** Freeze the window's older part at a word boundary, deciding errors left behind it. */
+     const commit = (steps, out) => {
+@@ -2711,6 +2884,7 @@ export function createChecker(index, options = {}) {
                      releaseFrozen(out, false);
                  continue;
              }
@@ -453,16 +653,7 @@ index eaa9949..c706e1c 100644
              if (p.state === "locked" && p.observed[0]) {
                  cursor = wordIndex(p.observed[0].word);
                  // Only the first lock, before it has heard a location-unique word, holds differing slots.
-@@ -2730,7 +2851,7 @@ export function createChecker(index, options = {}) {
-             if (p.state !== "locked") {
-                 trackerLocked = false;
-                 // Lost, it latches again on the next lock.
--                if (latched && passage) {
-+                if (latched && passage && !policy.lockSessionSurah) {
-                     passage = undefined;
-                     declared = false;
-                 }
-@@ -2751,6 +2872,58 @@ export function createChecker(index, options = {}) {
+@@ -2751,6 +2925,24 @@ export function createChecker(index, options = {}) {
                  continue;
              }
              if (declared) {
@@ -484,43 +675,143 @@ index eaa9949..c706e1c 100644
 +                    next = start;
 +                    continue;
 +                }
-+                if (latched && policy.lockSessionSurah) {
-+                    if (ayahOf[end] < ayahOf[passage.from] - 1 && anchor !== null && words[end].start < lo) {
-+                        passage = { from: Math.min(passage.from, start), to: Math.max(passage.to, end) };
-+                        dropAnchor(out);
-+                        next = start;
-+                        continue;
-+                    }
-+                    const highRef = Math.max(anchor ?? passage.from, furthest);
-+                    if (anchor !== null && start > highRef && ayahOf[start] > ayahOf[highRef] + AHEAD_AYAHS) {
-+                        const skipFrom = nextWord(highRef);
-+                        const skipLast = prevWord(start);
-+                        if (skipFrom <= skipLast && !decided.has(skipFrom) && !overlapsConfirmedSkip(skipFrom, skipLast)) {
-+                            let n = 0;
-+                            for (let w = skipFrom; w <= skipLast; w++)
-+                                if (words[w].end > words[w].start)
-+                                    n++;
-+                            if (n >= 1) {
-+                                const skipIssue = { cls: n >= 3 ? "skipped_passage" : "omitted_word", word: skipFrom, last: skipLast, obsFrom: obs.length, obsTo: obs.length };
-+                                const id = `${words[skipFrom].surah}:${words[skipFrom].ayah}:${words[skipFrom].word}#${++seq}`;
-+                                open.delete(skipFrom);
-+                                decided.add(skipFrom);
-+                                if (n >= 3)
-+                                    confirmedSkips.push({ word: skipFrom, last: skipLast });
-+                                out.push(event({ id, issue: skipIssue, sinceMs: nowMs }, "confirmed"));
-+                            }
-+                        }
-+                        passage = { from: passage.from, to: Math.max(passage.to, end) };
-+                        dropAnchor(out);
-+                        next = start;
-+                        continue;
-+                    }
-+                    passage = { from: Math.min(passage.from, start), to: Math.max(passage.to, end) };
-+                    continue;
-+                }
                  if (end - start + 1 < JUMP_WORDS || !offPassage(start) || !offPassage(end) || fitsPassage(start, end))
                      continue;
                  if (latched)
+@@ -2843,8 +3035,12 @@ export function createChecker(index, options = {}) {
+             if (boundaryToken) {
+                 const split = splitBoundaries(evidence, boundaryToken);
+                 evidence = split.evidence;
+-                if (split.boundaries.length)
+-                    boundaryFrames = [...boundaryFrames, ...split.boundaries].slice(-512);
++                if (split.boundaries.length) {
++                    for (let i = 0; i < split.boundaries.length; i++)
++                        boundaryFrames.push(split.boundaries[i]);
++                    if (boundaryFrames.length > 512)
++                        boundaryFrames.splice(0, boundaryFrames.length - 512);
++                }
+             }
+             if (evidence.heads)
+                 heads.append(evidence.heads);
+@@ -2860,14 +3056,19 @@ export function createChecker(index, options = {}) {
+             frameMs = evidence.frameMs;
+             if (frames && evidence.posteriors)
+                 frames.append(evidence.posteriors);
++            const hadPos = events.some((e) => e.type === "position");
+             const next = track(events, out);
+             const before = obs.length;
+             obs.push(...evidence.phonemes.map((p) => ({ ...p })));
+             chunkFrom = before;
++            if (obs.length > before || hadPos)
++                obsDirty = true;
+             markPhrases(before);
+             const lastPh = obs.at(-1);
+             if (lastPh)
+                 nowMs = Math.max(nowMs, (lastPh.end + 1) * frameMs);
++            else if (evidence.posteriors?.nFrames)
++                nowMs = Math.max(nowMs, (evidence.posteriors.startFrame + evidence.posteriors.nFrames) * frameMs);
+             anchorOn(next, events);
+             if (anchor === null) {
+                 if (obs.length > HISTORY)
+diff --git a/node_modules/@tilawa/core/dist/engine/ctc.js b/node_modules/@tilawa/core/dist/engine/ctc.js
+index 1359ae1..85356d1 100644
+--- a/node_modules/@tilawa/core/dist/engine/ctc.js
++++ b/node_modules/@tilawa/core/dist/engine/ctc.js
+@@ -119,6 +119,9 @@ export class PosteriorFrames {
+  * CTC negative log-likelihood of `labels` over frames `[from, to)` of any log-probability rows (blank at 0). The sum
+  * {@link PosteriorFrames.nll} runs, shared with the dense multi-head rows.
+  */
++let ctcDepth = 0;
++let ctcSharedPrev = new Float64Array(0);
++let ctcSharedNext = new Float64Array(0);
+ export function ctcNll(rowAt, labels, from, to, repeats, cut) {
+     const L = labels.length;
+     // Excise frames, rather than forcing them to blank. The state distribution carries directly
+@@ -128,35 +131,59 @@ export function ctcNll(rowAt, labels, from, to, repeats, cut) {
+     if (to <= from)
+         return L ? Infinity : 0;
+     const S = 2 * L + 1;
+-    const label = (s) => (s % 2 === 0 ? 0 : labels[(s - 1) >> 1]);
+     const back = repeatBack(repeats, L);
+-    let prev = new Float64Array(S).fill(-Infinity);
+-    let next = new Float64Array(S);
+-    const r0 = rowAt(from);
+-    prev[0] = r0[0];
+-    if (L)
+-        prev[1] = r0[label(1)];
+-    for (let f = from + 1; f < to; f++) {
+-        if (cut && f >= cut[0] && f < cut[1])
+-            continue;
+-        const row = rowAt(f);
+-        for (let s = 0; s < S; s++) {
+-            let a = prev[s];
+-            if (s > 0)
+-                a = logAdd(a, prev[s - 1]);
+-            if (s > 1 && s % 2 === 1 && label(s) !== label(s - 2))
+-                a = logAdd(a, prev[s - 2]);
+-            if (back && s % 2 === 1) {
+-                const extra = back[(s - 1) >> 1];
+-                for (let k = 0; k < extra.length; k++)
+-                    a = logAdd(a, prev[extra[k]]);
++    const reentrant = ctcDepth > 0;
++    ctcDepth++;
++    try {
++        let prev;
++        let next;
++        if (reentrant) {
++            prev = new Float64Array(S).fill(-Infinity);
++            next = new Float64Array(S);
++        }
++        else {
++            if (ctcSharedPrev.length < S) {
++                ctcSharedPrev = new Float64Array(S);
++                ctcSharedNext = new Float64Array(S);
+             }
+-            next[s] = a + row[label(s)];
++            prev = ctcSharedPrev;
++            next = ctcSharedNext;
++            prev.fill(-Infinity, 0, S);
+         }
+-        [prev, next] = [next, prev];
++        const r0 = rowAt(from);
++        prev[0] = r0[0];
++        if (L)
++            prev[1] = r0[labels[0]];
++        for (let f = from + 1; f < to; f++) {
++            if (cut && f >= cut[0] && f < cut[1])
++                continue;
++            const row = rowAt(f);
++            for (let s = 0; s < S; s++) {
++                const isOdd = (s & 1) === 1;
++                const li = (s - 1) >> 1;
++                const tok = isOdd ? labels[li] : 0;
++                let a = prev[s];
++                if (s > 0)
++                    a = logAdd(a, prev[s - 1]);
++                if (s > 1 && isOdd && tok !== labels[li - 1])
++                    a = logAdd(a, prev[s - 2]);
++                if (back && isOdd) {
++                    const extra = back[li];
++                    for (let k = 0; k < extra.length; k++)
++                        a = logAdd(a, prev[extra[k]]);
++                }
++                next[s] = a + row[tok];
++            }
++            const tmp = prev;
++            prev = next;
++            next = tmp;
++        }
++        const end = L ? logAdd(prev[S - 1], prev[S - 2]) : prev[0];
++        return -end;
++    }
++    finally {
++        ctcDepth--;
+     }
+-    const end = L ? logAdd(prev[S - 1], prev[S - 2]) : prev[0];
+-    return -end;
+ }
+ /** States that may re-enter each label, for contiguous repeat arcs. Null when there are none. */
+ function repeatBack(repeats, L) {
 diff --git a/node_modules/@tilawa/core/dist/engine/fuzzy.js b/node_modules/@tilawa/core/dist/engine/fuzzy.js
 index 6385af7..7303248 100644
 --- a/node_modules/@tilawa/core/dist/engine/fuzzy.js
@@ -886,45 +1177,81 @@ index 6385af7..7303248 100644
 -    return { start: lo + i, end: lo + endI, cost: Math.floor(d[at(endI, m)]), per: length ? edits / length : edits ? Infinity : 0, path: ops };
  }
 diff --git a/node_modules/@tilawa/core/dist/engine/local.js b/node_modules/@tilawa/core/dist/engine/local.js
-index 7638023..257ad41 100644
+index 7638023..7c2b06d 100644
 --- a/node_modules/@tilawa/core/dist/engine/local.js
 +++ b/node_modules/@tilawa/core/dist/engine/local.js
-@@ -20,17 +20,33 @@ const RECENT = 16;
+@@ -16,25 +16,56 @@ const AHEAD_AYAHS = 2;
+ const SURAH_ENTRY = 3 * UNIT;
+ /** Recent cost is averaged over this many observed phonemes. */
+ const RECENT = 16;
++const localIndexCache = new WeakMap();
++function getLocalIndexMeta(index) {
++    let hit = localIndexCache.get(index);
++    if (hit)
++        return hit;
++    const words = index.words;
++    const ayahOfWord = new Int32Array(words.length);
++    const ayahStart = [];
++    const ayahEnd = [];
++    const wordStarts = new Set();
++    const surahFirst = new Set();
++    const surahBounds = new Map();
++    for (let i = 0; i < words.length; i++) {
++        const w = words[i];
++        const prev = i > 0 ? words[i - 1] : null;
++        if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah)
++            ayahStart.push(w.start);
++        const ayahIdx = ayahStart.length - 1;
++        ayahOfWord[i] = ayahIdx;
++        ayahEnd[ayahIdx] = w.end;
++        wordStarts.add(w.start);
++        if (i > 0 && w.surah !== words[i - 1].surah && w.surah !== 9)
++            surahFirst.add(w.start);
++        if (w.end > w.start) {
++            const existing = surahBounds.get(w.surah);
++            if (!existing)
++                surahBounds.set(w.surah, { minStart: w.start, maxEnd: w.end });
++            else {
++                if (w.start < existing.minStart)
++                    existing.minStart = w.start;
++                if (w.end > existing.maxEnd)
++                    existing.maxEnd = w.end;
++            }
++        }
++    }
++    hit = { ayahOfWord, ayahStart, ayahEnd, wordStarts, surahFirst, surahBounds };
++    localIndexCache.set(index, hit);
++    return hit;
++}
+ /**
   * Streaming alignment around a bookmark: one DP column over a window of nearby ayahs, advanced one observed phoneme at
   * a time, with jump arcs from the best state to any word start in the window. Work per phoneme is bounded by the window.
   */
 -export function createLocalSearch(index, start) {
 +export function createLocalSearch(index, start, lockSurah = null) {
      const ref = index.phonemes;
-     const ayahOfWord = [];
-     const ayahStart = [];
-     const ayahEnd = [];
-+    let surahMinStart = 0;
-+    let surahMaxEnd = ref.length;
-+    let hasSurahBounds = false;
-     index.words.forEach((w, i) => {
-         const prev = index.words[i - 1];
-         if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah)
-             ayahStart.push(w.start);
-         ayahOfWord.push(ayahStart.length - 1);
-         ayahEnd[ayahStart.length - 1] = w.end;
-+        if (lockSurah !== null && w.surah === lockSurah && w.end > w.start) {
-+            if (!hasSurahBounds) {
-+                surahMinStart = w.start;
-+                surahMaxEnd = w.end;
-+                hasSurahBounds = true;
-+            }
-+            else {
-+                if (w.start < surahMinStart)
-+                    surahMinStart = w.start;
-+                if (w.end > surahMaxEnd)
-+                    surahMaxEnd = w.end;
-+            }
-+        }
-     });
-     const wordStarts = new Set(index.words.map((w) => w.start));
-     // At-Tawba is the one surah entered without a basmala.
-@@ -51,8 +67,12 @@ export function createLocalSearch(index, start) {
+-    const ayahOfWord = [];
+-    const ayahStart = [];
+-    const ayahEnd = [];
+-    index.words.forEach((w, i) => {
+-        const prev = index.words[i - 1];
+-        if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah)
+-            ayahStart.push(w.start);
+-        ayahOfWord.push(ayahStart.length - 1);
+-        ayahEnd[ayahStart.length - 1] = w.end;
+-    });
+-    const wordStarts = new Set(index.words.map((w) => w.start));
+-    // At-Tawba is the one surah entered without a basmala.
+-    const surahFirst = new Set(index.words.filter((w, i) => i > 0 && w.surah !== index.words[i - 1].surah && w.surah !== 9).map((w) => w.start));
++    const { ayahOfWord, ayahStart, ayahEnd, wordStarts, surahFirst, surahBounds } = getLocalIndexMeta(index);
++    const bounds = lockSurah !== null ? surahBounds.get(lockSurah) : undefined;
++    const surahMinStart = bounds ? bounds.minStart : 0;
++    const surahMaxEnd = bounds ? bounds.maxEnd : ref.length;
++    const hasSurahBounds = !!bounds;
+     const surahOf = (offset) => index.words[index.wordAt(offset)].surah;
+     const entry = (offset) => (surahFirst.has(offset) ? SURAH_ENTRY : 0);
+     const crossing = (offset) => (surahOf(offset) === surahOf(Math.max(0, best - 1)) ? 0 : SURAH_ENTRY);
+@@ -51,8 +82,12 @@ export function createLocalSearch(index, start) {
          if (a === ayah)
              return;
          ayah = a;
@@ -940,7 +1267,7 @@ index 7638023..257ad41 100644
          const o = new Int32Array(c.length);
          const e = new Int32Array(c.length);
 diff --git a/node_modules/@tilawa/core/dist/engine/tracker.js b/node_modules/@tilawa/core/dist/engine/tracker.js
-index 6dd0f6d..43d5eca 100644
+index 6dd0f6d..57b18b7 100644
 --- a/node_modules/@tilawa/core/dist/engine/tracker.js
 +++ b/node_modules/@tilawa/core/dist/engine/tracker.js
 @@ -1,5 +1,5 @@
@@ -950,31 +1277,86 @@ index 6dd0f6d..43d5eca 100644
  import { EVENT_SCHEMA_VERSION } from "./events.js";
  import { EvidenceError } from "./evidence.js";
  import { createLocalSearch } from "./local.js";
-@@ -181,6 +181,61 @@ export function createTracker(index, options = {}) {
+@@ -167,6 +167,67 @@ export function trackerInput(evidence) {
+ }
+ /** The live session and lab replay first search on the same one-second grid. */
+ export const TRACKER_ACQUIRE_MS = 1000;
++const trackerIndexCache = new WeakMap();
++function getTrackerIndexMeta(index) {
++    let hit = trackerIndexCache.get(index);
++    if (hit)
++        return hit;
++    const words = index.words;
++    const wordStarts = new Set();
++    const surahBounds = new Map();
++    const ayahBounds = new Map();
++    const wordCoordMap = new Map();
++    const fatiha = [];
++    let fatihaAyah2 = 0;
++    let fatihaAyah2Set = false;
++    let fatihaRabbi = -1;
++    for (let i = 0; i < words.length; i++) {
++        const w = words[i];
++        wordStarts.add(w.start);
++        if (w.word < 1000)
++            wordCoordMap.set(w.surah * 1000000 + w.ayah * 1000 + w.word, i);
++        if (w.surah === 1) {
++            if (w.ayah === 1)
++                fatiha.push(w);
++            else if (w.ayah === 2) {
++                if (!fatihaAyah2Set) {
++                    fatihaAyah2 = w.start;
++                    fatihaAyah2Set = true;
++                }
++                if (w.word === 3)
++                    fatihaRabbi = i;
++            }
++        }
++        if (w.end > w.start) {
++            const sb = surahBounds.get(w.surah);
++            if (!sb)
++                surahBounds.set(w.surah, { lo: w.start, hi: w.end, maxAyah: w.ayah });
++            else {
++                if (w.start < sb.lo)
++                    sb.lo = w.start;
++                if (w.end > sb.hi)
++                    sb.hi = w.end;
++                if (w.ayah > sb.maxAyah)
++                    sb.maxAyah = w.ayah;
++            }
++            const ak = w.surah * 1000 + w.ayah;
++            const ab = ayahBounds.get(ak);
++            if (!ab)
++                ayahBounds.set(ak, { lo: w.start, hi: w.end });
++            else {
++                if (w.start < ab.lo)
++                    ab.lo = w.start;
++                if (w.end > ab.hi)
++                    ab.hi = w.end;
++            }
++        }
++    }
++    const basmala = fatiha.length ? index.phonemes.slice(fatiha[0].start, fatiha.at(-1).end) : "";
++    const tokenIds = new Map([...index.tokens].map((t, i) => [t, i + 1]));
++    hit = { wordStarts, surahBounds, ayahBounds, wordCoordMap, basmala, fatihaAyah2, fatihaRabbi, tokenIds };
++    trackerIndexCache.set(index, hit);
++    return hit;
++}
+ export function createTracker(index, options = {}) {
+     const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
+     const maxCandidates = options.maxCandidates ?? 64;
+@@ -181,16 +242,57 @@ export function createTracker(index, options = {}) {
      const priorRange = options.priorRange;
      const jumpPhonemes = options.jumpPhonemes ?? 8;
      const memorization = options.mode === "memorization";
+-    const wordStarts = new Set(index.words.map((w) => w.start));
 +    const lockSurah = Boolean(options.lockSurah);
 +    let lockedSurah = null;
 +    let lockedBounds = null;
 +    let reachedSurahEnd = false;
 +    let surahEndUnlock = false;
-+    const getSurahBounds = (surah) => {
-+        let minStart = Infinity;
-+        let maxEnd = -1;
-+        let maxAyah = 0;
-+        for (const w of index.words) {
-+            if (w.surah !== surah || w.end <= w.start)
-+                continue;
-+            if (w.start < minStart)
-+                minStart = w.start;
-+            if (w.end > maxEnd)
-+                maxEnd = w.end;
-+            if (w.ayah > maxAyah)
-+                maxAyah = w.ayah;
-+        }
-+        return maxEnd > minStart ? { lo: minStart, hi: maxEnd, maxAyah } : null;
-+    };
++    const indexMeta = getTrackerIndexMeta(index);
++    const getSurahBounds = (surah) => indexMeta.surahBounds.get(surah) ?? null;
 +    const isAllowedSurahMatch = (m) => {
 +        if (!everLocked || !lockSurah || lockedSurah === null)
 +            return true;
@@ -992,13 +1374,14 @@ index 6dd0f6d..43d5eca 100644
 +        for (const r of rangeSet) {
 +            let minStart = Infinity;
 +            let maxEnd = -1;
-+            for (const w of index.words) {
-+                if (w.surah !== r.surah || w.ayah < r.fromAyah || w.ayah > r.toAyah || w.end <= w.start)
++            for (let a = r.fromAyah; a <= r.toAyah; a++) {
++                const ab = indexMeta.ayahBounds.get(r.surah * 1000 + a);
++                if (!ab)
 +                    continue;
-+                if (w.start < minStart)
-+                    minStart = w.start;
-+                if (w.end > maxEnd)
-+                    maxEnd = w.end;
++                if (ab.lo < minStart)
++                    minStart = ab.lo;
++                if (ab.hi > maxEnd)
++                    maxEnd = ab.hi;
 +            }
 +            if (maxEnd > minStart) {
 +                const prev = pageSlices.at(-1);
@@ -1009,10 +1392,24 @@ index 6dd0f6d..43d5eca 100644
 +            }
 +        }
 +    }
-     const wordStarts = new Set(index.words.map((w) => w.start));
++    const wordStarts = indexMeta.wordStarts;
      const isWordStart = (offset) => wordStarts.has(offset);
-     const fatiha = index.words.filter((w) => w.surah === 1 && w.ayah === 1);
-@@ -262,9 +317,14 @@ export function createTracker(index, options = {}) {
+-    const fatiha = index.words.filter((w) => w.surah === 1 && w.ayah === 1);
+-    const basmala = index.phonemes.slice(fatiha[0].start, fatiha.at(-1).end);
+-    const fatihaAyah2 = index.words.find((w) => w.surah === 1 && w.ayah === 2).start;
+-    const fatihaRabbi = index.words.findIndex((w) => w.surah === 1 && w.ayah === 2 && w.word === 3);
++    const basmala = indexMeta.basmala;
++    const fatihaAyah2 = indexMeta.fatihaAyah2;
++    const fatihaRabbi = indexMeta.fatihaRabbi;
+     let observed = "";
+     let observedConf = [];
+     const observedFrames = [];
+-    const tokenIds = new Map([...index.tokens].map((t, i) => [t, i + 1]));
++    const tokenIds = indexMeta.tokenIds;
+     /** `ref-v3`: `|` is timing. It is split out of the phonemes and merged into blank in posterior rows. */
+     const boundaryToken = index.boundary;
+     const boundaryId = boundaryToken ? tokenIds.get(boundaryToken) : undefined;
+@@ -262,9 +364,14 @@ export function createTracker(index, options = {}) {
      /** The local search's cost for each of the last `CONFIRM` phonemes. */
      const stepCosts = [];
      const phraseList = options.phrases ? [
@@ -1029,7 +1426,7 @@ index 6dd0f6d..43d5eca 100644
      /** The latest phonemes, with the local search's cost for each and its state before each, for phrase detection. */
      let heard = "";
      let heardCost = [];
-@@ -320,30 +380,36 @@ export function createTracker(index, options = {}) {
+@@ -320,30 +427,36 @@ export function createTracker(index, options = {}) {
              throw new EvidenceError(`Only ${listed} of ${e.phonemes.length} decoded phonemes appear in their frames' top-k; posterior ids don't follow the inventory order`);
          }
      };
@@ -1072,7 +1469,7 @@ index 6dd0f6d..43d5eca 100644
          // Learner insertions and deletions shift the diagonal, so nearby diagonals vote for one location.
          const slack = Math.max(4, Math.ceil(query.length * 0.25));
          // Bins are centred on vote peaks with a fixed width: chaining nearby diagonals lets common grams join one bin
-@@ -381,8 +447,8 @@ export function createTracker(index, options = {}) {
+@@ -381,8 +494,8 @@ export function createTracker(index, options = {}) {
          }
          const byStart = new Map();
          for (const bin of bins) {
@@ -1083,110 +1480,35 @@ index 6dd0f6d..43d5eca 100644
              const a = alignSubstring(index.phonemes, lo, hi, query, isWordStart, { conf: queryConf });
              if (!a || a.per > maxPer)
                  continue;
-@@ -393,14 +459,42 @@ export function createTracker(index, options = {}) {
-         }
-         return [...byStart.values()].sort((a, b) => a.cost - b.cost || a.offset - b.offset);
+@@ -395,12 +508,13 @@ export function createTracker(index, options = {}) {
      };
-+    const pageMatches = (query, queryConf) => {
-+        if (!query.length || !pageSlices.length)
-+            return [];
-+        const byStart = new Map();
-+        const scanSlice = (lo, hi, depth) => {
-+            if (hi - lo < Math.min(query.length, 2))
-+                return;
-+            const a = alignSubstring(index.phonemes, lo, hi, query, isWordStart, { conf: queryConf });
-+            if (!a || a.per > maxPer)
-+                return;
-+            const prev = byStart.get(a.start);
-+            if (!prev || a.cost < prev.cost) {
-+                byStart.set(a.start, { offset: a.start, length: a.end - a.start, cost: a.cost, per: a.per, votes: query.length, path: a.path });
-+            }
-+            if (depth > 0) {
-+                if (a.start - lo >= query.length)
-+                    scanSlice(lo, a.start, depth - 1);
-+                if (hi - a.end >= query.length)
-+                    scanSlice(a.end, hi, depth - 1);
-+            }
-+        };
-+        for (const slice of pageSlices)
-+            scanSlice(slice.lo, slice.hi, 2);
-+        return [...byStart.values()].sort((a, b) => a.cost - b.cost || a.offset - b.offset);
-+    };
      /** Matches for the evidence, plus matches for what follows a leading basmala, which the index only holds as 1:1. */
--    const locate = () => {
+     const locate = () => {
 -        const plain = fuzzyMatches(observed, observedConf);
-+    const locate = (pageOnly = false) => {
-+        const search = (q, qc) => (pageOnly
-+            ? pageMatches(q, qc)
-+            : fuzzyMatches(q, qc, everLocked && lockSurah && !reachedSurahEnd && !surahEndUnlock ? lockedBounds : null));
-+        const plain = search(observed, observedConf);
++        const searchBounds = everLocked && lockSurah && !reachedSurahEnd && !surahEndUnlock ? lockedBounds : null;
++        const plain = fuzzyMatches(observed, observedConf, searchBounds);
          const prefix = alignSubstring(observed, 0, observed.length, basmala, (o) => o === 0, { strictStart: true });
          if (!prefix || prefix.per > MAX_BASMALA_PER || observed.length - prefix.end < index.gramSize)
              return plain;
          const k = prefix.end;
 -        const after = fuzzyMatches(observed.slice(k), observedConf.slice(k))
-+        const after = search(observed.slice(k), observedConf.slice(k))
++        const after = fuzzyMatches(observed.slice(k), observedConf.slice(k), searchBounds)
              // Basmala then 1:2 is just 1:1–1:2, which the plain search already found.
              .filter((m) => m.offset !== fatihaAyah2)
              .map((m) => ({
-@@ -618,10 +712,10 @@ export function createTracker(index, options = {}) {
-         return a ? a.cost : Infinity;
-     };
-     /** Global search over the observed phonemes: the event it supports, the lock if any, and its trace. */
--    const assess = () => {
-+    const assessWith = (pageOnly, minNeededPhonemes) => {
-         const frames = posteriors;
-         const self = frames ? frames.nll(toIds([...observed]), observedFrames[0].start, observedFrames.at(-1).end + 1) : 0;
--        const matches = frames ? locate().map((m) => ({ ...m, cost: posteriorCost(frames, m, self), decodedCost: m.cost })) : locate();
-+        const matches = frames ? locate(pageOnly).map((m) => ({ ...m, cost: posteriorCost(frames, m, self), decodedCost: m.cost })) : locate(pageOnly);
-         const heardBoundaries = boundaryFrames.length ? boundaryObs() : null;
-         const scored = matches
-             .map((m) => ({ m, score: m.cost - priorBonus(m) + (heardBoundaries ? boundaryPenalty(m, heardBoundaries) : 0) }))
-@@ -651,7 +745,7 @@ export function createTracker(index, options = {}) {
-                 const t = terms(c);
-                 return t.fit * t.separation;
-             };
--            const enough = n >= minPhonemes && top !== undefined && lastWord(top.m) - firstWord(top.m) + 1 >= minWords && confidence(top) >= minLockConfidence;
-+            const enough = n >= minNeededPhonemes && top !== undefined && lastWord(top.m) - firstWord(top.m) + 1 >= minWords && confidence(top) >= minLockConfidence;
-             const state = !top ? "lost" : !separated ? "ambiguous" : !enough ? "acquiring" : "locked";
-             // Ambiguous lists every candidate within the margin of the best; otherwise only the best.
-             const shown = !top ? [] : separated ? [top] : pool.filter((c) => c.score - top.score < required);
-@@ -678,7 +772,7 @@ export function createTracker(index, options = {}) {
-                 path: scored[0]?.m.path ?? null,
-                 decision: top ? { ...terms(top), leadEdits: lead(top) / UNIT, requiredEdits: required / UNIT } : null,
-             });
--            return { event, lock: state === "locked" ? top.m : null, trace, top: top && n >= minPhonemes && confidence(top) > 0 ? top.m : null, state };
-+            return { event, lock: state === "locked" ? top.m : null, trace, top: top && n >= minNeededPhonemes && confidence(top) > 0 ? top.m : null, state };
-         };
-         let decision = decide(fitting);
-         if (hyps) {
-@@ -700,7 +794,7 @@ export function createTracker(index, options = {}) {
-         const ayahStart = decision.state === "locked" && index.words[firstWord(fitting[0].m)].word === 1;
-         if (decision.state === "locked" && !everLocked && fitting.length > 1 && !ayahStart) {
-             const speech = onsetSpeech();
--            if (speech.text.length >= minPhonemes) {
-+            if (speech.text.length >= minNeededPhonemes) {
-                 const costs = fitting.map((c) => contiguousRunCost(c.m, speech.text, speech.conf));
-                 const best = Math.min(...costs);
-                 if (costs[0] - best >= required) {
-@@ -710,7 +804,15 @@ export function createTracker(index, options = {}) {
-                 }
-             }
-         }
--        return { event: decision.event, lock: decision.lock, trace: decision.trace, top: decision.top };
-+        return { event: decision.event, lock: decision.lock, trace: decision.trace, top: decision.top, hasFit: fitting.length > 0 };
-+    };
-+    const assess = () => {
-+        if (!everLocked && pageSlices.length > 0) {
-+            const pageResult = assessWith(true, Math.min(minPhonemes, 7));
-+            if (pageResult.lock || (pageResult.hasFit && observed.length < 16) || observed.length < minPhonemes)
-+                return pageResult;
+@@ -470,6 +584,11 @@ export function createTracker(index, options = {}) {
+         if (fatihaNext && first.surah === 1 && first.word === 1 && first.ayah <= 2 && lastWord(m) >= fatihaRabbi)
+             return FATIHA_BONUS;
+         let bonus = openingBonus;
++        if (!everLocked && pageSlices.length) {
++            const mEnd = m.offset + Math.max(0, m.length);
++            if (pageSlices.some((s) => m.offset < s.hi && mEnd > s.lo))
++                bonus = Math.max(bonus, MAX_PRIOR_BONUS);
 +        }
-+        return assessWith(false, minPhonemes);
-     };
-     const marked = (event) => (arm ? { ...event, spanHold: true } : event);
-     const emit = (event, trace) => {
-@@ -787,6 +889,23 @@ export function createTracker(index, options = {}) {
+         if (priorRange) {
+             const inside = priorRange.ranges.some(({ from, to }) => {
+                 for (let i = firstWord(m); i <= lastWord(m); i++) {
+@@ -787,6 +906,23 @@ export function createTracker(index, options = {}) {
          for (const phrase of phraseList) {
              const n = phrase.p.length;
              const lo = Math.max(0, heard.length - Math.ceil(n * 1.6) - 4);
@@ -1210,7 +1532,7 @@ index 6dd0f6d..43d5eca 100644
              const a = alignSubstring(heard, lo, heard.length, phrase.p, () => true);
              if (!a || a.end < heard.length - 1 || a.cost / UNIT / n > PHRASE_MAX_COST)
                  continue;
-@@ -866,7 +985,19 @@ export function createTracker(index, options = {}) {
+@@ -866,7 +1002,19 @@ export function createTracker(index, options = {}) {
          observedFrames.length = keep;
      };
      const startLocal = (m) => {
@@ -1231,7 +1553,7 @@ index 6dd0f6d..43d5eca 100644
          weak = false;
          pending = null;
          reacquiring = false;
-@@ -1249,23 +1380,28 @@ export function createTracker(index, options = {}) {
+@@ -1249,23 +1397,32 @@ export function createTracker(index, options = {}) {
              }
          }
          if (a.lock) {
@@ -1252,7 +1574,11 @@ index 6dd0f6d..43d5eca 100644
 +                const anchorWord = holding?.observed[0]?.word;
 +                const dest = a.event.observed[0]?.word;
 +                const release = !!(holding && anchorWord && dest && !nearWord(anchorWord, dest));
-+                const anchorWi = anchorWord ? index.words.findIndex((w) => w.surah === anchorWord.surah && w.ayah === anchorWord.ayah && w.word === anchorWord.word) : -1;
++                const anchorWi = anchorWord
++                    ? (anchorWord.word < 1000
++                        ? (indexMeta.wordCoordMap.get(anchorWord.surah * 1000000 + anchorWord.ayah * 1000 + anchorWord.word) ?? -1)
++                        : index.words.findIndex((w) => w.surah === anchorWord.surah && w.ayah === anchorWord.ayah && w.word === anchorWord.word))
++                    : -1;
 +                // A lookalike of the anchor plus one inserted word has not earned the move. Keep searching.
 +                if (!(release && anchorWi >= 0 && !relocationCommits(a.lock, anchorWi))) {
 +                    if (memorization && afterBasmala) {
@@ -1276,7 +1602,7 @@ index 6dd0f6d..43d5eca 100644
              }
          }
          // Between surahs the last position stays on screen, unless nothing locks for a while.
-@@ -1316,9 +1452,10 @@ export function createTracker(index, options = {}) {
+@@ -1316,9 +1473,10 @@ export function createTracker(index, options = {}) {
                  const cost = heardCost.slice(from).reduce((a, b) => a + b, 0) / heardPhrase.length;
                  if (cost >= PHRASE_LOCAL_COST) {
                      // Not Quran text where we are: rewind the local search to before the phrase, as if it was never heard.
@@ -1289,7 +1615,7 @@ index 6dd0f6d..43d5eca 100644
                          if (memorization)
                              steady = last.expected;
                          local = null;
-@@ -1342,6 +1479,11 @@ export function createTracker(index, options = {}) {
+@@ -1342,6 +1500,11 @@ export function createTracker(index, options = {}) {
                  }
              }
              const pos = local.position();
@@ -1301,7 +1627,7 @@ index 6dd0f6d..43d5eca 100644
              const relocated = considerTwin(ph.p, pos);
              if (relocated) {
                  events.push(relocated);
-@@ -1364,7 +1506,7 @@ export function createTracker(index, options = {}) {
+@@ -1364,7 +1527,7 @@ export function createTracker(index, options = {}) {
                  const a = assessOutsidePhrases();
                  if (options.trace)
                      shortlist = a.trace(null).shortlist;
@@ -1310,6 +1636,42 @@ index 6dd0f6d..43d5eca 100644
                      pending = { m: a.lock, held: pending && sameLocation(pending.m, a.lock) ? pending.held + 1 : 1 };
                  }
                  else
+diff --git a/node_modules/@tilawa/core/dist/runtime/listener.js b/node_modules/@tilawa/core/dist/runtime/listener.js
+index 7c0f02e..86c04ba 100644
+--- a/node_modules/@tilawa/core/dist/runtime/listener.js
++++ b/node_modules/@tilawa/core/dist/runtime/listener.js
+@@ -36,6 +36,7 @@ export function createListener(model, options = {}) {
+     let done = [];
+     let ids = [];
+     let probs = [];
++    let posOffset = 0;
+     const wantHeads = options.heads ?? !!options.posteriors;
+     /** Set at the first window whose outputs carry a v2 head. */
+     let multi = false;
+@@ -146,9 +147,20 @@ export function createListener(model, options = {}) {
+         const e = { inventory: m.inventory, frameMs: m.frameMs, phonemes: done };
+         if (options.posteriors) {
+             const n = until - emitted;
+-            e.posteriors = { k, startFrame: emitted, nFrames: n, ids: ids.slice(0, n * k), probs: probs.slice(0, n * k) };
+-            ids = ids.slice(n * k);
+-            probs = probs.slice(n * k);
++            const take = n * k;
++            const endOffset = posOffset + take;
++            e.posteriors = { k, startFrame: emitted, nFrames: n, ids: ids.slice(posOffset, endOffset), probs: probs.slice(posOffset, endOffset) };
++            posOffset = endOffset;
++            if (posOffset >= ids.length) {
++                ids = [];
++                probs = [];
++                posOffset = 0;
++            }
++            else if (posOffset > 4096) {
++                ids = ids.slice(posOffset);
++                probs = probs.slice(posOffset);
++                posOffset = 0;
++            }
+         }
+         if (multi && wantHeads) {
+             const h = heads.take(until - emitted);
 diff --git a/node_modules/@tilawa/core/dist/runtime/session.d.ts b/node_modules/@tilawa/core/dist/runtime/session.d.ts
 index 6a3383e..b114922 100644
 --- a/node_modules/@tilawa/core/dist/runtime/session.d.ts
@@ -1329,7 +1691,7 @@ index 6a3383e..b114922 100644
  export interface MemorizationPassage {
      surah: number;
 diff --git a/node_modules/@tilawa/core/dist/runtime/session.js b/node_modules/@tilawa/core/dist/runtime/session.js
-index 8c29bc2..52f4c6a 100644
+index 8c29bc2..8668efd 100644
 --- a/node_modules/@tilawa/core/dist/runtime/session.js
 +++ b/node_modules/@tilawa/core/dist/runtime/session.js
 @@ -25,11 +25,22 @@ export function createEngine(options) {
@@ -1368,6 +1730,115 @@ index 8c29bc2..52f4c6a 100644
          };
          const finish = () => {
              const out = tracker.end();
+@@ -174,18 +187,48 @@ export function createEngine(options) {
+  */
+ function evidenceGrid(ms) {
+     let held = [];
++    let heldHead = 0;
+     let frameMs = 0;
+     let inventory = "";
+     let post = null;
+     const heads = new HeadsBuffer();
+     const cellOf = (frame) => Math.floor((frame * frameMs) / ms);
+     const cut = (n, until, decodedTo) => {
+-        const e = { inventory, frameMs, phonemes: held.slice(0, n), ...(decodedTo !== undefined && { decodedTo }) };
+-        held = held.slice(n);
++        const phonemes = n > 0 ? held.slice(heldHead, heldHead + n) : [];
++        heldHead += n;
++        if (heldHead >= held.length) {
++            held = [];
++            heldHead = 0;
++        }
++        else if (heldHead > 512) {
++            held = held.slice(heldHead);
++            heldHead = 0;
++        }
++        const e = { inventory, frameMs, phonemes, ...(decodedTo !== undefined && { decodedTo }) };
+         if (post) {
+-            const take = Math.max(0, Math.min(until, post.startFrame + post.ids.length / post.k) - post.startFrame);
+-            e.posteriors = { k: post.k, startFrame: post.startFrame, nFrames: take, ids: post.ids.splice(0, take * post.k), probs: post.probs.splice(0, take * post.k) };
++            const availFrames = (post.ids.length - post.head) / post.k;
++            const take = Math.max(0, Math.min(until, post.startFrame + availFrames) - post.startFrame);
++            const takeItems = take * post.k;
++            const sliceEnd = post.head + takeItems;
++            e.posteriors = {
++                k: post.k,
++                startFrame: post.startFrame,
++                nFrames: take,
++                ids: post.ids.slice(post.head, sliceEnd),
++                probs: post.probs.slice(post.head, sliceEnd),
++            };
++            post.head = sliceEnd;
+             post.startFrame += take;
++            if (post.head >= post.ids.length) {
++                post.ids = [];
++                post.probs = [];
++                post.head = 0;
++            }
++            else if (post.head > 8192) {
++                post.ids = post.ids.slice(post.head);
++                post.probs = post.probs.slice(post.head);
++                post.head = 0;
++            }
+             if (heads.length) {
+                 const h = heads.take(take);
+                 if (h)
+@@ -198,11 +241,16 @@ function evidenceGrid(ms) {
+         add(e) {
+             frameMs = e.frameMs;
+             inventory = e.inventory;
+-            held.push(...e.phonemes);
++            for (let i = 0; i < e.phonemes.length; i++)
++                held.push(e.phonemes[i]);
+             if (e.posteriors) {
+-                post ??= { k: e.posteriors.k, startFrame: e.posteriors.startFrame, ids: [], probs: [] };
+-                post.ids.push(...Array.from(e.posteriors.ids));
+-                post.probs.push(...Array.from(e.posteriors.probs));
++                post ??= { k: e.posteriors.k, startFrame: e.posteriors.startFrame, ids: [], probs: [], head: 0 };
++                const srcIds = e.posteriors.ids;
++                const srcProbs = e.posteriors.probs;
++                for (let i = 0; i < srcIds.length; i++) {
++                    post.ids.push(srcIds[i]);
++                    post.probs.push(srcProbs[i]);
++                }
+             }
+             if (e.heads)
+                 heads.add(e.heads);
+@@ -210,20 +258,28 @@ function evidenceGrid(ms) {
+         /** Complete cells; `decoded`: the first frame whose phonemes may still be coming, when the source knows it. */
+         ready(decoded) {
+             const out = [];
+-            while (held.length) {
+-                const c = cellOf(held[0].start);
+-                const n = held.findIndex((p) => cellOf(p.start) > c);
++            while (heldHead < held.length) {
++                const c = cellOf(held[heldHead].start);
++                let n = -1;
++                for (let idx = heldHead; idx < held.length; idx++) {
++                    if (cellOf(held[idx].start) > c) {
++                        n = idx - heldHead;
++                        break;
++                    }
++                }
+                 if (n < 0 && !(decoded !== undefined && cellOf(decoded) > c))
+                     break;
+                 const end = Math.ceil(((c + 1) * ms) / frameMs);
+-                out.push(cut(n < 0 ? held.length : n, n < 0 ? end : held[n].start, end));
++                const rem = held.length - heldHead;
++                out.push(cut(n < 0 ? rem : n, n < 0 ? end : held[heldHead + n].start, end));
+             }
+             return out;
+         },
+         rest() {
+             const out = this.ready();
+-            if (held.length || post?.ids.length)
+-                out.push(cut(held.length, Infinity));
++            const rem = held.length - heldHead;
++            if (rem > 0 || (post && post.head < post.ids.length))
++                out.push(cut(rem, Infinity));
+             return out;
+         },
+     };
 diff --git a/node_modules/@tilawa/core/dist/session.d.ts b/node_modules/@tilawa/core/dist/session.d.ts
 index 8248161..4021178 100644
 --- a/node_modules/@tilawa/core/dist/session.d.ts

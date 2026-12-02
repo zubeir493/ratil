@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Rating } from 'ts-fsrs';
 import type { CheckerEvent, PositionEvent } from '@tilawa/core';
+import { AudioCoalescingPump, SpeechGate } from '@/engine/RecitationEngineAdapter';
 import { RatilDatabase, wrapExpoDatabase } from '@/data/db';
 import { getPageForAyah } from '@/data/mushafRepository';
 import { MockSQLiteDatabase } from '@/engine/__tests__/mocks/expo-sqlite';
@@ -485,5 +486,106 @@ describe('Phase 3: SQLite persistence & heatmap repository', () => {
     const dashboard = await db.getDashboardSummary(new Date('2026-12-02T09:10:00Z'));
     expect(dashboard.dueCards.length).toBeGreaterThanOrEqual(2);
     expect(dashboard.todaySessionsCount).toBe(1);
+  });
+});
+
+describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
+  it('suppresses initial silence so noise does not hallucinate, while passing speech & 3s pauses', () => {
+    const gate = new SpeechGate({ marginDb: 11, hangMs: 4800, preRollMs: 300 });
+    const silentChunk = new Float32Array(3200); // zero amplitude = silence
+    expect(gate.push(silentChunk).length).toBe(0);
+
+    // Inject loud speech (~0.15 amplitude ~ -16.5 dBFS)
+    const loudChunk = new Float32Array(3200).fill(0.15);
+    const out = gate.push(loudChunk);
+    expect(out.length).toBeGreaterThanOrEqual(3200);
+    expect(gate.isSpeaking).toBe(true);
+
+    // 3000ms pause (well within 4800ms hangover) continues passing silence so hesitation timer stays exact
+    for (let i = 0; i < 15; i++) {
+      expect(gate.push(silentChunk).length).toBe(3200);
+    }
+    expect(gate.isSpeaking).toBe(true);
+
+    // Past 4800ms hangover closes cleanly to save ONNX cycles
+    for (let i = 0; i < 12; i++) {
+      gate.push(silentChunk);
+    }
+    expect(gate.isSpeaking).toBe(false);
+    expect(gate.push(silentChunk).length).toBe(0);
+  });
+
+  it('coalesces overlapping chunks while inference is in flight so queue never spirals', async () => {
+    const deliveredLengths: number[] = [];
+    let releaseFirst!: () => void;
+    let calls = 0;
+
+    const pump = new AudioCoalescingPump({
+      sampleRate: 16000,
+      maxBacklogMs: 2400,
+      deliver: async (samples) => {
+        calls++;
+        deliveredLengths.push(samples.length);
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+      },
+    });
+
+    // Chunk 1 starts in-flight; Chunks 2..4 arrive while blocked -> should coalesce into ONE batch!
+    pump.enqueue(new Float32Array(3200));
+    pump.enqueue(new Float32Array(3200));
+    pump.enqueue(new Float32Array(3200));
+    pump.enqueue(new Float32Array(3200));
+
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(calls).toBe(2);
+    expect(deliveredLengths).toEqual([3200, 9600]);
+    pump.dispose();
+  });
+
+  it('retains 100% of speech across multi-second backlogs by default and yields bounded catch-up batches', async () => {
+    const deliveredLengths: number[] = [];
+    let releaseFirst!: () => void;
+    let calls = 0;
+
+    const pump = new AudioCoalescingPump({
+      sampleRate: 16000,
+      deliver: async (samples) => {
+        calls++;
+        deliveredLengths.push(samples.length);
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+      },
+    });
+
+    // Enqueue 4.0 seconds (64,000 samples) while delivery is stalled: zero samples should be dropped.
+    pump.enqueue(new Float32Array(3200));
+    for (let i = 0; i < 19; i++) {
+      pump.enqueue(new Float32Array(3200));
+    }
+
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const totalDelivered = deliveredLengths.reduce((sum, n) => sum + n, 0);
+    expect(totalDelivered).toBe(64000);
+    expect(deliveredLengths.slice(1).every((len) => len <= 12800)).toBe(true);
+    pump.dispose();
+  });
+
+  it('defaults reader confirmation setting to delay (2.5s web parity)', async () => {
+    const mockSqlite = new MockSQLiteDatabase();
+    const db = wrapExpoDatabase(mockSqlite as never);
+    const ratilDb = new RatilDatabase(db);
+    const settings = await ratilDb.getReaderSettings();
+    expect(settings.confirmAfter).toBe('delay');
   });
 });

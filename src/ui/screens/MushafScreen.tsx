@@ -4,7 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { ChevronDown, ListTree, RotateCw, SlidersHorizontal } from 'lucide-react-native';
+import { ChevronDown, ListTree, Menu, RotateCw } from 'lucide-react-native';
 import type {
   CheckerEvent,
   EngineEvent,
@@ -16,6 +16,7 @@ import {
   ayahCoordKey,
   getMushafPage,
   getPageAyahRanges,
+  getPageForAyah,
   getPageForWord,
   getPageMeta,
   getSurahMeta,
@@ -32,7 +33,9 @@ import {
   type ModelTierId,
 } from '@/engine/ModelManager';
 import {
+  AudioCoalescingPump,
   LIVE_CONFIRM_POLICY,
+  SpeechGate,
   getCheckerHighlightWords,
   OnnxRuntimeNativeAdapter,
   type RecitationEngineAdapter,
@@ -80,6 +83,7 @@ import {
   type TakrarTarget,
 } from '@/hifdh/sessionReducer';
 import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
+import { MenuHubModal, type HubSection } from '@/ui/components/MenuHubModal';
 import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
 import { PracticeSheet } from '@/ui/components/PracticeSheet';
 import { ReaderDock } from '@/ui/components/ReaderDock';
@@ -88,43 +92,31 @@ import { MistakeToast } from '@/ui/components/MistakeToast';
 import { MushafPage } from '@/ui/components/MushafPage';
 import { MushafPager } from '@/ui/components/MushafPager';
 import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
-import { SettingsSheet } from '@/ui/components/SettingsSheet';
 import type { WordErrorTone } from '@/ui/components/WordToken';
 import { DEFAULT_THEME, THEMES, type MushafThemeId } from '@/ui/theme';
 
 const KEEP_AWAKE_TAG = 'ratil-mushaf-reader';
 const MISTAKE_TOAST_TTL_MS = 4500;
+const EMPTY_WORD_ERRORS: Record<string, WordErrorTone> = {};
+const EMPTY_BOOKMARKS: Record<string, true> = {};
 
-export interface MushafJumpRequest {
-  page: number;
-  mode?: RecitationMode;
-  blindMode?: boolean;
-  nonce: number;
+function pageFromCoordKey(key: string): number {
+  const first = key.indexOf(':');
+  const second = key.indexOf(':', first + 1);
+  if (first <= 0 || second <= first) return 1;
+  const surah = Number(key.slice(0, first));
+  const ayah = Number(key.slice(first + 1, second));
+  if (!Number.isInteger(surah) || !Number.isInteger(ayah)) return 1;
+  return getPageForAyah(surah, ayah);
 }
 
 export interface MushafScreenProps {
   onOpenPhase1Diagnostics: () => void;
-  themeId?: MushafThemeId;
-  onSelectTheme?: (id: MushafThemeId) => void;
-  externalJumpRequest?: MushafJumpRequest | null;
-  openSettingsSignal?: number;
-  onListeningChange?: (listening: boolean) => void;
-  onSessionPersisted?: () => void;
-  heatmapRevision?: number;
 }
 
-export function MushafScreen({
-  onOpenPhase1Diagnostics,
-  themeId: externalThemeId,
-  onSelectTheme,
-  externalJumpRequest,
-  openSettingsSignal = 0,
-  onListeningChange,
-  onSessionPersisted,
-  heatmapRevision = 0,
-}: MushafScreenProps) {
+export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const insets = useSafeAreaInsets();
-  const [internalThemeId, setInternalThemeId] = useState<MushafThemeId>(() => {
+  const [themeId, setThemeId] = useState<MushafThemeId>(() => {
     try {
       const saved = new File(Paths.document, 'mushaf-palette.txt').textSync();
       if (saved === 'p3' || saved === 'sepia' || saved === 'black') return saved;
@@ -133,7 +125,6 @@ export function MushafScreen({
     }
     return DEFAULT_THEME.id;
   });
-  const themeId = externalThemeId ?? internalThemeId;
   const theme = THEMES[themeId];
 
   const [activePage, setActivePage] = useState(1);
@@ -147,17 +138,19 @@ export function MushafScreen({
   const [hesitationThresholdMs, setHesitationThresholdMs] = useState(
     DEFAULT_HESITATION_THRESHOLD_MS
   );
-  const [confirmAfter, setConfirmAfter] = useState<'next-word' | 'delay'>('next-word');
+  const [confirmAfter, setConfirmAfter] = useState<'next-word' | 'delay'>('delay');
   const [minConfidence, setMinConfidence] = useState(0.6);
   const [heatmapOverlays, setHeatmapOverlays] = useState<
     Record<number, PageHeatmapOverlay>
   >({});
+  const [heatmapRevision, setHeatmapRevision] = useState(0);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [activeToastSlip, setActiveToastSlip] = useState<MutashabihatSlip | null>(null);
   const [modalMutashabihatSlip, setModalMutashabihatSlip] =
     useState<MutashabihatSlip | null>(null);
 
-  const [panel, setPanel] = useState<'contents' | 'settings' | 'practice' | null>(null);
+  const [panel, setPanel] = useState<'contents' | 'menu' | 'practice' | null>(null);
+  const [menuTab, setMenuTab] = useState<HubSection>('dashboard');
   const [destination, setDestination] = useState<number | null>(null);
   const [pageError, setPageError] = useState<number | null>(null);
   const [retry, setRetry] = useState<{ page: number; count: number } | null>(null);
@@ -181,20 +174,39 @@ export function MushafScreen({
     keys: string[];
     tone: 'hesitation' | 'confirmed' | 'resolved';
   }>>({});
-  const wordErrors = useMemo(() => {
-    const errors: Record<string, WordErrorTone> = {};
+  const errorsByPage = useMemo(() => {
+    const byPage: Record<number, Record<string, WordErrorTone>> = {};
     for (const { keys, tone } of Object.values(mistakeHighlights)) {
       for (const key of keys) {
-        const current = errors[key];
+        const page = pageFromCoordKey(key);
+        let bucket = byPage[page];
+        if (!bucket) {
+          bucket = {};
+          byPage[page] = bucket;
+        }
+        const current = bucket[key];
         if (current === 'confirmed') continue;
         if (tone === 'confirmed' || tone === 'hesitation' || !current) {
-          errors[key] = tone;
+          bucket[key] = tone;
         }
       }
     }
-    return errors;
+    return byPage;
   }, [mistakeHighlights]);
   const [bookmarkedWords, setBookmarkedWords] = useState<Record<string, true>>({});
+  const bookmarksByPage = useMemo(() => {
+    const byPage: Record<number, Record<string, true>> = {};
+    for (const key of Object.keys(bookmarkedWords)) {
+      const page = pageFromCoordKey(key);
+      let bucket = byPage[page];
+      if (!bucket) {
+        bucket = {};
+        byPage[page] = bucket;
+      }
+      bucket[key] = true;
+    }
+    return byPage;
+  }, [bookmarkedWords]);
   const [activeToastMistake, setActiveToastMistake] = useState<CheckerEvent | null>(null);
 
   const activePageData = useMemo(() => getMushafPage(activePage), [activePage]);
@@ -227,6 +239,8 @@ export function MushafScreen({
   const dbRef = useRef<RatilDatabase | null>(null);
   const slipByEventIdRef = useRef<Map<string, MutashabihatSlip>>(new Map());
   const reviewNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechGateRef = useRef<SpeechGate | null>(null);
+  const audioPumpRef = useRef<AudioCoalescingPump | null>(null);
   const startingMicRef = useRef(false);
   const unmountedRef = useRef(false);
 
@@ -280,6 +294,8 @@ export function MushafScreen({
         clearTimeout(reviewNoticeTimerRef.current);
         reviewNoticeTimerRef.current = null;
       }
+      audioPumpRef.current?.dispose();
+      audioPumpRef.current = null;
       void audioServiceRef.current?.stop();
       sessionRef.current?.dispose();
       sessionRef.current = null;
@@ -287,10 +303,6 @@ export function MushafScreen({
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
     };
   }, []);
-
-  useEffect(() => {
-    onListeningChange?.(isListening || startingMic);
-  }, [isListening, onListeningChange, startingMic]);
 
   const loadHeatmapForPage = useCallback(async (page: number) => {
     try {
@@ -306,33 +318,11 @@ export function MushafScreen({
   }, []);
 
   useEffect(() => {
+    if (isListening || startingMic) return;
     void loadHeatmapForPage(activePage);
     if (activePage > 1) void loadHeatmapForPage(activePage - 1);
     if (activePage < TOTAL_MUSHAF_PAGES) void loadHeatmapForPage(activePage + 1);
-  }, [activePage, heatmapRevision, loadHeatmapForPage]);
-
-  useEffect(() => {
-    if (!externalJumpRequest) return;
-    if (externalJumpRequest.mode) {
-      setRecitationMode(externalJumpRequest.mode);
-    }
-    if (externalJumpRequest.blindMode !== undefined) {
-      setBlindMode(externalJumpRequest.blindMode);
-      setAutoReveal((prev) => ({ ...hideEntirePage(prev), active: false }));
-    }
-    const target = externalJumpRequest.page;
-    if (target >= 1 && target <= TOTAL_MUSHAF_PAGES) {
-      activePageRef.current = target;
-      setActivePage(target);
-      setDestination(target);
-    }
-  }, [externalJumpRequest]);
-
-  useEffect(() => {
-    if (openSettingsSignal > 0) {
-      setPanel('settings');
-    }
-  }, [openSettingsSignal]);
+  }, [activePage, heatmapRevision, isListening, loadHeatmapForPage, startingMic]);
 
   useEffect(() => {
     void refreshModelState(selectedTier);
@@ -536,42 +526,42 @@ export function MushafScreen({
     [getRevealCap, requestPage]
   );
 
+  const feedSessionReducer = useCallback((event: EngineEvent) => {
+    if (event.type !== 'position' && event.type !== 'checker') return;
+    const prevReducer = sessionReducerRef.current;
+    if (!prevReducer) return;
+    const nextReducer = reduceSessionEvent(prevReducer, event);
+    sessionReducerRef.current = nextReducer;
+
+    if (nextReducer.hesitationCount > prevReducer.hesitationCount) {
+      const newHes = nextReducer.wordEvents[nextReducer.wordEvents.length - 1];
+      if (newHes && newHes.eventType === 'hesitation') {
+        const hesKey = wordCoordKey(newHes.surah, newHes.ayah, newHes.word);
+        setMistakeHighlights((previous) => ({
+          ...previous,
+          [newHes.id]: { keys: [hesKey], tone: 'hesitation' },
+        }));
+      }
+    }
+
+    if (nextReducer.takrarCleanCount > prevReducer.takrarCleanCount) {
+      setTakrarCount(nextReducer.takrarCleanCount);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+
+    if (
+      event.type === 'checker' &&
+      event.state === 'confirmed' &&
+      nextReducer.mutashabihatCount > prevReducer.mutashabihatCount &&
+      nextReducer.latestMutashabihatSlip
+    ) {
+      slipByEventIdRef.current.set(event.id, nextReducer.latestMutashabihatSlip);
+    }
+  }, []);
+
   const handleEngineEvent = useCallback(
     (event: EngineEvent) => {
       if (unmountedRef.current) return;
-
-      if (event.type === 'position' || event.type === 'checker') {
-        const prevReducer = sessionReducerRef.current;
-        if (prevReducer) {
-          const nextReducer = reduceSessionEvent(prevReducer, event);
-          sessionReducerRef.current = nextReducer;
-
-          if (nextReducer.hesitationCount > prevReducer.hesitationCount) {
-            const newHes = nextReducer.wordEvents[nextReducer.wordEvents.length - 1];
-            if (newHes && newHes.eventType === 'hesitation') {
-              const hesKey = wordCoordKey(newHes.surah, newHes.ayah, newHes.word);
-              setMistakeHighlights((previous) => ({
-                ...previous,
-                [newHes.id]: { keys: [hesKey], tone: 'hesitation' },
-              }));
-            }
-          }
-
-          if (nextReducer.takrarCleanCount > prevReducer.takrarCleanCount) {
-            setTakrarCount(nextReducer.takrarCleanCount);
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-          }
-
-          if (
-            event.type === 'checker' &&
-            event.state === 'confirmed' &&
-            nextReducer.mutashabihatCount > prevReducer.mutashabihatCount &&
-            nextReducer.latestMutashabihatSlip
-          ) {
-            slipByEventIdRef.current.set(event.id, nextReducer.latestMutashabihatSlip);
-          }
-        }
-      }
 
       if (event.type === 'position') {
         const word = event.observed[0]?.word;
@@ -622,6 +612,7 @@ export function MushafScreen({
           }
         }
 
+        feedSessionReducer(event);
         sessionLastLockedWordRef.current = word;
         approvedLockedWordRef.current = word;
         applyApprovedPosition(word);
@@ -629,6 +620,7 @@ export function MushafScreen({
       }
 
       if (event.type === 'checker') {
+        feedSessionReducer(event);
         const affectedWords = getCheckerHighlightWords(event);
         const keys = affectedWords.map(({ surah, ayah, word }) =>
           wordCoordKey(surah, ayah, word)
@@ -637,11 +629,6 @@ export function MushafScreen({
         if (event.state === 'suspected') {
           if (blocksProgress) {
             hesitationWordsRef.current.set(event.id, [...affectedWords]);
-            const cap = getRevealCap();
-            if (cap) {
-              clampRevealToCap(cap);
-              requestPage(cap.page);
-            }
           }
           setMistakeHighlights((previous) => {
             if (previous[event.id]?.tone === 'confirmed') return previous;
@@ -696,6 +683,7 @@ export function MushafScreen({
       applyApprovedPosition,
       clampRevealToCap,
       dismissToastForEvent,
+      feedSessionReducer,
       getRevealCap,
       requestPage,
       showLiveMistakeToast,
@@ -715,12 +703,15 @@ export function MushafScreen({
         return;
       }
       if (!ready) {
-        setPanel('settings');
+        setMenuTab('settings');
+        setPanel('menu');
         return;
       }
 
       unsubscribeSessionRef.current?.();
       unsubscribeSessionRef.current = null;
+      audioPumpRef.current?.dispose();
+      audioPumpRef.current = null;
       sessionRef.current?.dispose();
       sessionRef.current = null;
 
@@ -816,19 +807,33 @@ export function MushafScreen({
         return;
       }
 
+      // Stream continuous raw PCM into Tilawa without destructive VAD clipping or queue drops (matching web defaults).
+      speechGateRef.current?.reset();
+      speechGateRef.current = null;
+
+      const pump = new AudioCoalescingPump({
+        sampleRate: 16000,
+        deliver: async (samples, sampleRate) => {
+          if (activeSessionTokenRef.current !== sessionToken) return;
+          const active = sessionRef.current;
+          if (!active || active !== session || active.state !== 'active') return;
+          await active.pushAudio(samples, sampleRate);
+        },
+        onError: (err) => {
+          if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
+            setEngineError(err instanceof Error ? err.message : String(err));
+          }
+        },
+      });
+      audioPumpRef.current = pump;
+
       await audioServiceRef.current!.start(
         {
           onChunk: (chunk) => {
             if (activeSessionTokenRef.current !== sessionToken) return;
             const active = sessionRef.current;
             if (!active || active !== session || active.state !== 'active') return;
-            void active
-              .pushAudio(chunk.samples, chunk.sampleRate)
-              .catch((err) => {
-                if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
-                  setEngineError(err instanceof Error ? err.message : String(err));
-                }
-              });
+            pump.enqueue(chunk.samples);
           },
           onError: (err) => {
             if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
@@ -836,10 +841,12 @@ export function MushafScreen({
             }
           },
         },
-        { chunkDurationMs: 200 }
+        { chunkDurationMs: 240 }
       );
 
       if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+        pump.dispose();
+        if (audioPumpRef.current === pump) audioPumpRef.current = null;
         await audioServiceRef.current!.stop();
         unsubscribeSessionRef.current?.();
         unsubscribeSessionRef.current = null;
@@ -851,6 +858,9 @@ export function MushafScreen({
 
       setIsListening(true);
     } catch (err) {
+      audioPumpRef.current?.dispose();
+      audioPumpRef.current = null;
+      speechGateRef.current?.reset();
       unsubscribeSessionRef.current?.();
       unsubscribeSessionRef.current = null;
       sessionRef.current?.dispose();
@@ -866,7 +876,8 @@ export function MushafScreen({
       sessionLastLockedWordRef.current = null;
       if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
         setEngineError(err instanceof Error ? err.message : String(err));
-        setPanel('settings');
+        setMenuTab('settings');
+        setPanel('menu');
       }
     } finally {
       if (activeSessionTokenRef.current === sessionToken) {
@@ -896,6 +907,9 @@ export function MushafScreen({
     setIsListening(false);
     unsubscribeSessionRef.current?.();
     unsubscribeSessionRef.current = null;
+    audioPumpRef.current?.dispose();
+    audioPumpRef.current = null;
+    speechGateRef.current?.reset();
 
     const active = sessionRef.current;
     const capturedSessionId = active?.id ?? `sess_${Date.now()}`;
@@ -912,6 +926,8 @@ export function MushafScreen({
     sessionLockedSurahRef.current = null;
     sessionLastLockedWordRef.current = null;
     setLockedWord(null);
+    setDestination(null);
+    setPageError(null);
 
     try {
       await audioServiceRef.current!.stop();
@@ -956,14 +972,14 @@ export function MushafScreen({
                 if (!unmountedRef.current) setReviewNotice(null);
               }, 4200);
             }
-            onSessionPersisted?.();
+            setHeatmapRevision((r) => r + 1);
           }
         } catch {
           // Non-fatal persistence background write
         }
       })();
     }
-  }, [isListening, loadHeatmapForPage, onSessionPersisted, recitationMode]);
+  }, [isListening, loadHeatmapForPage, recitationMode]);
 
   const handleTapErrorWord = useCallback(
     (token: MushafWordToken) => {
@@ -1050,12 +1066,12 @@ export function MushafScreen({
           word: token.word,
         });
         await loadHeatmapForPage(activePageRef.current);
-        onSessionPersisted?.();
+        setHeatmapRevision((r) => r + 1);
       } catch {
         // Non-fatal if DB unavailable
       }
     })();
-  }, [loadHeatmapForPage, onSessionPersisted]);
+  }, [loadHeatmapForPage]);
 
   const handlePressAyahMarker = useCallback(
     (surah: number, ayah: number) => {
@@ -1117,6 +1133,36 @@ export function MushafScreen({
 
   const lockedPage = lockedWord ? getPageForWord(lockedWord) : null;
   const pageMasked = blindMode || autoReveal.active;
+  const mergedErrorsByPage = useMemo(() => {
+    const out: Record<number, Record<string, WordErrorTone>> = {};
+    const pages = new Set<number>([activePage, activePage - 1, activePage + 1]);
+    if (destination !== null) pages.add(destination);
+    for (const key of Object.keys(errorsByPage)) pages.add(Number(key));
+    for (const p of pages) {
+      if (p < 1 || p > TOTAL_MUSHAF_PAGES) continue;
+      const persisted = showStabilityHeatmap && !pageMasked ? heatmapOverlays[p]?.wordErrors : undefined;
+      const live = errorsByPage[p];
+      if (!persisted && !live) continue;
+      out[p] = persisted && live ? { ...persisted, ...live } : (live ?? persisted!);
+    }
+    return out;
+  }, [activePage, destination, errorsByPage, heatmapOverlays, pageMasked, showStabilityHeatmap]);
+
+  const mergedBookmarksByPage = useMemo(() => {
+    const out: Record<number, Record<string, true>> = {};
+    const pages = new Set<number>([activePage, activePage - 1, activePage + 1]);
+    if (destination !== null) pages.add(destination);
+    for (const key of Object.keys(bookmarksByPage)) pages.add(Number(key));
+    for (const p of pages) {
+      if (p < 1 || p > TOTAL_MUSHAF_PAGES) continue;
+      const persisted = showStabilityHeatmap && !pageMasked ? heatmapOverlays[p]?.bookmarkedWords : undefined;
+      const live = bookmarksByPage[p];
+      if (!persisted && !live) continue;
+      out[p] = persisted && live ? { ...persisted, ...live } : (live ?? persisted!);
+    }
+    return out;
+  }, [activePage, bookmarksByPage, destination, heatmapOverlays, pageMasked, showStabilityHeatmap]);
+
   const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => {
     const pageData = getMushafPage(page);
     const effectiveMicCount = getEffectiveMicRevealedCount({
@@ -1125,14 +1171,6 @@ export function MushafScreen({
       frontier: recallFrontier,
       micProgress,
     });
-    const persistedOverlay =
-      showStabilityHeatmap && !pageMasked ? heatmapOverlays[page] : undefined;
-    const mergedErrors = persistedOverlay
-      ? { ...persistedOverlay.wordErrors, ...wordErrors }
-      : wordErrors;
-    const mergedBookmarks = persistedOverlay
-      ? { ...persistedOverlay.bookmarkedWords, ...bookmarkedWords }
-      : bookmarkedWords;
 
     return (
       <MushafPage
@@ -1146,8 +1184,8 @@ export function MushafScreen({
         activeLockedWord={lockedPage === page ? lockedWord : null}
         micRevealedWordCount={effectiveMicCount}
         manuallyRevealedWords={manuallyRevealedWords}
-        wordErrors={mergedErrors}
-        bookmarkedWords={mergedBookmarks}
+        wordErrors={mergedErrorsByPage[page] ?? EMPTY_WORD_ERRORS}
+        bookmarkedWords={mergedBookmarksByPage[page] ?? EMPTY_BOOKMARKS}
         onPaint={onPaint}
         onPeekWord={handlePeekWord}
         onTapErrorWord={handleTapErrorWord}
@@ -1156,8 +1194,8 @@ export function MushafScreen({
       />
     );
   }, [
-    activePage, canvasSize.width, canvasSize.height, theme, blindMode, pageMasked, warmReveal, autoReveal, lockedPage,
-    lockedWord, micProgress, recallFrontier, manuallyRevealedWords, showStabilityHeatmap, heatmapOverlays, wordErrors, bookmarkedWords,
+    activePage, canvasSize.width, canvasSize.height, theme, blindMode, warmReveal, autoReveal, lockedPage,
+    lockedWord, micProgress, recallFrontier, manuallyRevealedWords, mergedErrorsByPage, mergedBookmarksByPage,
     handlePeekWord, handleTapErrorWord, handleDoubleTapWord, handlePressAyahMarker,
   ]);
 
@@ -1198,11 +1236,7 @@ export function MushafScreen({
   ]);
 
   const selectPalette = (id: MushafThemeId) => {
-    if (onSelectTheme) {
-      onSelectTheme(id);
-    } else {
-      setInternalThemeId(id);
-    }
+    setThemeId(id);
     try {
       new File(Paths.document, 'mushaf-palette.txt').write(id);
     } catch {
@@ -1250,14 +1284,17 @@ export function MushafScreen({
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Reader settings"
-            onPress={() => setPanel('settings')}
+            accessibilityLabel="Open Hifdh, Heatmap & Settings menu"
+            onPress={() => {
+              setMenuTab('dashboard');
+              setPanel('menu');
+            }}
             style={({ pressed }) => [
               styles.settingsButton,
               { backgroundColor: pressed ? theme.accentSoft : theme.surface, borderColor: theme.border },
             ]}
           >
-            <SlidersHorizontal size={20} strokeWidth={1.7} color={theme.textPrimary} />
+            <Menu size={21} strokeWidth={1.7} color={theme.textPrimary} />
           </Pressable>
         </View>
       </View>
@@ -1300,6 +1337,14 @@ export function MushafScreen({
           toastTimerRef.current = null;
           setActiveToastMistake((current) => current?.id === id ? null : current);
           setActiveToastSlip(null);
+          if (errorGateRef.current?.eventId === id) {
+            errorGateRef.current = null;
+            hesitationWordsRef.current.delete(id);
+            if (rawLockedWordRef.current) {
+              approvedLockedWordRef.current = rawLockedWordRef.current;
+              applyApprovedPosition(rawLockedWordRef.current);
+            }
+          }
         }}
       />
 
@@ -1346,7 +1391,7 @@ export function MushafScreen({
       <View style={[styles.footer, {
         backgroundColor: theme.surface,
         borderTopColor: theme.border,
-        paddingBottom: onListeningChange && !(isListening || startingMic) ? 0 : insets.bottom,
+        paddingBottom: insets.bottom,
       }]}>
         <ReaderDock
           theme={theme}
@@ -1445,52 +1490,65 @@ export function MushafScreen({
         )}
       />
 
-      <SettingsSheet
-        visible={panel === 'settings'}
-        theme={theme}
-        themeId={themeId}
-        showStabilityHeatmap={showStabilityHeatmap}
-        hesitationThresholdMs={hesitationThresholdMs}
-        confirmAfter={confirmAfter}
-        minConfidence={minConfidence}
-        selectedTier={selectedTier}
-        recommendedTier={recommendedTier}
-        modelState={modelState}
-        downloadProgress={downloadProgress}
-        isPreparingModel={isPreparingModel}
-        listening={isListening || startingMic}
-        engineInfo={engineInfo}
-        engineError={engineError}
+      <MenuHubModal
+        visible={panel === 'menu'}
+        initialSection={menuTab}
+        refreshSignal={heatmapRevision}
         onClose={closePanel}
-        onSelectTheme={selectPalette}
-        onToggleStabilityHeatmap={setShowStabilityHeatmap}
-        onChangeHesitationThresholdMs={(ms) => {
-          setHesitationThresholdMs(ms);
-          void dbRef.current?.saveReaderSettings({ hesitationThresholdMs: ms });
+        onJumpToMushaf={(opts) => {
+          if (opts.mode) setRecitationMode(opts.mode);
+          if (opts.blindMode !== undefined) {
+            setBlindMode(opts.blindMode);
+            setAutoReveal((prev) => ({ ...hideEntirePage(prev), active: false }));
+          }
+          requestPage(opts.page);
         }}
-        onChangeConfirmAfter={(mode) => {
-          setConfirmAfter(mode);
-          void dbRef.current?.saveReaderSettings({ confirmAfter: mode });
-        }}
-        onChangeMinConfidence={(conf) => {
-          setMinConfidence(conf);
-          void dbRef.current?.saveReaderSettings({ minConfidence: conf });
-        }}
-        onSelectTier={(tier) => {
-          setSelectedTier(tier);
-          setEngineInfo(null);
-          void engineAdapterRef.current!.dispose();
-        }}
-        onDownloadAndInit={() => void ensureEngineReady()}
-        onDeleteModel={() => {
-          void (async () => {
-            await engineAdapterRef.current!.dispose();
+        onDatabaseChanged={() => setHeatmapRevision((r) => r + 1)}
+        settings={{
+          theme,
+          themeId,
+          showStabilityHeatmap,
+          hesitationThresholdMs,
+          confirmAfter,
+          minConfidence,
+          selectedTier,
+          recommendedTier,
+          modelState,
+          downloadProgress,
+          isPreparingModel,
+          listening: isListening || startingMic,
+          engineInfo,
+          engineError,
+          onSelectTheme: selectPalette,
+          onToggleStabilityHeatmap: setShowStabilityHeatmap,
+          onChangeHesitationThresholdMs: (ms) => {
+            setHesitationThresholdMs(ms);
+            void dbRef.current?.saveReaderSettings({ hesitationThresholdMs: ms });
+          },
+          onChangeConfirmAfter: (mode) => {
+            setConfirmAfter(mode);
+            void dbRef.current?.saveReaderSettings({ confirmAfter: mode });
+          },
+          onChangeMinConfidence: (conf) => {
+            setMinConfidence(conf);
+            void dbRef.current?.saveReaderSettings({ minConfidence: conf });
+          },
+          onSelectTier: (tier) => {
+            setSelectedTier(tier);
             setEngineInfo(null);
-            await modelManagerRef.current!.deleteModel(selectedTier);
-            await refreshModelState(selectedTier);
-          })();
+            void engineAdapterRef.current!.dispose();
+          },
+          onDownloadAndInit: () => void ensureEngineReady(),
+          onDeleteModel: () => {
+            void (async () => {
+              await engineAdapterRef.current!.dispose();
+              setEngineInfo(null);
+              await modelManagerRef.current!.deleteModel(selectedTier);
+              await refreshModelState(selectedTier);
+            })();
+          },
+          onOpenPhase1Diagnostics,
         }}
-        onOpenPhase1Diagnostics={onOpenPhase1Diagnostics}
       />
 
       <MutashabihatModal

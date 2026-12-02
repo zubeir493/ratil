@@ -8,8 +8,7 @@ import decorations from '@/data/mushafDecoration.json';
 import { MUSHAF_THEME_OPTIONS, THEMES, type MushafThemeId, type ThemePalette } from '@/ui/theme';
 import { ReaderSheet } from './ReaderSheet';
 
-interface SettingsSheetProps {
-  visible: boolean;
+export interface SettingsContentProps {
   theme: ThemePalette;
   themeId: MushafThemeId;
   showStabilityHeatmap: boolean;
@@ -24,7 +23,7 @@ interface SettingsSheetProps {
   listening: boolean;
   engineInfo: TilawaModelInfo | null;
   engineError: string | null;
-  onClose: () => void;
+  expandEngineInitially?: boolean;
   onSelectTheme: (id: MushafThemeId) => void;
   onToggleStabilityHeatmap: (enabled: boolean) => void;
   onChangeHesitationThresholdMs: (ms: number) => void;
@@ -36,20 +35,25 @@ interface SettingsSheetProps {
   onOpenPhase1Diagnostics: () => void;
 }
 
+interface SettingsSheetProps extends SettingsContentProps {
+  visible: boolean;
+  onClose: () => void;
+}
+
 const HESITATION_OPTIONS = [1500, 2500, 3500, 4500] as const;
 const CONFIDENCE_OPTIONS = [0.5, 0.6, 0.75] as const;
 
-export function SettingsSheet({
-  visible, theme, themeId, showStabilityHeatmap, hesitationThresholdMs, confirmAfter, minConfidence,
+export function SettingsContent({
+  theme, themeId, showStabilityHeatmap, hesitationThresholdMs, confirmAfter, minConfidence,
   selectedTier, recommendedTier, modelState, downloadProgress,
-  isPreparingModel, listening, engineInfo, engineError, onClose, onSelectTheme,
-  onToggleStabilityHeatmap, onChangeHesitationThresholdMs, onChangeConfirmAfter, onChangeMinConfidence,
-  onSelectTier, onDownloadAndInit, onDeleteModel, onOpenPhase1Diagnostics,
-}: SettingsSheetProps) {
-  const [showEngine, setShowEngine] = useState(false);
+  isPreparingModel, listening, engineInfo, engineError, expandEngineInitially = false,
+  onSelectTheme, onToggleStabilityHeatmap, onChangeHesitationThresholdMs, onChangeConfirmAfter,
+  onChangeMinConfidence, onSelectTier, onDownloadAndInit, onDeleteModel, onOpenPhase1Diagnostics,
+}: SettingsContentProps) {
+  const [showEngine, setShowEngine] = useState(expandEngineInitially || Boolean(engineError));
   useEffect(() => {
-    if (visible) setShowEngine(Boolean(engineError));
-  }, [engineError, visible]);
+    if (expandEngineInitially || engineError) setShowEngine(true);
+  }, [engineError, expandEngineInitially]);
 
   const [basmalaPath, basmalaViewBox] = decorations.basmala;
   const status = engineInfo ? 'Ready to recite' :
@@ -57,7 +61,6 @@ export function SettingsSheet({
   const modelActionsDisabled = isPreparingModel || listening;
 
   return (
-    <ReaderSheet visible={visible} title="Reader settings" theme={theme} onClose={onClose}>
       <ScrollView bounces={false} contentContainerStyle={styles.content}>
         <Text style={[styles.section, { color: theme.textPrimary }]}>Mushaf palette</Text>
         <View style={styles.options}>
@@ -279,6 +282,17 @@ export function SettingsSheet({
           </View>
         )}
       </ScrollView>
+  );
+}
+
+export function SettingsSheet({
+  visible,
+  onClose,
+  ...rest
+}: SettingsSheetProps) {
+  return (
+    <ReaderSheet visible={visible} title="Reader settings" theme={rest.theme} onClose={onClose}>
+      <SettingsContent {...rest} expandEngineInitially={Boolean(rest.engineError)} />
     </ReaderSheet>
   );
 }

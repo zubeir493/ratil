@@ -56,7 +56,7 @@ export interface MicrophonePermissionState {
 
 const DEFAULT_CONFIG: AudioCaptureConfig = {
   sampleRate: 16000,
-  chunkDurationMs: 200, // 3,200 samples per chunk at 16 kHz (160–250 ms continuous streaming)
+  chunkDurationMs: 240, // 3,840 samples per chunk at 16 kHz (smooth Zipformer framing within 160–250 ms)
   keepAwake: true,
 };
 
@@ -256,9 +256,9 @@ export class AudioCaptureService {
           compressed: { enabled: false },
         },
         android: {
-          audioFocusStrategy: 'communication',
+          audioFocusStrategy: 'none',
         },
-        bufferDurationSeconds: 0.08,
+        bufferDurationSeconds: 0.1,
         ios: {
           audioSession: {
             category: 'PlayAndRecord',

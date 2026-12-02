@@ -35,6 +35,7 @@ import type { ThemePalette } from '@/ui/theme';
 interface HeatmapScreenProps {
   theme: ThemePalette;
   refreshSignal: number;
+  embedded?: boolean;
   onJumpToMushaf: (opts: {
     page: number;
     mode?: RecitationMode;
@@ -57,6 +58,7 @@ const LOG_FILTERS: { id: LogFilter; label: string }[] = [
 export function HeatmapScreen({
   theme,
   refreshSignal,
+  embedded = false,
   onJumpToMushaf,
   onDatabaseChanged,
 }: HeatmapScreenProps) {
@@ -171,17 +173,22 @@ export function HeatmapScreen({
       style={[styles.root, { backgroundColor: theme.background }]}
       contentContainerStyle={[
         styles.content,
-        { paddingTop: insets.top + 14, paddingBottom: 28 },
+        {
+          paddingTop: embedded ? 12 : insets.top + 14,
+          paddingBottom: Math.max(24, insets.bottom + 12),
+        },
       ]}
     >
-      <View>
-        <Text style={[styles.title, { color: theme.textPrimary }]}>
-          Stability Heatmap & Mistakes
-        </Text>
-        <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-          604-page memorization health across all 30 Juz
-        </Text>
-      </View>
+      {!embedded && (
+        <View>
+          <Text style={[styles.title, { color: theme.textPrimary }]}>
+            Stability Heatmap & Mistakes
+          </Text>
+          <Text style={[styles.subtitle, { color: theme.textMuted }]}>
+            604-page memorization health across all 30 Juz
+          </Text>
+        </View>
+      )}
 
       <View style={styles.legendRow}>
         {(['mastered', 'review', 'fragile', 'unseen'] as const).map((tier) => (

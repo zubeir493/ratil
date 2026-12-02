@@ -32,6 +32,7 @@ import type { ThemePalette } from '@/ui/theme';
 interface DashboardScreenProps {
   theme: ThemePalette;
   refreshSignal: number;
+  embedded?: boolean;
   onJumpToMushaf: (opts: {
     page: number;
     mode?: RecitationMode;
@@ -56,6 +57,7 @@ function formatDueRelative(dueIso: string): string {
 export function DashboardScreen({
   theme,
   refreshSignal,
+  embedded = false,
   onJumpToMushaf,
 }: DashboardScreenProps) {
   const insets = useSafeAreaInsets();
@@ -151,19 +153,24 @@ export function DashboardScreen({
       style={[styles.root, { backgroundColor: theme.background }]}
       contentContainerStyle={[
         styles.content,
-        { paddingTop: insets.top + 14, paddingBottom: 28 },
+        {
+          paddingTop: embedded ? 12 : insets.top + 14,
+          paddingBottom: Math.max(24, insets.bottom + 12),
+        },
       ]}
     >
-      <View style={styles.topRow}>
-        <View>
-          <Text style={[styles.title, { color: theme.textPrimary }]}>
-            Hifdh & Muraja&apos;ah
-          </Text>
-          <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-            Offline spaced repetition & daily checklist
-          </Text>
+      {!embedded && (
+        <View style={styles.topRow}>
+          <View>
+            <Text style={[styles.title, { color: theme.textPrimary }]}>
+              Hifdh & Muraja&apos;ah
+            </Text>
+            <Text style={[styles.subtitle, { color: theme.textMuted }]}>
+              Offline spaced repetition & daily checklist
+            </Text>
+          </View>
         </View>
-      </View>
+      )}
 
       <View style={styles.metricsGrid}>
         <View
