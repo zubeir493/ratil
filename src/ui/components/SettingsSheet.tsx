@@ -1,16 +1,25 @@
 ﻿import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronDown, Cpu } from 'lucide-react-native';
-import Svg, { Path } from 'react-native-svg';
+import { ChevronDown, ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
+import { RatilButton, RatilSwitch, StatusPill } from '@/components/ui';
 import type { LocalModelState, ModelDownloadProgress, ModelTierId } from '@/engine/ModelManager';
-import decorations from '@/data/mushafDecoration.json';
-import { MUSHAF_THEME_OPTIONS, THEMES, type MushafThemeId, type ThemePalette } from '@/ui/theme';
+import { triggerRatilHaptic } from '@/theme/motion';
+import {
+  FONT_FAMILIES,
+  MUSHAF_THEME_OPTIONS,
+  RADII,
+  getRatilTokens,
+  normalizeThemeId,
+  type MushafThemeId,
+  type ThemePalette,
+} from '@/theme/tokens';
 import { ReaderSheet } from './ReaderSheet';
 
 export interface SettingsContentProps {
   theme: ThemePalette;
   themeId: MushafThemeId;
+  burgundyAyahMarks?: boolean;
   showStabilityHeatmap: boolean;
   hesitationThresholdMs: number;
   confirmAfter: 'next-word' | 'delay';
@@ -25,6 +34,7 @@ export interface SettingsContentProps {
   engineError: string | null;
   expandEngineInitially?: boolean;
   onSelectTheme: (id: MushafThemeId) => void;
+  onToggleBurgundyAyahMarks?: (enabled: boolean) => void;
   onToggleStabilityHeatmap: (enabled: boolean) => void;
   onChangeHesitationThresholdMs: (ms: number) => void;
   onChangeConfirmAfter: (mode: 'next-word' | 'delay') => void;
@@ -44,279 +54,565 @@ const HESITATION_OPTIONS = [1500, 2500, 3500, 4500] as const;
 const CONFIDENCE_OPTIONS = [0.5, 0.6, 0.75] as const;
 
 export function SettingsContent({
-  theme, themeId, showStabilityHeatmap, hesitationThresholdMs, confirmAfter, minConfidence,
-  selectedTier, recommendedTier, modelState, downloadProgress,
-  isPreparingModel, listening, engineInfo, engineError, expandEngineInitially = false,
-  onSelectTheme, onToggleStabilityHeatmap, onChangeHesitationThresholdMs, onChangeConfirmAfter,
-  onChangeMinConfidence, onSelectTier, onDownloadAndInit, onDeleteModel, onOpenPhase1Diagnostics,
+  theme,
+  themeId,
+  burgundyAyahMarks = true,
+  showStabilityHeatmap,
+  hesitationThresholdMs,
+  confirmAfter,
+  minConfidence,
+  selectedTier,
+  recommendedTier,
+  modelState,
+  downloadProgress,
+  isPreparingModel,
+  listening,
+  engineInfo,
+  engineError,
+  expandEngineInitially = false,
+  onSelectTheme,
+  onToggleBurgundyAyahMarks,
+  onToggleStabilityHeatmap,
+  onChangeHesitationThresholdMs,
+  onChangeConfirmAfter,
+  onChangeMinConfidence,
+  onSelectTier,
+  onDownloadAndInit,
+  onDeleteModel,
+  onOpenPhase1Diagnostics,
 }: SettingsContentProps) {
+  const t = getRatilTokens(theme);
+  const normalizedTheme = normalizeThemeId(themeId);
+  const [showHesitationOptions, setShowHesitationOptions] = useState(false);
+  const [showErrorOptions, setShowErrorOptions] = useState(false);
   const [showEngine, setShowEngine] = useState(expandEngineInitially || Boolean(engineError));
+
   useEffect(() => {
     if (expandEngineInitially || engineError) setShowEngine(true);
   }, [engineError, expandEngineInitially]);
 
-  const [basmalaPath, basmalaViewBox] = decorations.basmala;
-  const status = engineInfo ? 'Ready to recite' :
-    modelState?.status === 'verified' ? 'Downloaded' : 'Download required';
   const modelActionsDisabled = isPreparingModel || listening;
+  const tilawaPill = engineInfo
+    ? { label: 'Ready', variant: 'sage' as const }
+    : modelState?.status === 'verified'
+      ? { label: 'Cached', variant: 'amber' as const }
+      : { label: 'Setup', variant: 'crimson' as const };
 
   return (
-      <ScrollView bounces={false} contentContainerStyle={styles.content}>
-        <Text style={[styles.section, { color: theme.textPrimary }]}>Mushaf palette</Text>
-        <View style={styles.options}>
-          {MUSHAF_THEME_OPTIONS.map(({ id, label }) => {
-            const palette = THEMES[id];
-            const selected = id === themeId;
-            return (
-              <Pressable
-                key={id}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => onSelectTheme(id)}
-                style={[styles.palette, {
-                  borderColor: selected ? theme.accent : theme.border,
-                  backgroundColor: selected ? theme.accentSoft : theme.surface,
-                }]}
-              >
-                <View style={[styles.paper, { backgroundColor: palette.background, borderColor: palette.border }]}>
-                  <Svg width="82%" height={28} viewBox={basmalaViewBox}>
-                    <Path d={basmalaPath} fill={palette.textPrimary} />
-                  </Svg>
-                </View>
-                <View style={styles.paletteFoot}>
-                  <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>{label}</Text>
-                  {selected && <Check size={15} strokeWidth={2.3} color={theme.accent} />}
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
+    <ScrollView
+      bounces={false}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={styles.content}
+    >
+      {/* Group 1: Mushaf & Appearance */}
+      <View style={styles.sectionBlock}>
+        <Text style={[styles.groupTitle, { color: t.accentText }]}>Mushaf &amp; Appearance</Text>
+        <View style={[styles.list, { borderTopColor: t.hairline }]}>
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Mushaf Layout</Text>
+              <Text style={[styles.rowSub, { color: t.textMuted }]}>Madani 15-line Uthmani</Text>
+            </View>
+            <View style={styles.valueRow}>
+              <Text style={[styles.monoVal, { color: t.accentText }]}>KFGQPC V4</Text>
+              <ChevronRight size={14} strokeWidth={1.75} color={t.textMuted} />
+            </View>
+          </View>
 
-        <View style={[styles.hifdhBlock, { borderTopColor: theme.border }]}>
-          <View style={styles.hifdhRow}>
-            <View style={styles.fill}>
-              <Text style={[styles.section, { color: theme.textPrimary }]}>Stability heatmap</Text>
-              <Text style={[styles.detail, { color: theme.textMuted }]}>
-                Show past mistakes, self-corrections & hesitations on Mushaf
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Burgundy Ayah Marks</Text>
+              <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                Recolor medallions to {t.isDark ? '#C96A7E' : '#6B1D2F'}
               </Text>
             </View>
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityState={{ checked: showStabilityHeatmap }}
-              onPress={() => onToggleStabilityHeatmap(!showStabilityHeatmap)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: showStabilityHeatmap ? theme.accentSoft : theme.background,
-                  borderColor: showStabilityHeatmap ? theme.accent : theme.border,
-                },
-              ]}
-            >
-              <Text style={[styles.label, { color: showStabilityHeatmap ? theme.accent : theme.textMuted }]}>
-                {showStabilityHeatmap ? 'Shown' : 'Hidden'}
-              </Text>
-            </Pressable>
+            <RatilSwitch
+              value={burgundyAyahMarks}
+              theme={theme}
+              accessibilityLabel="Toggle burgundy ayah marks"
+              onValueChange={(next) => onToggleBurgundyAyahMarks?.(next)}
+            />
           </View>
 
-          <View style={styles.hifdhSub}>
-            <Text style={[styles.detail, { color: theme.textMuted }]}>Mid-ayah hesitation pause threshold</Text>
-            <View style={styles.options}>
-              {HESITATION_OPTIONS.map((ms) => {
-                const selected = hesitationThresholdMs === ms;
-                return (
-                  <Pressable
-                    key={ms}
-                    disabled={listening}
-                    onPress={() => onChangeHesitationThresholdMs(ms)}
-                    style={[
-                      styles.chip,
-                      styles.chipFlex,
-                      {
-                        backgroundColor: selected ? theme.accentSoft : theme.background,
-                        borderColor: selected ? theme.accent : theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>
-                      {(ms / 1000).toFixed(1)}s
-                    </Text>
-                  </Pressable>
-                );
-              })}
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Reading Surface</Text>
             </View>
-          </View>
-
-          <View style={styles.hifdhSub}>
-            <Text style={[styles.detail, { color: theme.textMuted }]}>Error confirmation & confidence</Text>
-            <View style={styles.options}>
-              {([
-                { id: 'next-word', label: 'Next word' },
-                { id: 'delay', label: '2.5s delay' },
-              ] as const).map((opt) => {
-                const selected = confirmAfter === opt.id;
+            <View style={styles.themePills}>
+              {MUSHAF_THEME_OPTIONS.map(({ id, label }) => {
+                const active = normalizedTheme === id;
                 return (
                   <Pressable
-                    key={opt.id}
-                    disabled={listening}
-                    onPress={() => onChangeConfirmAfter(opt.id)}
-                    style={[
-                      styles.chip,
-                      styles.chipFlex,
-                      {
-                        backgroundColor: selected ? theme.accentSoft : theme.background,
-                        borderColor: selected ? theme.accent : theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <View style={styles.options}>
-              {CONFIDENCE_OPTIONS.map((conf) => {
-                const selected = Math.abs(minConfidence - conf) < 0.02;
-                return (
-                  <Pressable
-                    key={conf}
-                    disabled={listening}
-                    onPress={() => onChangeMinConfidence(conf)}
-                    style={[
-                      styles.chip,
-                      styles.chipFlex,
-                      {
-                        backgroundColor: selected ? theme.accentSoft : theme.background,
-                        borderColor: selected ? theme.accent : theme.border,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.label, { color: selected ? theme.accent : theme.textPrimary }]}>
-                      {Math.round(conf * 100)}%
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showEngine }}
-          onPress={() => setShowEngine((open) => !open)}
-          style={[styles.engineRow, { borderTopColor: theme.border }]}
-        >
-          <View style={[styles.engineIcon, { backgroundColor: theme.accentSoft }]}>
-            <Cpu size={21} strokeWidth={1.65} color={theme.accent} />
-          </View>
-          <View style={styles.fill}>
-            <Text style={[styles.section, { color: theme.textPrimary }]}>Offline recitation</Text>
-            <Text style={[styles.detail, { color: theme.textMuted }]}>
-              {engineInfo
-                ? `${status} · ${engineInfo.id}@${engineInfo.version} · ${engineInfo.backend}`
-                : status}
-            </Text>
-          </View>
-          <ChevronDown
-            size={19}
-            color={theme.textMuted}
-            style={{ transform: [{ rotate: showEngine ? '180deg' : '0deg' }] }}
-          />
-        </Pressable>
-
-        {showEngine && (
-          <View style={styles.engine}>
-            <View style={styles.options}>
-              {(['lite', 'full'] as const).map((tier) => {
-                const selected = tier === selectedTier;
-                return (
-                  <Pressable
-                    key={tier}
+                    key={id}
                     accessibilityRole="button"
-                    accessibilityState={{ selected, disabled: modelActionsDisabled }}
-                    disabled={modelActionsDisabled}
-                    onPress={() => onSelectTier(tier)}
-                    style={[styles.tier, {
-                      backgroundColor: selected ? theme.accentSoft : theme.background,
-                      borderColor: selected ? theme.accent : theme.border,
-                    }]}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      onSelectTheme(id);
+                    }}
+                    style={[
+                      styles.themeChip,
+                      {
+                        backgroundColor: active ? t.brandPrimary : t.surfaceChrome,
+                        borderColor: active ? t.brandPrimary : t.borderStrong,
+                      },
+                    ]}
                   >
-                    <Text style={[styles.label, { color: theme.textPrimary }]}>
-                      {tier === 'lite' ? 'Lite v2 · 23.5 MB' : 'Full v2 · 64.7 MB'}
+                    <Text
+                      style={[
+                        styles.themeChipText,
+                        { color: active ? t.onBrand : t.textMuted },
+                      ]}
+                    >
+                      {label}
                     </Text>
-                    {tier === recommendedTier && <Text style={[styles.detail, { color: theme.textMuted }]}>Recommended (93.3%)</Text>}
                   </Pressable>
                 );
               })}
             </View>
-            {downloadProgress?.phase === 'downloading' && isPreparingModel && (
-              <View style={[styles.track, { backgroundColor: theme.surfaceElevated }]}>
-                <View style={{ backgroundColor: theme.accent, height: 4, width: `${downloadProgress.fraction * 100}%` }} />
+          </View>
+        </View>
+      </View>
+
+      {/* Group 2: Recitation & Hifdh */}
+      <View style={styles.sectionBlock}>
+        <Text style={[styles.groupTitle, { color: t.accentText }]}>Recitation &amp; Hifdh</Text>
+        <View style={[styles.list, { borderTopColor: t.hairline }]}>
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Stability Heatmap</Text>
+              <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                Past mistakes, hesitations &amp; marks on Mushaf
+              </Text>
+            </View>
+            <RatilSwitch
+              value={showStabilityHeatmap}
+              theme={theme}
+              accessibilityLabel="Toggle stability heatmap overlay"
+              onValueChange={onToggleStabilityHeatmap}
+            />
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showHesitationOptions }}
+            onPress={() => setShowHesitationOptions((open) => !open)}
+            style={[styles.row, { borderBottomColor: t.hairline }]}
+          >
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Hesitation Threshold</Text>
+              <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                Mid-ayah pause detection cadence
+              </Text>
+            </View>
+            <View style={styles.valueRow}>
+              <Text style={[styles.monoVal, { color: t.accentText }]}>
+                {(hesitationThresholdMs / 1000).toFixed(1)}s
+              </Text>
+              <ChevronDown
+                size={15}
+                strokeWidth={1.75}
+                color={t.textMuted}
+                style={{ transform: [{ rotate: showHesitationOptions ? '180deg' : '0deg' }] }}
+              />
+            </View>
+          </Pressable>
+
+          {showHesitationOptions && (
+            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
+              <View style={styles.chipRow}>
+                {HESITATION_OPTIONS.map((ms) => {
+                  const selected = hesitationThresholdMs === ms;
+                  return (
+                    <Pressable
+                      key={ms}
+                      disabled={listening}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onChangeHesitationThresholdMs(ms);
+                      }}
+                      style={[
+                        styles.optionChip,
+                        {
+                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                          borderColor: selected ? t.brandPrimary : t.borderStrong,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.optionChipMono,
+                          { color: selected ? t.accentText : t.mushafInk },
+                        ]}
+                      >
+                        {(ms / 1000).toFixed(1)}s
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
-            )}
-            {engineError && <Text style={[styles.detail, { color: theme.errorConfirmed }]}>{engineError}</Text>}
-            <View style={styles.options}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={modelActionsDisabled}
-                onPress={onDownloadAndInit}
-                style={[styles.primary, { backgroundColor: theme.accent }]}
-              >
-                {isPreparingModel ? <ActivityIndicator color={theme.onAccent} /> : (
-                  <Text style={[styles.label, { color: theme.onAccent }]}>
-                    {modelState?.status === 'verified' ? (engineInfo ? 'Reload model' : 'Load model') : 'Download model'}
-                  </Text>
+            </View>
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showErrorOptions }}
+            onPress={() => setShowErrorOptions((open) => !open)}
+            style={[styles.row, { borderBottomColor: t.hairline }]}
+          >
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Error Gate &amp; Confidence</Text>
+              <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                Confirmation timing &amp; threshold
+              </Text>
+            </View>
+            <View style={styles.valueRow}>
+              <Text style={[styles.monoVal, { color: t.accentText }]}>
+                {confirmAfter === 'next-word' ? 'Next' : '2.5s'} · {Math.round(minConfidence * 100)}%
+              </Text>
+              <ChevronDown
+                size={15}
+                strokeWidth={1.75}
+                color={t.textMuted}
+                style={{ transform: [{ rotate: showErrorOptions ? '180deg' : '0deg' }] }}
+              />
+            </View>
+          </Pressable>
+
+          {showErrorOptions && (
+            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
+              <View style={styles.chipRow}>
+                {([
+                  { id: 'next-word', label: 'Next word' },
+                  { id: 'delay', label: '2.5s delay' },
+                ] as const).map((opt) => {
+                  const selected = confirmAfter === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      disabled={listening}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onChangeConfirmAfter(opt.id);
+                      }}
+                      style={[
+                        styles.optionChip,
+                        {
+                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                          borderColor: selected ? t.brandPrimary : t.borderStrong,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.optionChipText,
+                          { color: selected ? t.accentText : t.mushafInk },
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={styles.chipRow}>
+                {CONFIDENCE_OPTIONS.map((conf) => {
+                  const selected = Math.abs(minConfidence - conf) < 0.02;
+                  return (
+                    <Pressable
+                      key={conf}
+                      disabled={listening}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onChangeMinConfidence(conf);
+                      }}
+                      style={[
+                        styles.optionChip,
+                        {
+                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                          borderColor: selected ? t.brandPrimary : t.borderStrong,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.optionChipMono,
+                          { color: selected ? t.accentText : t.mushafInk },
+                        ]}
+                      >
+                        {Math.round(conf * 100)}%
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+        </View>
+      </View>
+
+      {/* Group 3: Offline Recognition */}
+      <View style={styles.sectionBlock}>
+        <Text style={[styles.groupTitle, { color: t.accentText }]}>Offline Recognition</Text>
+        <View style={[styles.list, { borderTopColor: t.hairline }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showEngine }}
+            onPress={() => setShowEngine((open) => !open)}
+            style={[styles.row, { borderBottomColor: t.hairline }]}
+          >
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Tilawa 1.0 ONNX</Text>
+              <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                {engineInfo
+                  ? `${engineInfo.id}@${engineInfo.version} · ${engineInfo.backend}`
+                  : 'On-device speech engine'}
+              </Text>
+            </View>
+            <View style={styles.valueRow}>
+              <StatusPill label={tilawaPill.label} theme={theme} variant={tilawaPill.variant} />
+              <ChevronDown
+                size={15}
+                strokeWidth={1.75}
+                color={t.textMuted}
+                style={{ transform: [{ rotate: showEngine ? '180deg' : '0deg' }] }}
+              />
+            </View>
+          </Pressable>
+
+          {showEngine && (
+            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
+              <View style={styles.chipRow}>
+                {(['lite', 'full'] as const).map((tier) => {
+                  const selected = tier === selectedTier;
+                  return (
+                    <Pressable
+                      key={tier}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected, disabled: modelActionsDisabled }}
+                      disabled={modelActionsDisabled}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onSelectTier(tier);
+                      }}
+                      style={[
+                        styles.tierCard,
+                        {
+                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                          borderColor: selected ? t.brandPrimary : t.hairline,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.rowTitle, { color: selected ? t.accentText : t.mushafInk }]}>
+                        {tier === 'lite' ? 'Lite v2 · 23.5 MB' : 'Full v2 · 64.7 MB'}
+                      </Text>
+                      {tier === recommendedTier && (
+                        <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                          Recommended (93.3%)
+                        </Text>
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {downloadProgress?.phase === 'downloading' && isPreparingModel && (
+                <View style={[styles.track, { backgroundColor: t.surfaceElevated }]}>
+                  <View
+                    style={{
+                      backgroundColor: t.brandPrimary,
+                      height: 4,
+                      width: `${Math.round(downloadProgress.fraction * 100)}%`,
+                    }}
+                  />
+                </View>
+              )}
+
+              {engineError ? (
+                <Text style={[styles.rowSub, { color: t.mistake }]}>{engineError}</Text>
+              ) : null}
+
+              <View style={styles.actionRow}>
+                <View style={styles.actionMain}>
+                  <RatilButton
+                    label={
+                      isPreparingModel
+                        ? 'Preparing…'
+                        : modelState?.status === 'verified'
+                          ? engineInfo
+                            ? 'Reload Model'
+                            : 'Load Model'
+                          : 'Download Model'
+                    }
+                    theme={theme}
+                    variant="primary"
+                    loading={isPreparingModel}
+                    disabled={modelActionsDisabled}
+                    onPress={onDownloadAndInit}
+                    fullWidth
+                  />
+                </View>
+
+                {modelState && modelState.status !== 'missing' && (
+                  <RatilButton
+                    label="Delete"
+                    theme={theme}
+                    variant="danger"
+                    disabled={modelActionsDisabled}
+                    onPress={onDeleteModel}
+                  />
                 )}
-              </Pressable>
-              {modelState && modelState.status !== 'missing' && (
-                <Pressable accessibilityRole="button" disabled={modelActionsDisabled} onPress={onDeleteModel} style={styles.secondary}>
-                  <Text style={[styles.label, { color: theme.errorConfirmed }]}>Delete</Text>
-                </Pressable>
+              </View>
+
+              <RatilButton
+                label="Engine Diagnostics"
+                theme={theme}
+                variant="outline"
+                onPress={onOpenPhase1Diagnostics}
+                fullWidth
+              />
+
+              {isPreparingModel && (
+                <View style={styles.busyRow}>
+                  <ActivityIndicator size="small" color={t.brandPrimary} />
+                  <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                    Preparing on-device ONNX runtime…
+                  </Text>
+                </View>
               )}
             </View>
-            <Pressable accessibilityRole="button" onPress={onOpenPhase1Diagnostics} style={styles.secondary}>
-              <Text style={[styles.label, { color: theme.textMuted }]}>Engine diagnostics</Text>
-            </Pressable>
-          </View>
-        )}
-      </ScrollView>
+          )}
+        </View>
+      </View>
+    </ScrollView>
   );
 }
 
-export function SettingsSheet({
-  visible,
-  onClose,
-  ...rest
-}: SettingsSheetProps) {
+export function SettingsSheet({ visible, onClose, ...rest }: SettingsSheetProps) {
   return (
-    <ReaderSheet visible={visible} title="Reader settings" theme={rest.theme} onClose={onClose}>
+    <ReaderSheet visible={visible} title="Settings" theme={rest.theme} onClose={onClose}>
       <SettingsContent {...rest} expandEngineInitially={Boolean(rest.engineError)} />
     </ReaderSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { gap: 10, paddingBottom: 3 },
-  section: { fontSize: 15, fontWeight: '700' },
-  options: { flexDirection: 'row', gap: 8 },
-  palette: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 15, padding: 5, gap: 5 },
-  paper: { height: 55, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  paletteFoot: { minHeight: 24, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { fontSize: 13, fontWeight: '700' },
-  engineRow: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 7, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 11 },
-  engineIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
-  fill: { flex: 1, gap: 3 },
-  detail: { fontSize: 12, lineHeight: 17 },
-  engine: { gap: 10 },
-  tier: { flex: 1, padding: 10, borderRadius: 13, borderWidth: 1, minHeight: 52, justifyContent: 'center', gap: 3 },
-  track: { height: 4, borderRadius: 4, overflow: 'hidden' },
-  primary: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  secondary: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
-  hifdhBlock: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 6, paddingTop: 10, gap: 10 },
-  hifdhRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  hifdhSub: { gap: 6 },
-  chip: { paddingHorizontal: 12, minHeight: 38, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  chipFlex: { flex: 1 },
+  content: {
+    gap: 20,
+    paddingBottom: 14,
+  },
+  sectionBlock: {
+    gap: 8,
+  },
+  groupTitle: {
+    fontFamily: FONT_FAMILIES.uiBold,
+    fontSize: 12.5,
+    lineHeight: 16,
+    letterSpacing: 0.2,
+  },
+  list: {
+    borderTopWidth: 1,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    gap: 12,
+  },
+  rowText: {
+    flex: 1,
+    gap: 2,
+  },
+  rowTitle: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 14,
+    lineHeight: 18,
+  },
+  rowSub: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  valueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  monoVal: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'],
+  },
+  themePills: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  themeChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADII.chip,
+    borderWidth: 1,
+  },
+  themeChipText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12,
+    lineHeight: 15,
+  },
+  expandedPanel: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    gap: 10,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  optionChip: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: RADII.segmented,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  optionChipText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12.5,
+  },
+  optionChipMono: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+  },
+  tierCard: {
+    flex: 1,
+    minHeight: 54,
+    borderRadius: RADII.control,
+    borderWidth: 1,
+    padding: 10,
+    justifyContent: 'center',
+    gap: 2,
+  },
+  track: {
+    height: 4,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  actionMain: {
+    flex: 1,
+  },
+  busyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
 });

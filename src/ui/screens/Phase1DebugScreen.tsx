@@ -35,7 +35,7 @@ import {
   type RecitationEngineAdapter,
   type RecitationSessionHandle,
 } from '@/engine/RecitationEngineAdapter';
-import { DEFAULT_THEME } from '@/ui/theme';
+import { DEFAULT_THEME, FONT_FAMILIES, getRatilTokens } from '@/theme/tokens';
 
 interface LoggedEventItem {
   key: string;
@@ -473,14 +473,24 @@ export function Phase1DebugScreen() {
               styles.primaryButton,
               {
                 backgroundColor:
-                  isPreparingModel || isStreaming ? theme.border : theme.accent,
+                  isPreparingModel || isStreaming ? theme.tokens.disabledBg : theme.accent,
               },
             ]}
           >
             {isPreparingModel ? (
-              <ActivityIndicator color="#0B0F14" size="small" />
+              <ActivityIndicator color={theme.tokens.disabledText} size="small" />
             ) : (
-              <Text style={styles.primaryButtonText}>
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  {
+                    color:
+                      isPreparingModel || isStreaming
+                        ? theme.tokens.disabledText
+                        : theme.onAccent,
+                  },
+                ]}
+              >
                 {modelState?.canResume
                   ? 'Resume & Init'
                   : modelState?.status === 'verified'
@@ -627,11 +637,21 @@ export function Phase1DebugScreen() {
                 ? theme.errorConfirmed
                 : engineInfo
                   ? theme.accent
-                  : theme.border,
+                  : theme.tokens.disabledBg,
             },
           ]}
         >
-          <Text style={styles.micButtonText}>
+          <Text
+            style={[
+              styles.micButtonText,
+              {
+                color:
+                  isStreaming || engineInfo
+                    ? theme.onAccent
+                    : theme.tokens.disabledText,
+              },
+            ]}
+          >
             {isStreaming ? 'Stop Free Recitation' : 'Start Free Recitation (16 kHz PCM)'}
           </Text>
         </Pressable>
@@ -717,26 +737,27 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   eyebrow: {
+    fontFamily: FONT_FAMILIES.uiBold,
     fontSize: 12,
-    fontWeight: '700',
     letterSpacing: 1.1,
   },
   title: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILIES.displayMedium,
+    fontSize: 24,
   },
   subtitle: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
   },
   card: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 14,
     gap: 10,
   },
   cardTitle: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 15,
-    fontWeight: '700',
   },
   rowBetween: {
     flexDirection: 'row',
@@ -750,21 +771,23 @@ const styles = StyleSheet.create({
   tierButton: {
     flex: 1,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 10,
     gap: 2,
   },
   tierTitle: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 13,
-    fontWeight: '700',
   },
   tierSub: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 11,
   },
   metaGrid: {
     gap: 3,
   },
   metaText: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
   },
   progressTrack: {
@@ -784,35 +807,35 @@ const styles = StyleSheet.create({
   primaryButton: {
     flex: 1,
     minWidth: 150,
-    height: 42,
-    borderRadius: 10,
+    height: 44,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   primaryButtonText: {
-    color: '#0B0F14',
-    fontWeight: '700',
-    fontSize: 13,
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 13.5,
   },
   secondaryButton: {
-    height: 42,
-    borderRadius: 10,
+    height: 44,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   secondaryButtonText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 13,
-    fontWeight: '600',
   },
   statusLine: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
   },
   errorLine: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12,
-    fontWeight: '600',
   },
   waveformRow: {
     height: 40,
@@ -833,48 +856,51 @@ const styles = StyleSheet.create({
   },
   metricBox: {
     width: '48%',
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 10,
     gap: 2,
   },
   metricLabel: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 11,
   },
   metricValue: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
   },
   micButton: {
     height: 46,
-    borderRadius: 12,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   micButtonText: {
-    color: '#0B0F14',
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 14,
-    fontWeight: '700',
   },
   positionBanner: {
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 10,
     gap: 4,
   },
   positionMain: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 14,
-    fontWeight: '700',
   },
   logContainer: {
     gap: 4,
   },
   logEmpty: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
   },
   logLine: {
     fontSize: 11,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontFamily: FONT_FAMILIES.monoRegular,
   },
   footerNote: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 11,
     lineHeight: 16,
     textAlign: 'center',

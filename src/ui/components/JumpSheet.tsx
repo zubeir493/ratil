@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowRight, Check, Search } from 'lucide-react-native';
 import {
   TOTAL_MUSHAF_PAGES, getJuzStarts, getPageMeta, getSurahList, getSurahMeta,
 } from '@/data/mushafRepository';
-import type { ThemePalette } from '@/ui/theme';
+import { SegmentedControl } from '@/components/ui';
+import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { ReaderSheet } from './ReaderSheet';
 
 interface JumpSheetProps {
@@ -16,6 +17,7 @@ interface JumpSheetProps {
 }
 
 const TABS = ['Surah', 'Juz', 'Page'] as const;
+const TAB_OPTIONS = TABS.map((id) => ({ id, label: id }));
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
 
 export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }: JumpSheetProps) {
@@ -23,6 +25,7 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
   const [query, setQuery] = useState('');
   const [pageInput, setPageInput] = useState(String(currentPage));
   const current = getPageMeta(currentPage);
+  const t = getRatilTokens(theme);
 
   useEffect(() => {
     if (visible) {
@@ -50,29 +53,17 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
 
   return (
     <ReaderSheet visible={visible} title="Contents" theme={theme} onClose={onClose} large>
-      <View style={[styles.tabs, { backgroundColor: theme.surfaceElevated }]}>
-        {TABS.map((name) => {
-          const active = tab === name;
-          return (
-            <Pressable
-              key={name}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              onPress={() => setTab(name)}
-              style={[
-                styles.tab, active && { backgroundColor: theme.background },
-              ]}
-            >
-              <Text style={[styles.tabText, { color: active ? theme.accent : theme.textMuted }]}>{name}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SegmentedControl
+        options={TAB_OPTIONS}
+        selectedId={tab}
+        theme={theme}
+        onSelect={setTab}
+      />
 
       {tab === 'Surah' && (
         <>
           <View style={[styles.search, { backgroundColor: theme.background, borderColor: theme.border }]}>
-            <Search size={19} strokeWidth={1.7} color={theme.textMuted} />
+            <Search size={18} strokeWidth={1.75} color={theme.textMuted} />
             <TextInput
               accessibilityLabel="Search surahs"
               value={query}
@@ -101,15 +92,15 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
                     pressed && { backgroundColor: theme.accentSoft },
                   ]}
                 >
-                  <View style={[styles.index, { backgroundColor: selected ? theme.accentSoft : theme.surfaceElevated }]}>
-                    <Text style={[styles.indexText, { color: theme.accent }]}>{item.id}</Text>
+                  <View style={[styles.index, { backgroundColor: selected ? t.roseVeil : theme.surfaceElevated }]}>
+                    <Text style={[styles.indexText, { color: t.accentText }]}>{item.id}</Text>
                   </View>
                   <View style={styles.fill}>
                     <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>{item.nameSimple}</Text>
                     <Text style={[styles.detail, { color: theme.textMuted }]}>Page {item.startPage} · {item.versesCount} ayahs</Text>
                   </View>
                   <Text style={[styles.arabic, { color: theme.textPrimary }]}>{item.nameArabic}</Text>
-                  {selected && <Check size={16} strokeWidth={2} color={theme.accent} />}
+                  {selected && <Check size={16} strokeWidth={1.75} color={theme.accent} />}
                 </Pressable>
               );
             }}
@@ -132,8 +123,8 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
                 pressed && { backgroundColor: theme.accentSoft },
               ]}
             >
-              <View style={[styles.index, { backgroundColor: theme.accentSoft }]}>
-                <Text style={[styles.indexText, { color: theme.accent }]}>{item.juz}</Text>
+              <View style={[styles.index, { backgroundColor: t.roseVeil }]}>
+                <Text style={[styles.indexText, { color: t.accentText }]}>{item.juz}</Text>
               </View>
               <View style={styles.fill}>
                 <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>Juz {item.juz}</Text>
@@ -181,8 +172,8 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
               onPress={() => jump(currentPage + 1)}
               style={[styles.step, currentPage === TOTAL_MUSHAF_PAGES && styles.disabled]}
             >
-              <ArrowLeft size={17} color={theme.accent} />
-              <Text style={[styles.tabText, { color: theme.accent }]}>Next</Text>
+              <ArrowLeft size={17} strokeWidth={1.75} color={t.accentText} />
+              <Text style={[styles.tabText, { color: t.accentText }]}>Next</Text>
             </Pressable>
             <Text style={[styles.detail, { color: theme.textMuted }]}>Page {currentPage}</Text>
             <Pressable
@@ -191,8 +182,8 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
               onPress={() => jump(currentPage - 1)}
               style={[styles.step, currentPage === 1 && styles.disabled]}
             >
-              <Text style={[styles.tabText, { color: theme.accent }]}>Previous</Text>
-              <ArrowRight size={17} color={theme.accent} />
+              <Text style={[styles.tabText, { color: t.accentText }]}>Previous</Text>
+              <ArrowRight size={17} strokeWidth={1.75} color={t.accentText} />
             </Pressable>
           </View>
         </View>
@@ -202,23 +193,30 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
 }
 
 const styles = StyleSheet.create({
-  tabs: { padding: 4, borderRadius: 15, flexDirection: 'row' },
-  tab: { flex: 1, minHeight: 43, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
-  tabText: { fontSize: 14, fontWeight: '700' },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderWidth: 1, borderRadius: 14 },
-  input: { flex: 1, minHeight: 46, fontSize: 15 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderWidth: 1, borderRadius: 14, marginTop: 4 },
+  input: { flex: 1, minHeight: 46, fontFamily: FONT_FAMILIES.uiRegular, fontSize: 15 },
   list: { flex: 1, minHeight: 0 },
   item: { flexDirection: 'row', alignItems: 'center', minHeight: 64, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  index: { width: 35, height: 35, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  indexText: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  index: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  indexText: { fontFamily: FONT_FAMILIES.monoMedium, fontSize: 12, fontVariant: ['tabular-nums'] },
   fill: { flex: 1, gap: 3 },
-  itemTitle: { fontSize: 15, fontWeight: '700' },
-  detail: { fontSize: 12, lineHeight: 17 },
-  arabic: { fontSize: 18, maxWidth: '38%' },
-  pageForm: { gap: 8 },
+  itemTitle: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 15 },
+  detail: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 12, lineHeight: 17 },
+  arabic: { fontFamily: FONT_FAMILIES.arabicUiMedium, fontSize: 18, maxWidth: '38%' },
+  pageForm: { gap: 10, paddingTop: 6 },
   pageControls: { flexDirection: 'row', gap: 10 },
-  pageInput: { flex: 1, minHeight: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, fontSize: 17 },
-  go: { minHeight: 48, borderRadius: 12, paddingHorizontal: 16, justifyContent: 'center' },
+  pageInput: {
+    flex: 1,
+    minHeight: 46,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 17,
+    fontVariant: ['tabular-nums'],
+  },
+  go: { minHeight: 46, borderRadius: RADII.pill, paddingHorizontal: 20, justifyContent: 'center' },
+  tabText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 14 },
   pageStep: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', direction: 'ltr' },
   step: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6 },
   disabled: { opacity: 0.3 },

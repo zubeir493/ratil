@@ -2,17 +2,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GraduationCap, RotateCw } from 'lucide-react-native';
+import { RotateCw } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
 import { TOTAL_MUSHAF_PAGES, getMushafPage, getPageForWord, getPageMeta, getSurahMeta } from '@/data/mushafRepository';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
 import { APP_MODE_META, DEFAULT_APP_MODE, runModeTransition, type AppMode } from '@/state/appMode';
 import { useAutoReveal } from '@/state/useAutoReveal';
 import { useRecitationSession } from '@/state/useRecitationSession';
+import {
+  DEFAULT_THEME,
+  FONT_FAMILIES,
+  RADII,
+  THEMES,
+  normalizeThemeId,
+  type MushafThemeId,
+} from '@/theme/tokens';
 import { JumpSheet } from '@/ui/components/JumpSheet';
 import { MenuHubModal, type HubSection } from '@/ui/components/MenuHubModal';
 import { MistakeToast } from '@/ui/components/MistakeToast';
-import { ModeActionBar } from '@/ui/components/ModeActionBar';
+import { ModeActionBar, getCollapsedModeBarHeight } from '@/ui/components/ModeActionBar';
 import { ModePickerPopover } from '@/ui/components/ModePickerPopover';
 import { MushafPage } from '@/ui/components/MushafPage';
 import { MushafPager } from '@/ui/components/MushafPager';
@@ -20,11 +28,12 @@ import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
 import { SearchSheet } from '@/ui/components/SearchSheet';
 import { TopBar } from '@/ui/components/TopBar';
 import type { WordErrorTone } from '@/ui/components/WordToken';
-import { DEFAULT_THEME, THEMES, type MushafThemeId } from '@/ui/theme';
+import { HifdhTestHubScreen } from '@/ui/screens/HifdhTestHubScreen';
 
 const EMPTY_WORD_ERRORS: Record<string, WordErrorTone> = {};
 const EMPTY_BOOKMARKS: Record<string, true> = {};
 const MODE_HINT_FILE = 'ratil-mode-hint-seen.txt';
+const BURGUNDY_MARKS_FILE = 'mushaf-burgundy-marks.txt';
 
 export interface MushafScreenProps {
   onOpenPhase1Diagnostics: () => void;
@@ -40,11 +49,14 @@ function readDocText(filename: string): string | null {
 
 export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const insets = useSafeAreaInsets();
-  const [themeId, setThemeId] = useState<MushafThemeId>(() => {
-    const saved = readDocText('mushaf-palette.txt');
-    return saved === 'p3' || saved === 'sepia' || saved === 'black' ? saved : DEFAULT_THEME.id;
-  });
-  const theme = THEMES[themeId];
+  const [themeId, setThemeId] = useState<MushafThemeId>(() =>
+    normalizeThemeId(readDocText('mushaf-palette.txt'))
+  );
+  const theme = THEMES[themeId] ?? DEFAULT_THEME;
+
+  const [burgundyAyahMarks, setBurgundyAyahMarks] = useState<boolean>(
+    () => readDocText(BURGUNDY_MARKS_FILE) !== '0'
+  );
   const [showModeHint, setShowModeHint] = useState<boolean>(() => readDocText(MODE_HINT_FILE) !== '1');
 
   const [activeMode, setActiveMode] = useState<AppMode>(DEFAULT_APP_MODE);
@@ -55,12 +67,16 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const activePageData = useMemo(() => getMushafPage(activePage), [activePage]);
 
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [topBarHeight, setTopBarHeight] = useState(() => insets.top + 58);
   const [panel, setPanel] = useState<'contents' | 'search' | 'menu' | null>(null);
   const [menuTab, setMenuTab] = useState<HubSection>('dashboard');
   const [destination, setDestination] = useState<number | null>(null);
   const [pageError, setPageError] = useState<number | null>(null);
   const [retry, setRetry] = useState<{ page: number; count: number } | null>(null);
   const placeholderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const freezeCanvasRef = useRef(false);
+  freezeCanvasRef.current = panel !== null || modePickerOpen;
+  const collapsedBarHeight = getCollapsedModeBarHeight(insets.bottom);
 
   useEffect(() => () => {
     if (placeholderTimerRef.current) clearTimeout(placeholderTimerRef.current);
@@ -122,6 +138,15 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     setPlaceholderNotice(null);
   }, []);
 
+  const showNotice = useCallback((message: string, durationMs = 3200) => {
+    if (placeholderTimerRef.current) clearTimeout(placeholderTimerRef.current);
+    setPlaceholderNotice(message);
+    placeholderTimerRef.current = setTimeout(() => {
+      placeholderTimerRef.current = null;
+      setPlaceholderNotice(null);
+    }, durationMs);
+  }, []);
+
   const stopAllActiveSessions = useCallback(() => {
     void stopListening();
     void stopVoiceSearch();
@@ -147,13 +172,8 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const handlePlaceholderAction = useCallback((mode: AppMode) => {
     const meta = APP_MODE_META[mode];
-    if (placeholderTimerRef.current) clearTimeout(placeholderTimerRef.current);
-    setPlaceholderNotice(`${meta.labelEn} (${meta.labelAr}) opens in ${meta.comingPhaseLabel ?? 'upcoming phase'} · Hold mode button to switch`);
-    placeholderTimerRef.current = setTimeout(() => {
-      placeholderTimerRef.current = null;
-      setPlaceholderNotice(null);
-    }, 3200);
-  }, []);
+    showNotice(`${meta.labelEn} (${meta.labelAr}) opens in ${meta.comingPhaseLabel ?? 'upcoming phase'} · Hold FAB to switch`);
+  }, [showNotice]);
 
   const dismissModeHint = useCallback(() => {
     if (!showModeHint) return;
@@ -175,9 +195,16 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   );
 
   const closePanel = useCallback(() => setPanel(null), []);
+
   const selectPalette = useCallback((id: MushafThemeId) => {
-    setThemeId(id);
-    try { new File(Paths.document, 'mushaf-palette.txt').write(id); } catch { /* ignore */ }
+    const normalized = normalizeThemeId(id);
+    setThemeId(normalized);
+    try { new File(Paths.document, 'mushaf-palette.txt').write(normalized); } catch { /* ignore */ }
+  }, []);
+
+  const toggleBurgundyAyahMarks = useCallback((enabled: boolean) => {
+    setBurgundyAyahMarks(enabled);
+    try { new File(Paths.document, BURGUNDY_MARKS_FILE).write(enabled ? '1' : '0'); } catch { /* ignore */ }
   }, []);
 
   const warmReveal = useMemo(() => getWarmRevealMap(destination), [destination, getWarmRevealMap]);
@@ -193,6 +220,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         width={canvasSize.width}
         height={canvasSize.height}
         theme={theme}
+        burgundyAyahMarks={burgundyAyahMarks}
         blindMode={reveal.blindMode}
         autoReveal={warmReveal.get(page) ?? reveal.autoReveal}
         activeLockedWord={lockedPage === page ? recitation.lockedWord : null}
@@ -209,11 +237,11 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       />
     );
   }, [
-    activePage, canvasSize.height, canvasSize.width, getEffectiveRevealedCount, handlePressAyahMarker,
-    lockedPage, overlays.bookmarksByPage, overlays.errorsByPage, recitation.blockedWordIds,
-    recitation.handleDoubleTapWord, recitation.handleTapErrorWord, recitation.lockedWord,
-    reveal.autoReveal, reveal.blindMode, reveal.manuallyRevealedWords, reveal.peekWord,
-    theme, warmReveal,
+    activePage, burgundyAyahMarks, canvasSize.height, canvasSize.width, getEffectiveRevealedCount,
+    handlePressAyahMarker, lockedPage, overlays.bookmarksByPage, overlays.errorsByPage,
+    recitation.blockedWordIds, recitation.handleDoubleTapWord, recitation.handleTapErrorWord,
+    recitation.lockedWord, reveal.autoReveal, reveal.blindMode, reveal.manuallyRevealedWords,
+    reveal.peekWord, theme, warmReveal,
   ]);
 
   const hideToastExpectedWord = useMemo(() => {
@@ -222,13 +250,22 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   }, [isAnyWordHiddenInMask, recitation.activeToastMistake, reveal.masked]);
 
   const settingsProps = useMemo(
-    () => recitation.buildSettingsProps({ theme, themeId, onSelectTheme: selectPalette, onOpenPhase1Diagnostics }),
-    [onOpenPhase1Diagnostics, recitation, selectPalette, theme, themeId]
+    () =>
+      recitation.buildSettingsProps({
+        theme,
+        themeId,
+        burgundyAyahMarks,
+        onToggleBurgundyAyahMarks: toggleBurgundyAyahMarks,
+        onSelectTheme: selectPalette,
+        onOpenPhase1Diagnostics,
+      }),
+    [burgundyAyahMarks, onOpenPhase1Diagnostics, recitation, selectPalette, theme, themeId, toggleBurgundyAyahMarks]
   );
 
   const pageMeta = getPageMeta(activePage);
   const activeSurah = getSurahMeta(pageMeta.surahs[0] ?? 1);
-  const noticeTop = insets.top + 58;
+  const noticeTop = insets.top + 62;
+  const pageBookmarksCount = Object.keys(overlays.bookmarksByPage[activePage] ?? EMPTY_BOOKMARKS).length;
 
   const activeNotice = placeholderNotice
     ? { text: placeholderNotice, accent: false, onPress: clearPlaceholderNotice, icon: false }
@@ -256,48 +293,72 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background, paddingLeft: insets.left, paddingRight: insets.right }]}>
-      <StatusBar barStyle={themeId === 'black' ? 'light-content' : 'dark-content'} />
-
-      <TopBar
-        theme={theme}
-        topInset={insets.top}
-        activeMode={activeMode}
-        activePage={activePage}
-        destination={destination}
-        surahName={activeSurah?.nameSimple ?? 'Mushaf'}
-        juz={pageMeta.juz}
-        onRequestPage={requestPage}
-        onOpenContents={() => setPanel('contents')}
-        onOpenSearch={() => setPanel('search')}
-        onOpenMenu={() => {
-          setMenuTab('dashboard');
-          setPanel('menu');
-        }}
-      />
+      <StatusBar barStyle={theme.tokens.isDark ? 'light-content' : 'dark-content'} />
 
       <View
-        style={styles.canvas}
+        onLayout={({ nativeEvent: { layout: { height } } }) => {
+          if (height > 0) {
+            setTopBarHeight((prev) => (Math.abs(prev - height) < 0.5 ? prev : height));
+          }
+        }}
+      >
+        <TopBar
+          theme={theme}
+          topInset={insets.top}
+          activeMode={activeMode}
+          activePage={activePage}
+          destination={destination}
+          surahName={activeSurah?.nameSimple ?? 'Mushaf'}
+          juz={pageMeta.juz}
+          hizb={pageMeta.hizb}
+          hasBookmarks={pageBookmarksCount > 0}
+          onRequestPage={requestPage}
+          onOpenContents={() => setPanel('contents')}
+          onOpenSearch={() => setPanel('search')}
+          onOpenSettings={openSettingsPanel}
+          onOpenMenu={() => {
+            setMenuTab('dashboard');
+            setPanel('menu');
+          }}
+        />
+      </View>
+
+      <View
+        style={[
+          styles.canvas,
+          activeMode !== 'test' && { marginBottom: collapsedBarHeight },
+        ]}
         onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+          if (freezeCanvasRef.current) return;
           if (width > 0 && height > 0) {
             setCanvasSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
           }
         }}
       >
         {activeMode === 'test' ? (
-          <View style={styles.testWrap}>
-            <View style={[styles.testCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <View style={[styles.testIconWrap, { backgroundColor: theme.accentSoft }]}>
-                <GraduationCap size={26} strokeWidth={1.65} color={theme.accent} />
-              </View>
-              <Text style={[styles.testTitle, { color: theme.textPrimary }]}>Test · الاختبار</Text>
-              <Text style={[styles.testBody, { color: theme.textMuted }]}>
-                Dedicated audio & text recall quizzes from your Hifdh and FSRS queue will arrive in Phase D.
-              </Text>
-              <Pressable onPress={() => handleSelectMode('recite')} style={[styles.testBtn, { backgroundColor: theme.accent }]}>
-                <Text style={[styles.testBtnText, { color: theme.onAccent }]}>Return to Recite</Text>
-              </Pressable>
-            </View>
-          </View>
+          <HifdhTestHubScreen
+            theme={theme}
+            currentRangeLabel={recitation.activeTarget.shortLabel}
+            currentPage={activePage}
+            refreshSignal={recitation.heatmapRevision}
+            onOpenHistory={() => {
+              setMenuTab('heatmap');
+              setPanel('menu');
+            }}
+            onOpenCustomRangePicker={() => {
+              setMenuTab('dashboard');
+              setPanel('menu');
+            }}
+            onOpenModePicker={() => setModePickerOpen(true)}
+            onStartTestSession={({ page, mode, blindMode, notice }) => {
+              void stopListening();
+              handleSelectMode('recite');
+              recitation.setReciteSubMode(mode);
+              reveal.applyBlindModeOverride(blindMode);
+              requestPage(page);
+              if (notice) showNotice(notice);
+            }}
+          />
         ) : (
           canvasSize.width > 0 && canvasSize.height > 0 && (
             <MushafPager
@@ -322,17 +383,24 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           accessibilityRole={activeNotice.onPress ? 'button' : undefined}
           onPress={activeNotice.onPress}
           disabled={!activeNotice.onPress}
-          style={[styles.notice, { top: noticeTop, backgroundColor: theme.surface, borderColor: activeNotice.accent ? theme.accent : theme.border }]}
+          style={[
+            styles.notice,
+            {
+              top: noticeTop,
+              backgroundColor: theme.surface,
+              borderColor: activeNotice.accent ? theme.accent : theme.border,
+            },
+          ]}
         >
-          {activeNotice.icon && <RotateCw size={16} color={theme.accent} />}
-          <Text style={[styles.noticeText, { color: activeNotice.accent ? theme.accent : theme.textPrimary }]}>
+          {activeNotice.icon && <RotateCw size={16} strokeWidth={1.75} color={theme.accent} />}
+          <Text style={[styles.noticeText, { color: activeNotice.accent ? theme.accentText : theme.textPrimary }]}>
             {activeNotice.text}
           </Text>
         </Pressable>
       )}
 
       <ModeActionBar
-        theme={theme} bottomInset={insets.bottom} activeMode={activeMode}
+        theme={theme} bottomInset={insets.bottom} topBarHeight={topBarHeight} activeMode={activeMode}
         reciteSubMode={recitation.reciteSubMode} targetScope={recitation.targetScope}
         ayahRange={recitation.ayahRange} targetSurahId={recitation.targetSurahId}
         pageSurahs={activePageData.surahs} activeTarget={recitation.activeTarget}
@@ -396,16 +464,21 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   canvas: { flex: 1, minHeight: 0 },
   notice: {
-    position: 'absolute', alignSelf: 'center', maxWidth: '90%', zIndex: 20,
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10,
+    position: 'absolute',
+    alignSelf: 'center',
+    maxWidth: '90%',
+    zIndex: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
   },
-  noticeText: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
-  testWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  testCard: { width: '100%', maxWidth: 380, borderRadius: 24, borderWidth: 1, padding: 24, alignItems: 'center', gap: 12 },
-  testIconWrap: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
-  testTitle: { fontSize: 20, fontWeight: '700' },
-  testBody: { fontSize: 13.5, lineHeight: 20, textAlign: 'center' },
-  testBtn: { marginTop: 6, paddingHorizontal: 20, paddingVertical: 11, borderRadius: 14 },
-  testBtnText: { fontSize: 13.5, fontWeight: '700' },
+  noticeText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12,
+    flexShrink: 1,
+  },
 });

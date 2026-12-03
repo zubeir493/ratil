@@ -261,7 +261,17 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     expect(highlightedAyahs.size).toBeLessThanOrEqual(2);
   });
 
-  it('rejects initial pre-lock position jumps more than 1 page away from activePage', () => {
+  it('allows Follow mode initial pre-lock discovery anywhere in the Quran then locks locally once anchored', () => {
+    // Initial lock in Follow mode (no approvedWord, no targetSegments) finds ayahs across any page
+    expect(
+      shouldAcceptPositionLock({
+        approvedWord: null,
+        nextWord: { surah: 67, ayah: 1, word: 1 },
+        spanStart: { surah: 67, ayah: 1, word: 1 },
+        activePage: 4,
+      })
+    ).toEqual({ accept: true });
+
     expect(
       shouldAcceptPositionLock({
         approvedWord: null,
@@ -269,26 +279,17 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
         spanStart: { surah: 2, ayah: 71, word: 1 },
         activePage: 4,
       })
-    ).toEqual({ accept: false, reason: 'initial_lock_outside_active_page' });
-
-    expect(
-      shouldAcceptPositionLock({
-        approvedWord: null,
-        nextWord: { surah: 2, ayah: 17, word: 1 },
-        spanStart: { surah: 2, ayah: 17, word: 1 },
-        activePage: 4,
-      })
     ).toEqual({ accept: true });
 
-    // Adjacent page boundary (Page 5 starts at 2:25) stays valid
+    // Once locked on Page 4 (2:18), mutashabih teleports onto Page 11 (2:71) are rejected
     expect(
       shouldAcceptPositionLock({
-        approvedWord: null,
-        nextWord: { surah: 2, ayah: 25, word: 1 },
-        spanStart: { surah: 2, ayah: 25, word: 1 },
+        approvedWord: { surah: 2, ayah: 18, word: 2 },
+        nextWord: { surah: 2, ayah: 71, word: 1 },
+        spanStart: { surah: 2, ayah: 71, word: 1 },
         activePage: 4,
       })
-    ).toEqual({ accept: true });
+    ).toEqual({ accept: false, reason: 'multi_page_jump' });
   });
 
   it('locks locally on Page 4 during same-surah mutashabih confusion (2:17-18 -> 2:71 on Page 11 -> 2:19)', () => {
@@ -413,5 +414,88 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
 
     expect(lockedSurahAyahs.some((x) => x.surah === 1 && x.ayah >= 1)).toBe(true);
     expect(lockedSurahAyahs.some((x) => x.surah === 2 && x.ayah >= 1)).toBe(true);
+  });
+
+  it('locks onto Surah Al-Israa (17) in Follow mode and resists mutashabih drift into Surah Taha (20)', () => {
+    const ref = getRef();
+    const model = {
+      manifest: {
+        id: 'mock',
+        version: '1',
+        inventory: ref.inventoryId,
+        sampleRate: 16000,
+        frameMs: 40,
+        window: 1,
+        shift: 1,
+        fbank: { mels: 80 },
+        tokens: [...ref.tokens],
+        states: [],
+      },
+      supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
+      backend: { run: async () => ({}), release: async () => {} },
+    };
+    const engine = createEngine({ reference: ref, model: model as never });
+
+    // Start Follow mode on Page 1 with page-1 prior, yet start reciting Surah 17 (Al-Israa, Page 282)
+    const followSession = engine.startFreeRecitation({
+      confirm: { after: 'next-word' },
+      minConfidence: 0.6,
+      lockSessionSurah: true,
+      maxAyahJump: 6,
+      priorRange: { ranges: [{ from: { surah: 1, ayah: 1 }, to: { surah: 1, ayah: 7 } }], weight: 1 },
+      evidenceMs: 320,
+    });
+
+    const lockedFollowSurahs: number[] = [];
+    followSession.subscribe((ev) => {
+      if (ev.type === 'position' && ev.state === 'locked' && ev.observed[0]) {
+        lockedFollowSurahs.push(ev.observed[0].word.surah);
+      }
+    });
+
+    const pushSlice = (session: typeof followSession, surah: number, fromAyah: number, toAyah: number, sfStart: number) => {
+      let sf = sfStart;
+      const words = ref.words.filter(
+        (w) => w.surah === surah && w.ayah >= fromAyah && w.ayah <= toAyah && w.end > w.start
+      );
+      for (const w of words) {
+        const ev = makeEvidenceFromPhones(ref, [...ref.phonemes.slice(w.start, w.end)], sf);
+        sf = ev.nextFrame;
+        session.pushEvidence(ev as never);
+      }
+      return sf;
+    };
+
+    let sf = 0;
+    sf = pushSlice(followSession, 17, 1, 3, sf);
+    // Simulate a mutashabih slip / recitation from Surah 20 (Taha) mid-session
+    sf = pushSlice(followSession, 20, 50, 52, sf);
+    // Continue back in Surah 17 (Al-Israa)
+    sf = pushSlice(followSession, 17, 4, 6, sf);
+    followSession.endEvidence();
+
+    expect(lockedFollowSurahs).toContain(17);
+    expect(lockedFollowSurahs).not.toContain(20);
+
+    // Non-Follow mode (strictPageRanges: true) NEVER locks outside its page even on initial acquisition
+    const strictPageSession = engine.startFreeRecitation({
+      confirm: { after: 'next-word' },
+      minConfidence: 0.6,
+      lockSessionSurah: true,
+      maxAyahJump: 6,
+      strictPageRanges: true,
+      pageRanges: getPageAyahRanges(getMushafPage(282)),
+      evidenceMs: 320,
+    });
+    const strictSurahs: number[] = [];
+    strictPageSession.subscribe((ev) => {
+      if (ev.type === 'position' && ev.state === 'locked' && ev.observed[0]) {
+        strictSurahs.push(ev.observed[0].word.surah);
+      }
+    });
+    pushSlice(strictPageSession, 20, 1, 5, 0);
+    strictPageSession.endEvidence();
+
+    expect(strictSurahs).not.toContain(20);
   });
 });

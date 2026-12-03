@@ -5,7 +5,7 @@ import type { CheckerEvent } from '@tilawa/core';
 import { BUNDLED_FONTS } from '@/data/QcfFontManager';
 import { getArabicTextForLocation } from '@/data/mushafRepository';
 import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
-import type { ThemePalette } from '@/ui/theme';
+import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
 
 export interface MistakeToastProps {
   theme: ThemePalette;
@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingLeft: 9,
     paddingRight: 12,
-    shadowColor: '#000',
+    shadowColor: '#1A1718',
     shadowOpacity: 0.08,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 3 },
@@ -161,11 +161,12 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   errorKind: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.2,
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 11.5,
+    letterSpacing: 0.15,
   },
   locText: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 11,
   },
   arabicWord: {

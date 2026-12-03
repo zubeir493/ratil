@@ -6,7 +6,7 @@ import {
   buildMutashabihatComparison,
   type MutashabihatSlip,
 } from '@/hifdh/mutashabihatDetector';
-import type { ThemePalette } from '@/ui/theme';
+import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { ReaderSheet } from './ReaderSheet';
 
 interface MutashabihatModalProps {
@@ -36,6 +36,8 @@ export function MutashabihatModal({
     return null;
   }
 
+  const t = getRatilTokens(theme);
+
   return (
     <ReaderSheet
       visible={visible}
@@ -45,10 +47,10 @@ export function MutashabihatModal({
       onClose={onClose}
     >
       <ScrollView bounces={false} contentContainerStyle={styles.content}>
-        <View style={[styles.contextBanner, { backgroundColor: theme.accentSoft, borderColor: theme.border }]}>
-          <ArrowRightLeft size={16} strokeWidth={1.65} color={theme.accent} />
+        <View style={[styles.contextBanner, { backgroundColor: t.roseVeil, borderColor: t.hairline }]}>
+          <ArrowRightLeft size={16} strokeWidth={1.75} color={t.brandPrimary} />
           <View style={styles.contextCol}>
-            <Text style={[styles.contextLabel, { color: theme.accent }]}>
+            <Text style={[styles.contextLabel, { color: t.accentText }]}>
               Shared phrase context
             </Text>
             <Text
@@ -149,10 +151,13 @@ export function MutashabihatModal({
                 onClose();
                 onJumpToPage(slip.sibling.page);
               }}
-              style={[styles.jumpBtn, { backgroundColor: theme.surfaceElevated }]}
+              style={[
+                styles.jumpBtn,
+                { backgroundColor: t.roseVeil, borderColor: t.roseVeilBorder },
+              ]}
             >
-              <ExternalLink size={15} strokeWidth={1.65} color={theme.accent} />
-              <Text style={[styles.jumpText, { color: theme.accent }]}>
+              <ExternalLink size={15} strokeWidth={1.75} color={t.accentText} />
+              <Text style={[styles.jumpText, { color: t.accentText }]}>
                 Open sibling page {slip.sibling.page}
               </Text>
             </Pressable>
@@ -174,7 +179,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   contextCol: { flex: 1, gap: 3 },
-  contextLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.2 },
+  contextLabel: { fontFamily: FONT_FAMILIES.uiBold, fontSize: 11, letterSpacing: 0.25 },
   arabicSnippet: {
     fontSize: 18,
     lineHeight: 28,
@@ -193,8 +198,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  cardTitle: { fontSize: 13, fontWeight: '700', flex: 1 },
-  pageTag: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  cardTitle: { fontFamily: FONT_FAMILIES.uiBold, fontSize: 13, flex: 1 },
+  pageTag: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
   verseLine: {
     writingDirection: 'rtl',
     textAlign: 'right',
@@ -208,9 +217,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
+    height: 44,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
     marginTop: 4,
   },
-  jumpText: { fontSize: 13, fontWeight: '700' },
+  jumpText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 13.5 },
 });

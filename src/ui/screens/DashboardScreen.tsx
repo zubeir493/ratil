@@ -19,6 +19,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react-native';
+import { RatilButton, StatusPill } from '@/components/ui';
 import {
   getRatilDatabase,
   type DashboardSummary,
@@ -26,8 +27,9 @@ import {
 } from '@/data/db';
 import { getPageMeta, getSurahMeta, TOTAL_MUSHAF_PAGES } from '@/data/mushafRepository';
 import { getCardRetrievability, type HifdhTier } from '@/hifdh/fsrsScheduler';
+import { triggerRatilHaptic } from '@/theme/motion';
+import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
-import type { ThemePalette } from '@/ui/theme';
 
 interface DashboardScreenProps {
   theme: ThemePalette;
@@ -60,6 +62,7 @@ export function DashboardScreen({
   embedded = false,
   onJumpToMushaf,
 }: DashboardScreenProps) {
+  const t = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,6 +87,7 @@ export function DashboardScreen({
 
   const handleToggleCompleted = useCallback(
     async (range: HifdhRangeRecord) => {
+      triggerRatilHaptic('selection');
       const db = await getRatilDatabase();
       await db.toggleHifdhRangeCompletedToday(range.id, !range.completedToday);
       await loadDashboard();
@@ -133,10 +137,10 @@ export function DashboardScreen({
       <View
         style={[
           styles.centered,
-          { backgroundColor: theme.background, paddingTop: insets.top },
+          { backgroundColor: t.surfaceChrome, paddingTop: insets.top },
         ]}
       >
-        <ActivityIndicator color={theme.accent} />
+        <ActivityIndicator color={t.brandPrimary} />
       </View>
     );
   }
@@ -150,7 +154,7 @@ export function DashboardScreen({
 
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: theme.background }]}
+      style={[styles.root, { backgroundColor: t.surfaceChrome }]}
       contentContainerStyle={[
         styles.content,
         {
@@ -162,11 +166,11 @@ export function DashboardScreen({
       {!embedded && (
         <View style={styles.topRow}>
           <View>
-            <Text style={[styles.title, { color: theme.textPrimary }]}>
-              Hifdh & Muraja&apos;ah
+            <Text style={[styles.title, { color: t.mushafInk }]}>
+              Hifdh &amp; Muraja&apos;ah
             </Text>
-            <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-              Offline spaced repetition & daily checklist
+            <Text style={[styles.subtitle, { color: t.textMuted }]}>
+              Offline spaced repetition &amp; daily checklist
             </Text>
           </View>
         </View>
@@ -176,46 +180,46 @@ export function DashboardScreen({
         <View
           style={[
             styles.metricCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
+            { backgroundColor: t.mushafPaper, borderColor: t.hairline },
           ]}
         >
-          <BookOpen size={16} strokeWidth={1.65} color={theme.accent} />
-          <Text style={[styles.metricValue, { color: theme.textPrimary }]}>
+          <BookOpen size={16} strokeWidth={1.75} color={t.brandPrimary} />
+          <Text style={[styles.metricValue, { color: t.mushafInk }]}>
             {summary?.todayWordsRecited ?? 0}
           </Text>
-          <Text style={[styles.metricLabel, { color: theme.textMuted }]}>
+          <Text style={[styles.metricLabel, { color: t.textMuted }]}>
             Words today
           </Text>
         </View>
         <View
           style={[
             styles.metricCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
+            { backgroundColor: t.mushafPaper, borderColor: t.hairline },
           ]}
         >
-          <Flame size={16} strokeWidth={1.65} color={theme.accentGold} />
-          <Text style={[styles.metricValue, { color: theme.textPrimary }]}>
+          <Flame size={16} strokeWidth={1.75} color={t.brandGold} />
+          <Text style={[styles.metricValue, { color: t.mushafInk }]}>
             {summary?.todayTakrarClean ?? 0}
           </Text>
-          <Text style={[styles.metricLabel, { color: theme.textMuted }]}>
+          <Text style={[styles.metricLabel, { color: t.textMuted }]}>
             Clean Takrar
           </Text>
         </View>
         <View
           style={[
             styles.metricCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
+            { backgroundColor: t.mushafPaper, borderColor: t.hairline },
           ]}
         >
           <CalendarClock
             size={16}
-            strokeWidth={1.65}
-            color={dueCards.length > 0 ? theme.errorResolved : theme.accent}
+            strokeWidth={1.75}
+            color={dueCards.length > 0 ? t.hesitation : t.brandPrimary}
           />
-          <Text style={[styles.metricValue, { color: theme.textPrimary }]}>
+          <Text style={[styles.metricValue, { color: t.mushafInk }]}>
             {dueCards.length}
           </Text>
-          <Text style={[styles.metricLabel, { color: theme.textMuted }]}>
+          <Text style={[styles.metricLabel, { color: t.textMuted }]}>
             Pages due
           </Text>
         </View>
@@ -225,15 +229,15 @@ export function DashboardScreen({
         <View
           style={[
             styles.addForm,
-            { backgroundColor: theme.surface, borderColor: theme.accent },
+            { backgroundColor: t.mushafPaper, borderColor: t.brandPrimary },
           ]}
         >
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+          <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
             Add {TIER_META[addingTier].title} range
           </Text>
           <View style={styles.formRow}>
             <View style={styles.formCol}>
-              <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>
                 Start page
               </Text>
               <TextInput
@@ -241,19 +245,19 @@ export function DashboardScreen({
                 value={startPageInput}
                 onChangeText={setStartPageInput}
                 placeholder="1"
-                placeholderTextColor={theme.textMuted}
+                placeholderTextColor={t.textMuted}
                 style={[
                   styles.input,
                   {
-                    color: theme.textPrimary,
-                    backgroundColor: theme.background,
-                    borderColor: theme.border,
+                    color: t.mushafInk,
+                    backgroundColor: t.surfaceChrome,
+                    borderColor: t.borderStrong,
                   },
                 ]}
               />
             </View>
             <View style={styles.formCol}>
-              <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>
+              <Text style={[styles.fieldLabel, { color: t.textMuted }]}>
                 End page
               </Text>
               <TextInput
@@ -261,13 +265,13 @@ export function DashboardScreen({
                 value={endPageInput}
                 onChangeText={setEndPageInput}
                 placeholder="1"
-                placeholderTextColor={theme.textMuted}
+                placeholderTextColor={t.textMuted}
                 style={[
                   styles.input,
                   {
-                    color: theme.textPrimary,
-                    backgroundColor: theme.background,
-                    borderColor: theme.border,
+                    color: t.mushafInk,
+                    backgroundColor: t.surfaceChrome,
+                    borderColor: t.borderStrong,
                   },
                 ]}
               />
@@ -277,146 +281,167 @@ export function DashboardScreen({
             value={labelInput}
             onChangeText={setLabelInput}
             placeholder="Optional label (auto-filled from page)"
-            placeholderTextColor={theme.textMuted}
+            placeholderTextColor={t.textMuted}
             style={[
               styles.input,
               {
-                color: theme.textPrimary,
-                backgroundColor: theme.background,
-                borderColor: theme.border,
+                color: t.mushafInk,
+                backgroundColor: t.surfaceChrome,
+                borderColor: t.borderStrong,
               },
             ]}
           />
           <View style={styles.formActions}>
-            <Pressable
-              onPress={() => setAddingTier(null)}
-              style={[styles.secondaryBtn, { borderColor: theme.border }]}
-            >
-              <Text style={[styles.btnText, { color: theme.textMuted }]}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void handleSaveRange()}
-              style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
-            >
-              <Text style={[styles.btnText, { color: theme.onAccent }]}>Save range</Text>
-            </Pressable>
+            <View style={styles.fillBtn}>
+              <RatilButton
+                label="Cancel"
+                theme={theme}
+                variant="outline"
+                onPress={() => setAddingTier(null)}
+                fullWidth
+              />
+            </View>
+            <View style={styles.fillBtn}>
+              <RatilButton
+                label="Save Range"
+                theme={theme}
+                variant="primary"
+                onPress={() => void handleSaveRange()}
+                fullWidth
+              />
+            </View>
           </View>
         </View>
       )}
 
-      {tiers.map(({ tier, items }) => (
-        <View
-          key={tier}
-          style={[
-            styles.sectionCard,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
-          <View style={styles.sectionHead}>
-            <View style={styles.fill}>
-              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                {TIER_META[tier].title}
-              </Text>
-              <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
-                {TIER_META[tier].subtitle}
-              </Text>
+      {tiers.map(({ tier, items }) => {
+        const isSabaq = tier === 'sabaq';
+        return (
+          <View
+            key={tier}
+            style={[
+              styles.sectionCard,
+              {
+                backgroundColor: isSabaq ? t.goldTintBg : t.surfaceChrome,
+                borderColor: isSabaq ? t.goldTintBorder : t.hairline,
+              },
+            ]}
+          >
+            <View style={styles.sectionHead}>
+              <View style={styles.fill}>
+                <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
+                  {TIER_META[tier].title}
+                </Text>
+                <Text style={[styles.sectionSub, { color: t.textMuted }]}>
+                  {TIER_META[tier].subtitle}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setAddingTier(tier)}
+                style={[
+                  styles.addPill,
+                  { backgroundColor: t.roseVeil, borderColor: t.roseVeilBorder },
+                ]}
+              >
+                <Plus size={14} strokeWidth={2} color={t.accentText} />
+                <Text style={[styles.addPillText, { color: t.accentText }]}>Add</Text>
+              </Pressable>
             </View>
-            <Pressable
-              onPress={() => setAddingTier(tier)}
-              style={[styles.addPill, { backgroundColor: theme.accentSoft }]}
-            >
-              <Plus size={14} strokeWidth={2} color={theme.accent} />
-              <Text style={[styles.addPillText, { color: theme.accent }]}>Add</Text>
-            </Pressable>
-          </View>
 
-          {items.length === 0 ? (
-            <Text style={[styles.emptyText, { color: theme.textMuted }]}>
-              No {tier} portion set yet. Tap + Add to assign pages.
-            </Text>
-          ) : (
-            <View style={styles.rangeList}>
-              {items.map((item) => (
-                <View
-                  key={item.id}
-                  style={[styles.rangeRow, { borderTopColor: theme.border }]}
-                >
-                  <Pressable
-                    hitSlop={8}
-                    onPress={() => void handleToggleCompleted(item)}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: item.completedToday }}
+            {items.length === 0 ? (
+              <Text style={[styles.emptyText, { color: t.textMuted }]}>
+                No {tier} portion set yet. Tap + Add to assign pages.
+              </Text>
+            ) : (
+              <View style={styles.rangeList}>
+                {items.map((item) => (
+                  <View
+                    key={item.id}
+                    style={[styles.rangeRow, { borderTopColor: t.hairline }]}
                   >
-                    {item.completedToday ? (
-                      <CheckCircle2 size={21} strokeWidth={1.8} color={theme.accent} />
-                    ) : (
-                      <Circle size={21} strokeWidth={1.6} color={theme.textMuted} />
-                    )}
-                  </Pressable>
-                  <View style={styles.fill}>
-                    <Text
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => void handleToggleCompleted(item)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: item.completedToday }}
+                    >
+                      {item.completedToday ? (
+                        <CheckCircle2 size={21} strokeWidth={1.8} color={t.correct} />
+                      ) : (
+                        <Circle size={21} strokeWidth={1.6} color={t.textMuted} />
+                      )}
+                    </Pressable>
+                    <View style={styles.fill}>
+                      <Text
+                        style={[
+                          styles.rangeLabel,
+                          {
+                            color: item.completedToday ? t.textMuted : t.mushafInk,
+                            textDecorationLine: item.completedToday ? 'line-through' : 'none',
+                          },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                      <Text style={[styles.rangeMeta, { color: t.textMuted }]}>
+                        Pages {item.startPage}–{item.endPage}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        onJumpToMushaf({
+                          page: item.startPage,
+                          mode: tier === 'sabaq' ? 'takrar' : 'memorize',
+                          blindMode: tier !== 'sabaq',
+                        })
+                      }
                       style={[
-                        styles.rangeLabel,
-                        {
-                          color: item.completedToday ? theme.textMuted : theme.textPrimary,
-                          textDecorationLine: item.completedToday ? 'line-through' : 'none',
-                        },
+                        styles.drillBtn,
+                        { backgroundColor: t.roseVeil, borderColor: t.roseVeilBorder },
                       ]}
                     >
-                      {item.label}
-                    </Text>
-                    <Text style={[styles.rangeMeta, { color: theme.textMuted }]}>
-                      Pages {item.startPage}–{item.endPage}
-                    </Text>
+                      <Text style={[styles.drillText, { color: t.accentText }]}>
+                        {tier === 'sabaq' ? 'Takrar' : 'Drill'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => void handleDeleteRange(item.id)}
+                    >
+                      <Trash2 size={15} strokeWidth={1.6} color={t.textMuted} />
+                    </Pressable>
                   </View>
-                  <Pressable
-                    onPress={() =>
-                      onJumpToMushaf({
-                        page: item.startPage,
-                        mode: tier === 'sabaq' ? 'takrar' : 'memorize',
-                        blindMode: tier !== 'sabaq',
-                      })
-                    }
-                    style={[styles.drillBtn, { backgroundColor: theme.accentSoft }]}
-                  >
-                    <Text style={[styles.drillText, { color: theme.accent }]}>
-                      {tier === 'sabaq' ? 'Takrar' : 'Drill'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    hitSlop={8}
-                    onPress={() => void handleDeleteRange(item.id)}
-                  >
-                    <Trash2 size={15} strokeWidth={1.5} color={theme.textMuted} />
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-      ))}
+                ))}
+              </View>
+            )}
+          </View>
+        );
+      })}
 
       <View
         style={[
           styles.sectionCard,
-          { backgroundColor: theme.surface, borderColor: theme.border },
+          { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
         ]}
       >
         <View style={styles.sectionHead}>
           <View style={styles.fill}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+            <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
               FSRS Revision Queue
             </Text>
-            <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
+            <Text style={[styles.sectionSub, { color: t.textMuted }]}>
               {dueCards.length > 0
                 ? `${dueCards.length} memorized page${dueCards.length === 1 ? '' : 's'} due today`
                 : `${summary?.totalCards ?? 0} tracked cards · All caught up`}
             </Text>
           </View>
+          {dueCards.length === 0 && (
+            <StatusPill label="On Track" theme={theme} variant="sage" />
+          )}
         </View>
 
         {dueCards.length === 0 ? (
-          <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+          <Text style={[styles.emptyText, { color: t.textMuted }]}>
             Recite a page in Memorize or Follow mode, or assign Sabqi/Manzil pages above to build your FSRS queue.
           </Text>
         ) : (
@@ -429,13 +454,13 @@ export function DashboardScreen({
               return (
                 <View
                   key={card.cardKey}
-                  style={[styles.rangeRow, { borderTopColor: theme.border }]}
+                  style={[styles.rangeRow, { borderTopColor: t.hairline }]}
                 >
                   <View style={styles.fill}>
-                    <Text style={[styles.rangeLabel, { color: theme.textPrimary }]}>
+                    <Text style={[styles.rangeLabel, { color: t.mushafInk }]}>
                       Page {card.pageNumber} · {surahName ?? 'Mushaf'}
                     </Text>
-                    <Text style={[styles.rangeMeta, { color: theme.textMuted }]}>
+                    <Text style={[styles.rangeMeta, { color: t.textMuted }]}>
                       {formatDueRelative(card.dueAt)} · Stability {card.stability.toFixed(1)}d ·{' '}
                       {retPct}% recall{card.lastGrade ? ` · Last: ${card.lastGrade}` : ''}
                     </Text>
@@ -448,9 +473,9 @@ export function DashboardScreen({
                         blindMode: true,
                       })
                     }
-                    style={[styles.drillBtn, { backgroundColor: theme.accent }]}
+                    style={[styles.drillBtn, { backgroundColor: t.brandPrimary, borderColor: t.brandPrimary }]}
                   >
-                    <Text style={[styles.drillText, { color: theme.onAccent }]}>
+                    <Text style={[styles.drillText, { color: t.onBrand }]}>
                       Review
                     </Text>
                   </Pressable>
@@ -464,16 +489,16 @@ export function DashboardScreen({
       <View
         style={[
           styles.sectionCard,
-          { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+          { backgroundColor: t.mushafPaper, borderColor: t.goldTintBorder },
         ]}
       >
         <View style={styles.sectionHead}>
-          <Sparkles size={18} strokeWidth={1.6} color={theme.accentGold} />
+          <Sparkles size={18} strokeWidth={1.75} color={t.brandGold} />
           <View style={styles.fill}>
-            <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-              Oral Exam (Ikhtibar) & Page-Bridge Sprints
+            <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
+              Oral Exam (Ikhtibar) &amp; Page-Bridge Sprints
             </Text>
-            <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
+            <Text style={[styles.sectionSub, { color: t.textMuted }]}>
               Weighted ayah jumps and Juz page transitions arrive in Phase 4.
             </Text>
           </View>
@@ -488,38 +513,43 @@ const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 16, gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
-  subtitle: { fontSize: 13, marginTop: 2 },
+  title: { fontFamily: FONT_FAMILIES.displayMedium, fontSize: 25, lineHeight: 29, letterSpacing: -0.4 },
+  subtitle: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 13, marginTop: 2 },
   metricsGrid: { flexDirection: 'row', gap: 10 },
   metricCard: {
     flex: 1,
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: RADII.tile,
     padding: 12,
     gap: 4,
   },
-  metricValue: { fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  metricLabel: { fontSize: 11, fontWeight: '600' },
+  metricValue: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 20,
+    fontVariant: ['tabular-nums'],
+  },
+  metricLabel: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 11 },
   sectionCard: {
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: RADII.card,
     padding: 14,
     gap: 10,
   },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   fill: { flex: 1, gap: 2 },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
-  sectionSub: { fontSize: 12 },
+  sectionTitle: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 15 },
+  sectionSub: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 12 },
   addPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
   },
-  addPillText: { fontSize: 12, fontWeight: '700' },
-  emptyText: { fontSize: 12, lineHeight: 17 },
+  addPillText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
+  emptyText: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 12, lineHeight: 17 },
   rangeList: { gap: 2 },
   rangeRow: {
     flexDirection: 'row',
@@ -527,41 +557,38 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingTop: 10,
     marginTop: 6,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 1,
   },
-  rangeLabel: { fontSize: 13, fontWeight: '600' },
-  rangeMeta: { fontSize: 11, fontVariant: ['tabular-nums'] },
-  drillBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
-  drillText: { fontSize: 12, fontWeight: '700' },
+  rangeLabel: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 13 },
+  rangeMeta: {
+    fontFamily: FONT_FAMILIES.monoRegular,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  drillBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  drillText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
   addForm: {
     borderWidth: 1,
-    borderRadius: 18,
+    borderRadius: RADII.card,
     padding: 14,
     gap: 10,
   },
   formRow: { flexDirection: 'row', gap: 10 },
   formCol: { flex: 1, gap: 4 },
-  fieldLabel: { fontSize: 11, fontWeight: '600' },
+  fieldLabel: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 11 },
   input: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: RADII.segmented,
     paddingHorizontal: 10,
     paddingVertical: 8,
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 13,
   },
   formActions: { flexDirection: 'row', gap: 10 },
-  secondaryBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  primaryBtn: {
-    flex: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  btnText: { fontSize: 13, fontWeight: '700' },
+  fillBtn: { flex: 1 },
 });

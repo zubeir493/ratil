@@ -1,28 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  ActivityIndicator,
-  Animated,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import * as Haptics from 'expo-haptics';
-import {
-  ArrowLeftRight,
   ChevronDown,
   ChevronUp,
   Eye,
-  EyeClosed,
-  GraduationCap,
-  Headphones,
-  Mic,
+  EyeOff,
   Minus,
-  Pause,
-  Play,
   Plus,
-  Square,
 } from 'lucide-react-native';
+import { ReciteFab, SegmentedControl } from '@/components/ui';
 import { getSurahMeta } from '@/data/mushafRepository';
 import {
   AYAH_INTERVAL_MAX_MS,
@@ -42,12 +28,19 @@ import {
   type AppMode,
   type ReciteSubMode,
 } from '@/state/appMode';
-import type { ThemePalette } from '@/ui/theme';
-import { useReducedMotion } from '@/ui/useReducedMotion';
+import { triggerRatilHaptic } from '@/theme/motion';
+import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
+
+export const COLLAPSED_BAR_ROW_HEIGHT = 68;
+
+export function getCollapsedModeBarHeight(bottomInset: number): number {
+  return COLLAPSED_BAR_ROW_HEIGHT + Math.max(bottomInset, 8) + 1;
+}
 
 export interface ModeActionBarProps {
   theme: ThemePalette;
   bottomInset: number;
+  topBarHeight?: number;
   activeMode: AppMode;
   reciteSubMode: ReciteSubMode;
   targetScope: ReciteTargetScope;
@@ -87,28 +80,30 @@ export interface ModeActionBarProps {
   onPlaceholderAction: (mode: AppMode) => void;
 }
 
-const WAVE = [0.34, 0.72, 1, 0.62, 0.42];
-const SUB_MODE_ORDER: readonly ReciteSubMode[] = ['free', 'memorize', 'takrar'];
-const SUB_MODE_LABEL: Record<ReciteSubMode, string> = {
-  free: 'Follow',
-  memorize: 'Memorize',
-  takrar: 'Takrar',
-};
+const SUB_MODE_OPTIONS = [
+  { id: 'free' as const, label: 'Follow' },
+  { id: 'memorize' as const, label: 'Memorize' },
+  { id: 'takrar' as const, label: 'Takrar' },
+];
+
 const SUB_MODE_HINT: Record<ReciteSubMode, string> = {
   free: 'Follows openly across ayahs and auto-turns pages.',
   memorize: 'Strictly checks your chosen target range and tracks completion.',
   takrar: 'Follows live and counts each clean repetition toward your goal.',
 };
-const SCOPE_OPTIONS: readonly { id: ReciteTargetScope; label: string }[] = [
-  { id: 'ayah-range', label: 'Ayah Range' },
-  { id: 'page', label: 'Full Page' },
-  { id: 'surah', label: 'Full Surah' },
+
+const SCOPE_OPTIONS = [
+  { id: 'ayah-range' as const, label: 'Ayah Range' },
+  { id: 'page' as const, label: 'Full Page' },
+  { id: 'surah' as const, label: 'Full Surah' },
 ];
+
 const TAKRAR_GOALS = [3, 5, 10, 20] as const;
 
 export function ModeActionBar({
   theme,
   bottomInset,
+  topBarHeight = 0,
   activeMode,
   reciteSubMode,
   targetScope,
@@ -147,36 +142,22 @@ export function ModeActionBar({
   onChangeRevealIntervalMs,
   onPlaceholderAction,
 }: ModeActionBarProps) {
-  const reduced = useReducedMotion();
-  const amplitude = useRef(new Animated.Value(0)).current;
+  const t = getRatilTokens(theme);
   const [revealPaceOpen, setRevealPaceOpen] = useState(false);
   const [reciteOptionsOpen, setReciteOptionsOpen] = useState(false);
 
   useEffect(() => {
-    if (activeMode !== 'reveal') {
-      setRevealPaceOpen(false);
-    }
-    if (activeMode !== 'recite') {
-      setReciteOptionsOpen(false);
-    }
+    if (activeMode !== 'reveal') setRevealPaceOpen(false);
+    if (activeMode !== 'recite') setReciteOptionsOpen(false);
   }, [activeMode]);
 
   useEffect(() => {
-    if (listening) {
-      setReciteOptionsOpen(false);
-    }
+    if (listening) setReciteOptionsOpen(false);
   }, [listening]);
 
-  useEffect(() => {
-    if (!listening || reduced || !subscribeAudioLevel) return;
-    return subscribeAudioLevel((lvl) => {
-      Animated.timing(amplitude, {
-        toValue: lvl,
-        duration: 110,
-        useNativeDriver: true,
-      }).start();
-    });
-  }, [amplitude, listening, reduced, subscribeAudioLevel]);
+  if (activeMode === 'test') {
+    return null;
+  }
 
   const handlePrimaryTap = () => {
     if (activeMode === 'recite') {
@@ -194,8 +175,21 @@ export function ModeActionBar({
   };
 
   const handleFabLongPress = () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    triggerRatilHaptic('selection');
     onDismissModeHint();
+    onOpenModePicker();
+  };
+
+  const handleToggleTray = () => {
+    triggerRatilHaptic('selection');
+    if (activeMode === 'recite') {
+      setReciteOptionsOpen((open) => !open);
+      return;
+    }
+    if (activeMode === 'reveal') {
+      setRevealPaceOpen((open) => !open);
+      return;
+    }
     onOpenModePicker();
   };
 
@@ -239,661 +233,565 @@ export function ModeActionBar({
           : null;
 
   const fabBusy = activeMode === 'recite' && preparing;
-  const fabActiveRecite = activeMode === 'recite' && listening;
-  const fabActiveReveal = activeMode === 'reveal' && autoReveal.playing;
-  const fabIsActive = fabActiveRecite || fabActiveReveal;
-  const fabPrimaryFilled = activeMode === 'recite' || activeMode === 'reveal';
+  const fabState =
+    (activeMode === 'recite' && listening) || (activeMode === 'reveal' && autoReveal.playing)
+      ? 'listening'
+      : activeMode === 'reveal' &&
+          !autoReveal.playing &&
+          autoReveal.revealedWordCount > 0 &&
+          autoReveal.revealedWordCount < autoReveal.totalWords
+        ? 'paused'
+        : 'idle';
 
-  const BlindIcon = masked ? EyeClosed : Eye;
+  const BlindIcon = masked ? EyeOff : Eye;
   const meta = APP_MODE_META[activeMode];
+  const trayOpen =
+    (activeMode === 'recite' && reciteOptionsOpen && !listening) ||
+    (activeMode === 'reveal' && revealPaceOpen);
 
   const stylePillLabel =
     reciteSubMode === 'free'
       ? 'Follow'
       : reciteSubMode === 'memorize'
-        ? `Memorize · ${activeTarget.shortLabel}`
+        ? `${activeTarget.shortLabel}`
         : listening
-          ? `Takrar · ${takrarCount}/${takrarGoal}`
-          : `Takrar ${takrarGoal}× · ${activeTarget.shortLabel}`;
+          ? `Takrar ${takrarCount}/${takrarGoal}`
+          : `Takrar ${takrarGoal}×`;
 
   const showLiveStrip =
+    !trayOpen &&
     activeMode === 'recite' &&
     listening &&
     (reciteSubMode === 'takrar' || reciteSubMode === 'memorize' || liveStatus !== null);
 
+  const circleShadow = Platform.select({
+    ios: {
+      shadowColor: t.mushafInk,
+      shadowOpacity: 0.06,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+    },
+    android: { elevation: 2 },
+    default: {},
+  });
+
   return (
     <View
+      pointerEvents="box-none"
       style={[
-        styles.wrapper,
-        {
-          backgroundColor: theme.surface,
-          borderTopColor: theme.border,
-          paddingBottom: Math.max(bottomInset, 6),
-        },
+        styles.overlayRoot,
+        trayOpen ? [styles.overlayExpanded, { top: topBarHeight }] : styles.overlayCollapsed,
       ]}
     >
-      {topProgress !== null && (
-        <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
-          <View
-            style={{
-              width: `${Math.min(1, Math.max(0, topProgress)) * 100}%`,
-              height: '100%',
-              backgroundColor: theme.accent,
-            }}
-          />
-        </View>
-      )}
-
-      {showModeHint && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss mode switcher hint"
-          onPress={onDismissModeHint}
-          style={[styles.hintPill, { backgroundColor: theme.textPrimary }]}
-        >
-          <Text style={[styles.hintText, { color: theme.background }]}>
-            Hold to switch mode
-          </Text>
-        </Pressable>
-      )}
-
-      {showLiveStrip && (
+      {/* Full-canvas popup panel up to TopBar — never resizes the Mushaf */}
+      {trayOpen && (
         <View
+          accessibilityViewIsModal
           style={[
-            styles.liveStrip,
-            { backgroundColor: theme.background, borderBottomColor: theme.border },
+            styles.overlaySheet,
+            {
+              backgroundColor: t.surfaceChrome,
+              borderTopColor: t.hairline,
+            },
           ]}
         >
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.liveStripText,
-              { color: liveStatus ? theme.accent : theme.textPrimary },
-            ]}
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.sheetScrollContent}
           >
-            {liveStatus
-              ? liveStatus
-              : reciteSubMode === 'takrar'
-                ? `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`
-                : `Memorize · ${activeTarget.description}`}
-          </Text>
-          <Text style={[styles.liveStripCount, { color: theme.textMuted }]}>
-            {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
-          </Text>
-        </View>
-      )}
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: t.mushafInk }]}>
+                {activeMode === 'recite' ? 'Recitation Setup' : 'Auto-Reveal Pace'}
+              </Text>
+              <Text style={[styles.sheetSubtitle, { color: t.textMuted }]}>
+                Adjust options below, then tap the play button or downward arrow to return.
+              </Text>
+            </View>
 
-      {activeMode === 'recite' && reciteOptionsOpen && !listening && (
-        <View
-          style={[
-            styles.setupTray,
-            { backgroundColor: theme.background, borderBottomColor: theme.border },
-          ]}
-        >
-          <View style={[styles.segmentedRow, { backgroundColor: theme.surfaceElevated }]}>
-            {SUB_MODE_ORDER.map((mode) => {
-              const selected = reciteSubMode === mode;
-              return (
-                <Pressable
-                  key={mode}
+            {activeMode === 'recite' ? (
+              <View style={styles.sheetSection}>
+                <SegmentedControl
+                  options={SUB_MODE_OPTIONS}
+                  selectedId={reciteSubMode}
+                  theme={theme}
                   disabled={preparing}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => onChangeReciteSubMode(mode)}
-                  style={[
-                    styles.segmentBtn,
-                    selected && {
-                      backgroundColor: theme.surface,
-                      borderColor: theme.accent,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segmentText,
-                      { color: selected ? theme.accent : theme.textMuted },
-                    ]}
-                  >
-                    {SUB_MODE_LABEL[mode]}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                  onSelect={onChangeReciteSubMode}
+                />
 
-          <Text style={[styles.trayHint, { color: theme.textMuted }]}>
-            {SUB_MODE_HINT[reciteSubMode]}
-          </Text>
+                <Text style={[styles.trayHint, { color: t.textMuted }]}>
+                  {SUB_MODE_HINT[reciteSubMode]}
+                </Text>
 
-          {reciteSubMode !== 'free' && (
-            <>
-              <View style={[styles.segmentedRow, { backgroundColor: theme.surfaceElevated }]}>
-                {SCOPE_OPTIONS.map((opt) => {
-                  const selected = targetScope === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
+                {reciteSubMode !== 'free' && (
+                  <View style={styles.sheetSection}>
+                    <SegmentedControl
+                      options={SCOPE_OPTIONS}
+                      selectedId={targetScope}
+                      theme={theme}
                       disabled={preparing}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => onChangeTargetScope(opt.id)}
-                      style={[
-                        styles.segmentBtn,
-                        selected && {
-                          backgroundColor: theme.surface,
-                          borderColor: theme.accent,
-                        },
-                      ]}
-                    >
-                      <Text
+                      onSelect={onChangeTargetScope}
+                    />
+
+                    {pageSurahs.length > 1 &&
+                      (targetScope === 'ayah-range' || targetScope === 'surah') && (
+                        <View style={styles.chipRow}>
+                          {pageSurahs.map((sId) => {
+                            const activeId =
+                              targetScope === 'ayah-range' ? ayahRange.surah : targetSurahId;
+                            const selected = activeId === sId;
+                            const sName = getSurahMeta(sId)?.nameSimple ?? `Surah ${sId}`;
+                            return (
+                              <Pressable
+                                key={sId}
+                                disabled={preparing}
+                                onPress={() =>
+                                  targetScope === 'ayah-range'
+                                    ? selectRangeSurah(sId)
+                                    : onChangeTargetSurah(sId)
+                                }
+                                style={[
+                                  styles.miniChip,
+                                  {
+                                    backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                                    borderColor: selected ? t.brandPrimary : t.hairline,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.miniChipText,
+                                    { color: selected ? t.accentText : t.mushafInk },
+                                  ]}
+                                >
+                                  {sId}. {sName}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      )}
+
+                    {targetScope === 'ayah-range' && (
+                      <View
                         style={[
-                          styles.segmentText,
-                          { color: selected ? theme.accent : theme.textMuted },
+                          styles.rangeCard,
+                          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
                         ]}
                       >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+                        <View style={styles.rangeRow}>
+                          <View style={styles.rangeGroup}>
+                            <Text style={[styles.rangeLabel, { color: t.textMuted }]}>From</Text>
+                            <Pressable
+                              accessibilityLabel="Decrease start ayah"
+                              onPress={() => nudgeFromAyah(-1)}
+                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                            >
+                              <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                            </Pressable>
+                            <Text style={[styles.rangeNum, { color: t.mushafInk }]}>
+                              {ayahRange.fromAyah}
+                            </Text>
+                            <Pressable
+                              accessibilityLabel="Increase start ayah"
+                              onPress={() => nudgeFromAyah(1)}
+                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                            >
+                              <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                            </Pressable>
+                          </View>
 
-              {pageSurahs.length > 1 &&
-                (targetScope === 'ayah-range' || targetScope === 'surah') && (
-                  <View style={styles.chipRow}>
-                    {pageSurahs.map((sId) => {
-                      const activeId =
-                        targetScope === 'ayah-range' ? ayahRange.surah : targetSurahId;
-                      const selected = activeId === sId;
-                      const sName = getSurahMeta(sId)?.nameSimple ?? `Surah ${sId}`;
+                          <View style={styles.rangeGroup}>
+                            <Text style={[styles.rangeLabel, { color: t.textMuted }]}>To</Text>
+                            <Pressable
+                              accessibilityLabel="Decrease end ayah"
+                              onPress={() => nudgeToAyah(-1)}
+                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                            >
+                              <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                            </Pressable>
+                            <Text style={[styles.rangeNum, { color: t.mushafInk }]}>
+                              {ayahRange.toAyah}
+                            </Text>
+                            <Pressable
+                              accessibilityLabel="Increase end ayah"
+                              onPress={() => nudgeToAyah(1)}
+                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                            >
+                              <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                            </Pressable>
+                          </View>
+                        </View>
+                      </View>
+                    )}
+
+                    <Text style={[styles.targetSummary, { color: t.accentText }]}>
+                      Target: {activeTarget.description}
+                    </Text>
+                  </View>
+                )}
+
+                {reciteSubMode === 'takrar' && (
+                  <View
+                    style={[
+                      styles.rangeCard,
+                      { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                    ]}
+                  >
+                    <View style={styles.goalBar}>
+                      <View style={styles.chipRow}>
+                        {TAKRAR_GOALS.map((g) => {
+                          const selected = takrarGoal === g;
+                          return (
+                            <Pressable
+                              key={g}
+                              disabled={preparing}
+                              onPress={() => onChangeTakrarGoal(g)}
+                              style={[
+                                styles.miniChip,
+                                {
+                                  backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                                  borderColor: selected ? t.brandPrimary : t.hairline,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniChipText,
+                                  { color: selected ? t.accentText : t.mushafInk },
+                                ]}
+                              >
+                                {g}×
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+
+                      <View style={styles.rangeGroup}>
+                        <Pressable
+                          accessibilityLabel="Decrease repeat goal"
+                          onPress={() => onChangeTakrarGoal(Math.max(1, takrarGoal - 1))}
+                          style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                        >
+                          <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                        </Pressable>
+                        <Text style={[styles.rangeNum, { color: t.accentText }]}>{takrarGoal}×</Text>
+                        <Pressable
+                          accessibilityLabel="Increase repeat goal"
+                          onPress={() => onChangeTakrarGoal(Math.min(99, takrarGoal + 1))}
+                          style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                        >
+                          <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                )}
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.rangeCard,
+                  { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                ]}
+              >
+                <View style={styles.goalBar}>
+                  <View style={[styles.unitSegments, { backgroundColor: t.surfaceElevated }]}>
+                    {(['word', 'ayah'] as const).map((unit) => {
+                      const selected = autoReveal.unit === unit;
                       return (
                         <Pressable
-                          key={sId}
-                          disabled={preparing}
-                          onPress={() =>
-                            targetScope === 'ayah-range'
-                              ? selectRangeSurah(sId)
-                              : onChangeTargetSurah(sId)
-                          }
+                          key={unit}
+                          onPress={() => onChangeRevealUnit(unit)}
                           style={[
-                            styles.miniChip,
-                            {
-                              backgroundColor: selected ? theme.accentSoft : theme.surface,
-                              borderColor: selected ? theme.accent : theme.border,
-                            },
+                            styles.unitSegment,
+                            selected && { backgroundColor: t.surfaceChrome },
                           ]}
                         >
                           <Text
                             style={[
                               styles.miniChipText,
-                              { color: selected ? theme.accent : theme.textPrimary },
+                              { color: selected ? t.accentText : t.textMuted },
                             ]}
                           >
-                            {sId}. {sName}
+                            {unit === 'word' ? 'Word' : 'Ayah'}
                           </Text>
                         </Pressable>
                       );
                     })}
                   </View>
-                )}
 
-              {targetScope === 'ayah-range' && (
-                <View style={styles.rangeRow}>
-                  <View style={styles.rangeGroup}>
-                    <Text style={[styles.rangeLabel, { color: theme.textMuted }]}>From</Text>
+                  <View style={styles.intervalControl}>
                     <Pressable
-                      accessibilityLabel="Decrease start ayah"
-                      onPress={() => nudgeFromAyah(-1)}
-                      style={[styles.nudgeBtn, { borderColor: theme.border }]}
+                      accessibilityLabel="Faster reveal pace"
+                      onPress={() =>
+                        onChangeRevealIntervalMs(Math.max(intervalMin, currentInterval - intervalStep))
+                      }
+                      style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
                     >
-                      <Minus size={13} strokeWidth={1.8} color={theme.accent} />
+                      <Minus size={14} strokeWidth={1.75} color={t.brandPrimary} />
                     </Pressable>
-                    <Text style={[styles.rangeNum, { color: theme.textPrimary }]}>
-                      {ayahRange.fromAyah}
+                    <Text style={[styles.intervalText, { color: t.mushafInk }]}>
+                      {(currentInterval / 1000).toFixed(1)}s
                     </Text>
                     <Pressable
-                      accessibilityLabel="Increase start ayah"
-                      onPress={() => nudgeFromAyah(1)}
-                      style={[styles.nudgeBtn, { borderColor: theme.border }]}
+                      accessibilityLabel="Slower reveal pace"
+                      onPress={() =>
+                        onChangeRevealIntervalMs(Math.min(intervalMax, currentInterval + intervalStep))
+                      }
+                      style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
                     >
-                      <Plus size={13} strokeWidth={1.8} color={theme.accent} />
-                    </Pressable>
-                  </View>
-
-                  <View style={styles.rangeGroup}>
-                    <Text style={[styles.rangeLabel, { color: theme.textMuted }]}>To</Text>
-                    <Pressable
-                      accessibilityLabel="Decrease end ayah"
-                      onPress={() => nudgeToAyah(-1)}
-                      style={[styles.nudgeBtn, { borderColor: theme.border }]}
-                    >
-                      <Minus size={13} strokeWidth={1.8} color={theme.accent} />
-                    </Pressable>
-                    <Text style={[styles.rangeNum, { color: theme.textPrimary }]}>
-                      {ayahRange.toAyah}
-                    </Text>
-                    <Pressable
-                      accessibilityLabel="Increase end ayah"
-                      onPress={() => nudgeToAyah(1)}
-                      style={[styles.nudgeBtn, { borderColor: theme.border }]}
-                    >
-                      <Plus size={13} strokeWidth={1.8} color={theme.accent} />
+                      <Plus size={14} strokeWidth={1.75} color={t.brandPrimary} />
                     </Pressable>
                   </View>
                 </View>
-              )}
-
-              <Text style={[styles.targetSummary, { color: theme.textPrimary }]}>
-                Target: {activeTarget.description}
-              </Text>
-            </>
-          )}
-
-          {reciteSubMode === 'takrar' && (
-            <View style={styles.goalBar}>
-              <View style={styles.chipRow}>
-                {TAKRAR_GOALS.map((g) => {
-                  const selected = takrarGoal === g;
-                  return (
-                    <Pressable
-                      key={g}
-                      disabled={preparing}
-                      onPress={() => onChangeTakrarGoal(g)}
-                      style={[
-                        styles.miniChip,
-                        {
-                          backgroundColor: selected ? theme.accentSoft : theme.surface,
-                          borderColor: selected ? theme.accent : theme.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.miniChipText,
-                          { color: selected ? theme.accent : theme.textPrimary },
-                        ]}
-                      >
-                        {g}×
-                      </Text>
-                    </Pressable>
-                  );
-                })}
               </View>
-
-              <View style={styles.rangeGroup}>
-                <Pressable
-                  accessibilityLabel="Decrease repeat goal"
-                  onPress={() => onChangeTakrarGoal(Math.max(1, takrarGoal - 1))}
-                  style={[styles.nudgeBtn, { borderColor: theme.border }]}
-                >
-                  <Minus size={13} strokeWidth={1.8} color={theme.accent} />
-                </Pressable>
-                <Text style={[styles.rangeNum, { color: theme.accent }]}>{takrarGoal}×</Text>
-                <Pressable
-                  accessibilityLabel="Increase repeat goal"
-                  onPress={() => onChangeTakrarGoal(Math.min(99, takrarGoal + 1))}
-                  style={[styles.nudgeBtn, { borderColor: theme.border }]}
-                >
-                  <Plus size={13} strokeWidth={1.8} color={theme.accent} />
-                </Pressable>
-              </View>
-            </View>
-          )}
+            )}
+          </ScrollView>
         </View>
       )}
 
-      {activeMode === 'reveal' && revealPaceOpen && (
-        <View
-          style={[
-            styles.subTray,
-            { backgroundColor: theme.background, borderColor: theme.border },
-          ]}
-        >
-          <View style={[styles.unitSegments, { backgroundColor: theme.surfaceElevated }]}>
-            {(['word', 'ayah'] as const).map((unit) => {
-              const selected = autoReveal.unit === unit;
-              return (
-                <Pressable
-                  key={unit}
-                  onPress={() => onChangeRevealUnit(unit)}
-                  style={[
-                    styles.unitSegment,
-                    selected && { backgroundColor: theme.accentSoft },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.miniChipText,
-                      { color: selected ? theme.accent : theme.textMuted },
-                    ]}
-                  >
-                    {unit === 'word' ? 'Word' : 'Ayah'}
-                  </Text>
-                </Pressable>
-              );
-            })}
+      {/* Persistent Bottom Chrome */}
+      <View
+        style={[
+          styles.wrapper,
+          {
+            backgroundColor: t.mushafPaper,
+            borderTopColor: t.hairline,
+            paddingBottom: Math.max(bottomInset, 8),
+          },
+        ]}
+      >
+        {topProgress !== null && (
+          <View style={[styles.progressTrack, { backgroundColor: t.surfaceElevated }]}>
+            <View
+              style={{
+                width: `${Math.min(1, Math.max(0, topProgress)) * 100}%`,
+                height: '100%',
+                backgroundColor: t.brandPrimary,
+              }}
+            />
           </View>
+        )}
 
-          <View style={styles.intervalControl}>
-            <Pressable
-              accessibilityLabel="Faster reveal pace"
-              onPress={() =>
-                onChangeRevealIntervalMs(Math.max(intervalMin, currentInterval - intervalStep))
-              }
-              style={[styles.nudgeBtn, { borderColor: theme.border }]}
-            >
-              <Minus size={14} strokeWidth={1.8} color={theme.accent} />
-            </Pressable>
-            <Text style={[styles.intervalText, { color: theme.textPrimary }]}>
-              {(currentInterval / 1000).toFixed(1)}s
+        {showModeHint && !trayOpen && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss mode switcher hint"
+            onPress={onDismissModeHint}
+            style={[styles.hintPill, { backgroundColor: t.mushafInk }]}
+          >
+            <Text style={[styles.hintText, { color: t.mushafPaper }]}>
+              Hold FAB to switch mode
             </Text>
-            <Pressable
-              accessibilityLabel="Slower reveal pace"
-              onPress={() =>
-                onChangeRevealIntervalMs(Math.min(intervalMax, currentInterval + intervalStep))
-              }
-              style={[styles.nudgeBtn, { borderColor: theme.border }]}
+          </Pressable>
+        )}
+
+        {showLiveStrip && (
+          <View
+            style={[
+              styles.liveStrip,
+              { backgroundColor: t.surfaceChrome, borderBottomColor: t.hairline },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.liveStripText,
+                { color: liveStatus ? t.accentText : t.mushafInk },
+              ]}
             >
-              <Plus size={14} strokeWidth={1.8} color={theme.accent} />
-            </Pressable>
+              {liveStatus
+                ? liveStatus
+                : reciteSubMode === 'takrar'
+                  ? `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`
+                  : `Memorize · ${activeTarget.description}`}
+            </Text>
+            <Text style={[styles.liveStripCount, { color: t.textMuted }]}>
+              {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
+            </Text>
           </View>
-        </View>
-      )}
+        )}
 
-      <View style={styles.barRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${meta.labelEn} mode button. Tap for primary action, hold to switch mode`}
-          accessibilityHint="Double-tap and hold to open the 5-mode picker"
-          accessibilityState={{ busy: fabBusy, disabled: fabBusy }}
-          disabled={fabBusy}
-          delayLongPress={300}
-          onPress={handlePrimaryTap}
-          onLongPress={handleFabLongPress}
-          style={({ pressed }) => [
-            styles.fab,
-            {
-              backgroundColor: fabIsActive
-                ? theme.accentSoft
-                : fabPrimaryFilled
-                  ? theme.accent
-                  : theme.surfaceElevated,
-              borderColor: fabIsActive
-                ? theme.accent
-                : fabPrimaryFilled
-                  ? 'transparent'
-                  : theme.border,
-            },
-            pressed && { opacity: 0.85 },
-          ]}
-        >
-          {fabBusy ? (
-            <ActivityIndicator size="small" color={theme.onAccent} />
-          ) : fabActiveRecite ? (
-            <>
-              <View style={styles.wave} importantForAccessibility="no">
-                {WAVE.map((strength) => (
-                  <Animated.View
-                    key={strength}
-                    style={[
-                      styles.waveBar,
-                      {
-                        backgroundColor: theme.accent,
-                        transform: [
-                          {
-                            scaleY: reduced
-                              ? strength
-                              : amplitude.interpolate({
-                                  inputRange: [0, 1],
-                                  outputRange: [0.22, strength],
-                                }),
-                          },
-                        ],
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-              <Text style={[styles.fabLabel, { color: theme.accent }]}>
-                {reciteSubMode === 'takrar'
-                  ? `${takrarCount}/${takrarGoal}`
-                  : reciteSubMode === 'memorize'
-                    ? `${targetProgress.completedAyahs}/${targetProgress.totalAyahs}`
-                    : 'Stop'}
-              </Text>
-              <Square size={11} fill={theme.accent} color={theme.accent} />
-            </>
-          ) : (
-            <>
-              {activeMode === 'recite' && (
-                <Mic size={17} strokeWidth={1.8} color={theme.onAccent} />
-              )}
-              {activeMode === 'reveal' &&
-                (autoReveal.playing ? (
-                  <Pause size={16} strokeWidth={1.8} color={theme.accent} />
-                ) : (
-                  <Play size={16} strokeWidth={1.8} color={theme.onAccent} />
-                ))}
-              {activeMode === 'listen' && (
-                <Headphones size={17} strokeWidth={1.7} color={theme.textPrimary} />
-              )}
-              {activeMode === 'test' && (
-                <GraduationCap size={17} strokeWidth={1.7} color={theme.textPrimary} />
-              )}
-              {activeMode === 'alternate' && (
-                <ArrowLeftRight size={17} strokeWidth={1.7} color={theme.textPrimary} />
-              )}
-
-              <Text
-                style={[
-                  styles.fabLabel,
-                  {
-                    color: fabActiveReveal
-                      ? theme.accent
-                      : fabPrimaryFilled
-                        ? theme.onAccent
-                        : theme.textPrimary,
-                  },
-                ]}
-              >
-                {activeMode === 'reveal'
-                  ? autoReveal.playing
-                    ? 'Pause'
-                    : 'Reveal'
-                  : meta.labelEn}
-              </Text>
-
-              <ChevronUp
-                size={12}
-                strokeWidth={2}
-                color={
-                  fabActiveReveal
-                    ? theme.accent
-                    : fabPrimaryFilled
-                      ? theme.onAccent
-                      : theme.textMuted
-                }
-                style={styles.fabChevron}
-              />
-            </>
-          )}
-        </Pressable>
-
-        <View style={styles.contextRow}>
-          {activeMode === 'recite' && (
-            <>
+        {/* Main Reader Bottom Bar: Left 2 circular ivory buttons (chevron + Hifdh veil) | Right glowing burgundy FAB */}
+        <View style={styles.barRow}>
+          <View style={styles.leftCluster}>
+            <View style={styles.miniCircleCluster}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={masked ? 'Show words' : 'Hide words for recall'}
-                accessibilityState={{ selected: masked }}
-                onPress={onToggleBlindMode}
+                accessibilityLabel={
+                  activeMode === 'recite'
+                    ? 'Toggle recitation range and mode options'
+                    : activeMode === 'reveal'
+                      ? 'Toggle auto-reveal pace'
+                      : 'Open mode picker'
+                }
+                accessibilityState={{ expanded: trayOpen }}
+                disabled={listening || preparing}
+                onPress={handleToggleTray}
                 style={({ pressed }) => [
-                  styles.contextPill,
+                  styles.miniCircleBtn,
+                  circleShadow,
                   {
-                    backgroundColor: masked ? theme.accentSoft : theme.background,
-                    borderColor: masked ? theme.accent : theme.border,
+                    backgroundColor: trayOpen ? t.roseVeil : t.surfaceChrome,
+                    borderColor:
+                      trayOpen || (activeMode === 'recite' && reciteSubMode !== 'free')
+                        ? t.brandPrimary
+                        : t.pillBorder,
+                    opacity: listening || preparing ? 0.55 : 1,
+                  },
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                {trayOpen ? (
+                  <ChevronDown size={17} strokeWidth={1.85} color={t.brandPrimary} />
+                ) : (
+                  <ChevronUp
+                    size={17}
+                    strokeWidth={1.85}
+                    color={reciteSubMode !== 'free' ? t.brandPrimary : t.mushafInk}
+                  />
+                )}
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={masked ? 'Show words' : 'Hide words with Hifdh veil'}
+                accessibilityState={{ selected: masked }}
+                onPress={() => {
+                  triggerRatilHaptic('selection');
+                  if (activeMode === 'reveal') {
+                    if (autoReveal.revealedWordCount > 0) onHideAllPage();
+                    else onRevealAllPage();
+                    return;
+                  }
+                  onToggleBlindMode();
+                }}
+                style={({ pressed }) => [
+                  styles.miniCircleBtn,
+                  circleShadow,
+                  {
+                    backgroundColor: masked ? t.roseVeil : t.surfaceChrome,
+                    borderColor: masked ? t.brandPrimary : t.pillBorder,
                   },
                   pressed && { opacity: 0.78 },
                 ]}
               >
                 <BlindIcon
                   size={16}
-                  strokeWidth={1.65}
-                  color={masked ? theme.accent : theme.textPrimary}
+                  strokeWidth={1.85}
+                  color={t.brandPrimary}
                 />
-                <Text
-                  style={[
-                    styles.contextText,
-                    { color: masked ? theme.accent : theme.textPrimary },
+              </Pressable>
+            </View>
+
+            {activeMode === 'recite' && (reciteSubMode !== 'free' || mistakeCount > 0) && (
+              <View style={styles.contextualBadges}>
+                {reciteSubMode !== 'free' && (
+                  <Pressable
+                    disabled={listening || preparing}
+                    onPress={() => setReciteOptionsOpen((open) => !open)}
+                    style={[
+                      styles.contextRangePill,
+                      {
+                        backgroundColor: t.rangePillBg,
+                        borderColor: t.brandPrimary,
+                      },
+                    ]}
+                  >
+                    <Text numberOfLines={1} style={[styles.contextRangeText, { color: t.accentText }]}>
+                      {stylePillLabel}
+                    </Text>
+                  </Pressable>
+                )}
+
+                {mistakeCount > 0 && (
+                  <View
+                    style={[
+                      styles.statusDotPill,
+                      {
+                        backgroundColor: t.mistakeSoft,
+                        borderColor: t.mistake,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.statusDotText, { color: t.mistakeText }]}>
+                      {mistakeCount}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {activeMode === 'reveal' && (
+              <View style={styles.revealPills}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Hide previous ayah. Hold to hide entire page"
+                  delayLongPress={320}
+                  onPress={onStepPrevAyah}
+                  onLongPress={() => {
+                    triggerRatilHaptic('selection');
+                    onHideAllPage();
+                  }}
+                  style={({ pressed }) => [
+                    styles.stepperPill,
+                    { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                    pressed && { backgroundColor: t.roseVeil },
                   ]}
                 >
-                  {masked ? 'Hidden' : 'Blind'}
+                  <Text style={[styles.contextText, { color: t.mushafInk }]}>− Ayah</Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Reveal next ayah. Hold to show entire page"
+                  delayLongPress={320}
+                  onPress={onStepNextAyah}
+                  onLongPress={() => {
+                    triggerRatilHaptic('selection');
+                    onRevealAllPage();
+                  }}
+                  style={({ pressed }) => [
+                    styles.stepperPill,
+                    { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                    pressed && { backgroundColor: t.roseVeil },
+                  ]}
+                >
+                  <Text style={[styles.contextText, { color: t.mushafInk }]}>+ Ayah</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {!meta.available && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => onSelectMode('recite')}
+                style={[
+                  styles.contextRangePill,
+                  { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.placeholderText, { color: t.textMuted }]}>
+                  {meta.comingPhaseLabel} · Recite
                 </Text>
               </Pressable>
+            )}
+          </View>
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Recitation options: ${stylePillLabel}. Tap to configure`}
-                accessibilityState={{ expanded: reciteOptionsOpen }}
-                disabled={listening || preparing}
-                onPress={() => setReciteOptionsOpen((open) => !open)}
-                style={({ pressed }) => [
-                  styles.contextPill,
-                  {
-                    backgroundColor:
-                      reciteOptionsOpen || reciteSubMode !== 'free'
-                        ? theme.accentSoft
-                        : theme.background,
-                    borderColor:
-                      reciteOptionsOpen || reciteSubMode !== 'free'
-                        ? theme.accent
-                        : theme.border,
-                    opacity: listening || preparing ? 0.6 : 1,
-                  },
-                  pressed && { opacity: 0.78 },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.contextText,
-                    {
-                      color:
-                        reciteOptionsOpen || reciteSubMode !== 'free'
-                          ? theme.accent
-                          : theme.textPrimary,
-                    },
-                  ]}
-                >
-                  {stylePillLabel}
-                </Text>
-                {!listening &&
-                  (reciteOptionsOpen ? (
-                    <ChevronDown size={14} strokeWidth={1.8} color={theme.accent} />
-                  ) : (
-                    <ChevronUp
-                      size={14}
-                      strokeWidth={1.8}
-                      color={reciteSubMode !== 'free' ? theme.accent : theme.textMuted}
-                    />
-                  ))}
-              </Pressable>
-
-              {mistakeCount > 0 && (
-                <View
-                  style={[
-                    styles.statusDotPill,
-                    {
-                      backgroundColor: theme.errorConfirmedSoft,
-                      borderColor: theme.errorConfirmed,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.statusDotText, { color: theme.errorConfirmed }]}>
-                    {mistakeCount}
-                  </Text>
-                </View>
-              )}
-            </>
-          )}
-
-          {activeMode === 'reveal' && (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Hide previous ayah. Hold to hide entire page"
-                delayLongPress={320}
-                onPress={onStepPrevAyah}
-                onLongPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  onHideAllPage();
-                }}
-                style={({ pressed }) => [
-                  styles.stepperPill,
-                  { backgroundColor: theme.background, borderColor: theme.border },
-                  pressed && { backgroundColor: theme.accentSoft },
-                ]}
-              >
-                <Text style={[styles.contextText, { color: theme.textPrimary }]}>− Ayah</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Reveal next ayah. Hold to show entire page"
-                delayLongPress={320}
-                onPress={onStepNextAyah}
-                onLongPress={() => {
-                  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  onRevealAllPage();
-                }}
-                style={({ pressed }) => [
-                  styles.stepperPill,
-                  { backgroundColor: theme.background, borderColor: theme.border },
-                  pressed && { backgroundColor: theme.accentSoft },
-                ]}
-              >
-                <Text style={[styles.contextText, { color: theme.textPrimary }]}>+ Ayah</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Pace ${isWordUnit ? 'Word' : 'Ayah'} ${(currentInterval / 1000).toFixed(1)} seconds. Tap to adjust`}
-                onPress={() => setRevealPaceOpen((open) => !open)}
-                style={({ pressed }) => [
-                  styles.contextPill,
-                  {
-                    backgroundColor: revealPaceOpen ? theme.accentSoft : theme.background,
-                    borderColor: revealPaceOpen ? theme.accent : theme.border,
-                  },
-                  pressed && { opacity: 0.78 },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.contextText,
-                    { color: revealPaceOpen ? theme.accent : theme.textPrimary },
-                  ]}
-                >
-                  {isWordUnit ? 'Word' : 'Ayah'} · {(currentInterval / 1000).toFixed(1)}s
-                </Text>
-              </Pressable>
-            </>
-          )}
-
-          {!meta.available && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => onSelectMode('recite')}
-              style={[
-                styles.contextPill,
-                { backgroundColor: theme.background, borderColor: theme.border },
-              ]}
-            >
-              <Text numberOfLines={1} style={[styles.placeholderText, { color: theme.textMuted }]}>
-                {meta.comingPhaseLabel} · Use Recite
-              </Text>
-            </Pressable>
-          )}
+          <ReciteFab
+            theme={theme}
+            size={56}
+            state={fabState}
+            iconKind={activeMode === 'recite' ? (listening ? 'mic' : 'play') : 'play'}
+            busy={fabBusy}
+            subscribeAudioLevel={subscribeAudioLevel}
+            onPress={handlePrimaryTap}
+            onLongPress={handleFabLongPress}
+            accessibilityLabel={`${meta.labelEn} mode button. Tap for primary action, hold to switch mode`}
+            accessibilityHint="Double-tap and hold to open the 5-mode picker"
+          />
         </View>
       </View>
     </View>
@@ -901,6 +799,54 @@ export function ModeActionBar({
 }
 
 const styles = StyleSheet.create({
+  overlayRoot: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  overlayCollapsed: {
+    zIndex: 18,
+  },
+  overlayExpanded: {
+    zIndex: 30,
+  },
+  overlaySheet: {
+    flex: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  sheetScrollContent: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 640,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 24,
+    gap: 16,
+  },
+  sheetHeader: {
+    gap: 4,
+  },
+  sheetTitle: {
+    fontFamily: FONT_FAMILIES.displayMedium,
+    fontSize: 22,
+    lineHeight: 26,
+    letterSpacing: -0.35,
+  },
+  sheetSubtitle: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  sheetSection: {
+    gap: 12,
+  },
+  rangeCard: {
+    borderWidth: 1,
+    borderRadius: RADII.card,
+    padding: 14,
+    gap: 10,
+  },
   wrapper: {
     borderTopWidth: StyleSheet.hairlineWidth,
   },
@@ -910,16 +856,16 @@ const styles = StyleSheet.create({
   },
   hintPill: {
     position: 'absolute',
-    left: 16,
+    right: 16,
     top: -36,
     paddingHorizontal: 11,
     paddingVertical: 5,
-    borderRadius: 10,
+    borderRadius: RADII.pill,
     zIndex: 30,
   },
   hintText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 11,
-    fontWeight: '700',
   },
   liveStrip: {
     flexDirection: 'row',
@@ -927,54 +873,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignSelf: 'center',
     width: '100%',
-    maxWidth: 620,
+    maxWidth: 640,
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   liveStripText: {
     flex: 1,
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12,
-    fontWeight: '600',
   },
   liveStripCount: {
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 11.5,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  setupTray: {
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 620,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 8,
-  },
-  segmentedRow: {
-    flexDirection: 'row',
-    borderRadius: 11,
-    padding: 3,
-    gap: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   trayHint: {
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   chipRow: {
     flexDirection: 'row',
@@ -994,20 +912,20 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   rangeLabel: {
+    fontFamily: FONT_FAMILIES.uiMedium,
     fontSize: 12,
-    fontWeight: '600',
     marginRight: 2,
   },
   rangeNum: {
     minWidth: 28,
     textAlign: 'center',
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 13,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   targetSummary: {
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12.5,
   },
   goalBar: {
     flexDirection: 'row',
@@ -1015,39 +933,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  subTray: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 620,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 8,
-  },
   miniChip: {
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 9,
+    borderRadius: RADII.pill,
     borderWidth: 1,
   },
   miniChipText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 11.5,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   unitSegments: {
     flexDirection: 'row',
-    borderRadius: 10,
+    borderRadius: RADII.segmented,
     padding: 2,
     gap: 2,
   },
   unitSegment: {
     paddingHorizontal: 12,
     paddingVertical: 5,
-    borderRadius: 8,
+    borderRadius: RADII.segmentItem,
   },
   intervalControl: {
     flexDirection: 'row',
@@ -1057,95 +963,88 @@ const styles = StyleSheet.create({
   nudgeBtn: {
     width: 30,
     height: 30,
-    borderRadius: 9,
+    borderRadius: 15,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   intervalText: {
-    minWidth: 38,
+    minWidth: 40,
     textAlign: 'center',
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 12.5,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   barRow: {
     width: '100%',
-    maxWidth: 620,
+    maxWidth: 640,
     alignSelf: 'center',
-    minHeight: 62,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    height: COLLAPSED_BAR_ROW_HEIGHT,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  fab: {
-    minHeight: 46,
-    paddingHorizontal: 13,
-    borderRadius: 23,
-    borderWidth: 1.25,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  fabLabel: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  fabChevron: {
-    opacity: 0.78,
-    marginLeft: -1,
-  },
-  wave: {
-    flexDirection: 'row',
-    height: 20,
-    alignItems: 'center',
-    gap: 2,
-  },
-  waveBar: {
-    width: 2,
-    height: 15,
-    borderRadius: 2,
-  },
-  contextRow: {
+  leftCluster: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    gap: 8,
+    minWidth: 0,
+  },
+  miniCircleCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  miniCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  contextualBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
     flexShrink: 1,
   },
-  contextPill: {
-    minHeight: 40,
-    paddingHorizontal: 11,
-    borderRadius: 13,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
+  contextRangePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1.5,
     flexShrink: 1,
   },
+  contextRangeText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  revealPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   stepperPill: {
-    minHeight: 40,
+    minHeight: 36,
     paddingHorizontal: 10,
-    borderRadius: 13,
+    borderRadius: RADII.pill,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   contextText: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
   placeholderText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 11.5,
   },
   statusDotPill: {
     minWidth: 26,
@@ -1157,8 +1056,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   statusDotText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 11,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
 });

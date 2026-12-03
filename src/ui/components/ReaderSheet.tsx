@@ -5,7 +5,7 @@ import {
 import { X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from '@/ui/useReducedMotion';
-import type { ThemePalette } from '@/ui/theme';
+import { FONT_FAMILIES, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 
 interface ReaderSheetProps {
   visible: boolean;
@@ -95,7 +95,7 @@ export function ReaderSheet({ visible, title, theme, onClose, large, children }:
                   styles.close, { backgroundColor: pressed ? theme.accentSoft : theme.surfaceElevated },
                 ]}
               >
-                <X size={20} strokeWidth={1.8} color={theme.textPrimary} />
+                <X size={20} strokeWidth={1.75} color={theme.textPrimary} />
               </Pressable>
             </View>
             {children}
@@ -108,7 +108,7 @@ export function ReaderSheet({ visible, title, theme, onClose, large, children }:
 
 const styles = StyleSheet.create({
   layer: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { backgroundColor: 'rgba(13, 20, 16, 0.50)' },
+  scrim: { backgroundColor: 'rgba(26, 23, 24, 0.44)' },
   sheet: {
     alignSelf: 'center', width: '100%', maxWidth: 620, maxHeight: '90%',
     borderTopWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: 28, borderTopRightRadius: 28,
@@ -116,6 +116,12 @@ const styles = StyleSheet.create({
   },
   large: { height: '82%' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  title: { flexShrink: 1, fontSize: 23, fontWeight: '700', letterSpacing: -0.55 },
+  title: {
+    flexShrink: 1,
+    fontFamily: FONT_FAMILIES.displayMedium,
+    fontSize: 24,
+    lineHeight: 28,
+    letterSpacing: -0.45,
+  },
   close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
 });

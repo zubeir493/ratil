@@ -74,6 +74,7 @@ import {
   type ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
 import type { ReciteSubMode } from '@/state/appMode';
+import { triggerRatilHaptic } from '@/theme/motion';
 import type { SettingsContentProps } from '@/ui/components/SettingsSheet';
 import type { WordErrorTone } from '@/ui/components/WordToken';
 import type { MushafThemeId, ThemePalette } from '@/ui/theme';
@@ -297,7 +298,15 @@ export function useRecitationSession({
     lockSessionSurah: true;
     maxAyahJump: number;
     allowLoopRanges: boolean;
-    pageRanges: ReturnType<typeof getPageAyahRanges>;
+    strictPageRanges: boolean;
+    priorRange?: {
+      ranges: ReadonlyArray<{
+        from: { surah: number; ayah: number };
+        to: { surah: number; ayah: number };
+      }>;
+      weight: number;
+    };
+    pageRanges?: ReturnType<typeof getPageAyahRanges>;
   } | null>(null);
   const activeMemorizePassageRef = useRef<PassageRange | null>(null);
 
@@ -550,7 +559,8 @@ export function useRecitationSession({
   const applyApprovedPosition = useCallback(
     (word: WordRef) => {
       const targetPage = getPageForWord(word);
-      const matched = getMushafPage(targetPage).recitableTokens.find((token) =>
+      const targetPageData = getMushafPage(targetPage);
+      const matched = targetPageData.recitableTokens.find((token) =>
         matchesWordRef(token, word)
       );
       if (!matched) return;
@@ -749,6 +759,7 @@ export function useRecitationSession({
       if (nextReducer.hesitationCount > prevReducer.hesitationCount) {
         const newHes = nextReducer.wordEvents[nextReducer.wordEvents.length - 1];
         if (newHes && newHes.eventType === 'hesitation') {
+          triggerRatilHaptic('hesitation');
           const hesKey = wordCoordKey(newHes.surah, newHes.ayah, newHes.word);
           setMistakeHighlights((previous) => ({
             ...previous,
@@ -822,7 +833,7 @@ export function useRecitationSession({
             prevWord !== null &&
             prevWord.surah === sessionLockedSurahRef.current &&
             prevWord.ayah >= prevMaxAyah &&
-            (word.ayah <= 2 || event.observed[0]?.span?.start?.ayah === 1) &&
+            (word.ayah === 1 || event.observed[0]?.span?.start?.ayah === 1) &&
             (prevWord.surah === 1 || word.surah === prevWord.surah + 1);
           if (!isValidContinuation) return;
         }
@@ -1225,6 +1236,17 @@ export function useRecitationSession({
         startedAtMs: sessionStartedAtRef.current.getTime(),
       });
 
+      const followPriorRange =
+        mode === 'free'
+          ? {
+              ranges: getPageAyahRanges(activePageData).map((r) => ({
+                from: { surah: r.surah, ayah: r.fromAyah },
+                to: { surah: r.surah, ayah: r.toAyah },
+              })),
+              weight: 1,
+            }
+          : undefined;
+
       const sessionPolicy = {
         ...LIVE_CONFIRM_POLICY,
         confirm:
@@ -1235,7 +1257,9 @@ export function useRecitationSession({
         lockSessionSurah: true as const,
         maxAyahJump: 6,
         allowLoopRanges: mode === 'takrar',
-        pageRanges: mode === 'free' ? getPageAyahRanges(activePageData) : target.segments,
+        strictPageRanges: mode !== 'free',
+        priorRange: followPriorRange,
+        pageRanges: mode === 'free' ? undefined : target.segments,
       };
       activePolicyRef.current = sessionPolicy;
 
@@ -1517,14 +1541,18 @@ export function useRecitationSession({
       if (gate?.eventId === id) {
         setErrorGate(null);
         hesitationWordsRef.current.delete(id);
+        const targetSegs =
+          reciteSubModeRef.current === 'free' ? undefined : activeTargetRef.current.segments;
         const candidate = rawLockedWordRef.current;
         const canUseCandidate =
           candidate !== null &&
+          candidate.surah === gate.lastBlockedWord.surah &&
           shouldAcceptPositionLock({
             approvedWord: gate.lastBlockedWord,
             nextWord: candidate,
             spanStart: rawLockedSpanStartRef.current,
             activePage: activePageRef.current,
+            targetSegments: targetSegs,
           }).accept;
         const resumeWord = canUseCandidate ? candidate! : gate.lastBlockedWord;
         approvedLockedWordRef.current = resumeWord;
@@ -1607,6 +1635,8 @@ export function useRecitationSession({
     (ui: {
       theme: ThemePalette;
       themeId: MushafThemeId;
+      burgundyAyahMarks: boolean;
+      onToggleBurgundyAyahMarks: (enabled: boolean) => void;
       onSelectTheme: (id: MushafThemeId) => void;
       onOpenPhase1Diagnostics: () => void;
     }): SettingsContentProps => ({

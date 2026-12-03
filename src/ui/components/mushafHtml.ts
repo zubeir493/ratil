@@ -10,23 +10,40 @@ export interface WordAppearance {
   bookmarked: boolean;
 }
 
-export function mushafAppearanceScript(theme: ThemePalette, states: readonly WordAppearance[]) {
+export interface MushafAppearanceOptions {
+  burgundyAyahMarks?: boolean;
+}
+
+export function mushafAppearanceScript(
+  theme: ThemePalette,
+  states: readonly WordAppearance[],
+  options?: MushafAppearanceOptions
+) {
+  const t = theme.tokens;
+  const burgundyMarks = options?.burgundyAyahMarks !== false;
   const colors = {
-    ink: theme.textPrimary,
-    mask: theme.textMuted,
+    ink: t.mushafInk,
+    mask: t.borderStrong,
     locked: theme.lockedHighlight,
     errorBg: theme.errorConfirmedSoft,
+    mistake: t.mistake,
     resolvedBg: theme.errorResolvedSoft,
+    correct: t.correct,
     hesitationBg: theme.hesitationSoft,
+    hesitation: t.hesitation,
     mark: theme.manualMark,
+    gold: t.brandGold,
+    markerAccent: burgundyMarks ? t.brandPrimary : t.mushafInk,
   };
   let activeIndex = -1;
   const classes = states.map(({ visible, active, error, bookmarked }, idx) => {
     if (active) activeIndex = idx;
     return ['word', !visible && 'masked', active && 'locked', error, bookmarked && 'marked']
-      .filter(Boolean).join(' ');
+      .filter(Boolean)
+      .join(' ');
   });
-  return `window.paintMushaf(${JSON.stringify(theme.id)}, ${JSON.stringify(colors)}, ${JSON.stringify(classes)}, ${activeIndex}); true;`;
+  const paletteClass = `${theme.id}${burgundyMarks ? '' : ' neutral-markers'}`;
+  return `window.paintMushaf(${JSON.stringify(paletteClass)}, ${JSON.stringify(colors)}, ${JSON.stringify(classes)}, ${activeIndex}); true;`;
 }
 
 export function mushafLayoutScript({ fontSize, rowHeight, words }: ReturnType<typeof measureMushaf>) {
@@ -35,45 +52,56 @@ export function mushafLayoutScript({ fontSize, rowHeight, words }: ReturnType<ty
 }
 
 export function createMushafHtml(font: string, tokens: readonly MushafWordToken[]) {
-  const wordHtml = tokens.map((token) => {
-    // The V4 glyph stream is visual right-to-left, including attached stand-alone marks.
-    const glyphs = Array.from(token.glyphs, (char) => `&#${char.codePointAt(0)};`).join('');
-    const marker = token.isMarkerOnly ? ' data-marker' : '';
-    return `<div class="word"${marker}><bdo dir="rtl">${glyphs}</bdo></div>`;
-  }).join('');
+  const wordHtml = tokens
+    .map((token) => {
+      // The V4 glyph stream is visual right-to-left, including attached stand-alone marks.
+      const glyphs = Array.from(token.glyphs, (char) => `&#${char.codePointAt(0)};`).join('');
+      const marker = token.isMarkerOnly ? ' data-marker' : '';
+      return `<div class="word"${marker}><bdo dir="rtl">${glyphs}</bdo></div>`;
+    })
+    .join('');
 
-  // The Sepia and Black overrides are the values used by the QUL V4 preview.
   return `<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'">
 <style>
 @font-face {font-family:Mushaf;src:url(data:font/woff2;base64,${font}) format('woff2');}
-@font-palette-values --p3 {font-family:Mushaf;base-palette:3;}
-@font-palette-values --sepia {
-  font-family:Mushaf;base-palette:2;
-  override-colors:0 #3d2914,1 #5c4033,2 #5c4033,3 #b84000,4 #c65d00,5 #8b6914,
-    6 #1e7b1e,7 #2e4a8f,8 #0077a3,9 #c41e3a,10 #a32952,11 #2d6a4f,12 #fff7ea,
-    13 #8b0000,14 #3d2914,15 #5c4033,16 #8b6508,17 #1a6b1a;
+@font-palette-values --ratil-ivory {
+  font-family:Mushaf;base-palette:3;
+  override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
+    6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #6B1D2F,11 #6B1D2F,12 #FAF8F4,
+    13 #6B1D2F,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
 }
-@font-palette-values --black {
+@font-palette-values --ratil-ivory-neutral {
+  font-family:Mushaf;base-palette:3;
+  override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
+    6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #3A3336,11 #595054,12 #FAF8F4,
+    13 #1A1718,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
+}
+@font-palette-values --ratil-night {
   font-family:Mushaf;base-palette:5;
-  override-colors:0 white,1 white,2 white,3 white,4 white,5 white,6 white,7 white,
-    8 white,9 white,10 white,11 white,12 white,13 white,14 white,15 white,
-    16 white,17 white,18 white;
+  override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
+    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C96A7E,11 #C96A7E,12 #121011,
+    13 #C96A7E,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
 }
-@font-palette-values --black-marker {font-family:Mushaf;base-palette:5;override-colors:13 black;}
+@font-palette-values --ratil-night-neutral {
+  font-family:Mushaf;base-palette:5;
+  override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
+    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C7BCBF,11 #EDE8E6,12 #121011,
+    13 #EDE8E6,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
+}
 html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparent;-webkit-text-size-adjust:none}
 #words {visibility:hidden}
 #highlights {position:fixed;inset:0;pointer-events:none;z-index:-2}
-.hl {position:fixed;border-radius:4px;transition:background-color 140ms ease}
-.hl.confirmed {background:var(--errorBg)}
-.hl.resolved {background:var(--resolvedBg)}
-.hl.hesitation {background:var(--hesitationBg)}
+.hl {position:fixed;border-radius:0;box-sizing:border-box;transition:background-color 140ms ease}
+.hl.confirmed {background:var(--errorBg);border-bottom:2px dashed var(--mistake)}
+.hl.resolved {background:var(--resolvedBg);border-bottom:1.5px solid var(--correct)}
+.hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}
 .hl.locked {background:var(--locked)}
 #cursor {
   position:fixed; left:0; top:0; width:0; height:0;
-  border-radius:5px; opacity:0; pointer-events:none; z-index:-1;
+  border-radius:0; opacity:0; pointer-events:none; z-index:-1;
 }
 #cursor.animate {
   transition:left 190ms cubic-bezier(0.22,1,0.36,1), top 190ms cubic-bezier(0.22,1,0.36,1), width 190ms cubic-bezier(0.22,1,0.36,1), opacity 130ms ease;
@@ -84,20 +112,43 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
   font-kerning:normal;
   text-align:right; direction:rtl; white-space:nowrap; isolation:isolate;
 }
-.p3 .word {font-palette:--p3}
-.sepia .word {font-palette:--sepia}
-.black .word {font-palette:--black}
-.black [data-marker] {font-palette:--black-marker}
+.ivory .word, .p3 .word, .sepia .word {font-palette:--ratil-ivory}
+.ivory.neutral-markers [data-marker], .p3.neutral-markers [data-marker], .sepia.neutral-markers [data-marker] {font-palette:--ratil-ivory-neutral}
+.night .word, .black .word {font-palette:--ratil-night}
+.night.neutral-markers [data-marker], .black.neutral-markers [data-marker] {font-palette:--ratil-night-neutral}
+.word bdo {
+  display:inline-block;
+  opacity:1;
+  transform:translateY(0);
+  transition:opacity 200ms cubic-bezier(0.22,1,0.36,1), transform 220ms cubic-bezier(0.22,1,0.36,1);
+}
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes ratilAmberPulse {0%,100% {opacity:0.55} 50% {opacity:1}}
-  .hl.hesitation {animation:ratilAmberPulse 1.05s ease-in-out infinite}
+  @keyframes ratilHesitationDraw {from {transform:scaleX(0)} to {transform:scaleX(1)}}
+  @keyframes ratilMistakeNudge {
+    0% {transform:translateX(0)}
+    25% {transform:translateX(-4px)}
+    55% {transform:translateX(2.6px)}
+    80% {transform:translateX(-1px)}
+    100% {transform:translateX(0)}
+  }
+  @keyframes ratilAyahComplete {
+    0% {transform:scale(1);filter:drop-shadow(0 0 0 transparent)}
+    45% {transform:scale(1.14);filter:drop-shadow(0 0 4px var(--gold))}
+    100% {transform:scale(1);filter:drop-shadow(0 0 0 transparent)}
+  }
+  .hl.hesitation {animation:ratilHesitationDraw 320ms linear 1}
+  .word.mistake-nudge {animation:ratilMistakeNudge 220ms ease-out 1}
+  [data-marker].ayah-complete {animation:ratilAyahComplete 260ms ease-out 1}
+}
+@media (prefers-reduced-motion: reduce) {
+  .word bdo {transition:none}
 }
 .word.masked:not(.confirmed, .resolved, .hesitation)::before {
   content:"";position:absolute;inset:var(--recall-line-top) 0 auto; height:var(--recall-line-height);
-  background:var(--mask); opacity:0.75; z-index:-1;
+  background:var(--mask); opacity:0.65; z-index:-1;
 }
-.word.masked bdo {visibility:hidden}
-.word.marked:after {content:"";position:absolute;top:3px;right:2px;width:4px;height:4px;border-radius:50%;background:var(--mark)}
+.word.masked bdo {visibility:hidden;opacity:0;transform:translateY(3px)}
+.word.marked:after {content:"";position:absolute;top:3px;right:2px;width:4.5px;height:4.5px;border-radius:50%;background:var(--mark)}
 </style></head><body><div id="highlights"></div><div id="cursor"></div><div id="words">${wordHtml}</div>
 <script>
 const container = document.getElementById('words');
@@ -276,13 +327,22 @@ window.layoutMushaf = (fontSize, rowHeight, positions) => {
   }
 };
 window.paintMushaf = (palette, colors, classes, activeIndex = -1) => {
+  const prevClasses = lastClasses;
+  const prevActiveIndex = lastActiveIndex;
   container.className = palette;
   for (const [key, value] of Object.entries(colors)) {
     container.style.setProperty('--' + key, value);
     if (hasHighlights) highlights.style.setProperty('--' + key, value);
   }
   for (let i = 0; i < words.length; i++) {
-    if (words[i].className !== classes[i]) words[i].className = classes[i];
+    let nextCls = classes[i];
+    const prevCls = prevClasses ? prevClasses[i] : '';
+    const newlyConfirmed = hasClass(nextCls, 'confirmed') && !hasClass(prevCls, 'confirmed');
+    if (newlyConfirmed) nextCls += ' mistake-nudge';
+    if (isMarkerWord(i) && i > 0 && prevActiveIndex >= 0 && prevActiveIndex < i - 1 && activeIndex >= i - 1) {
+      nextCls += ' ayah-complete';
+    }
+    if (words[i].className !== nextCls) words[i].className = nextCls;
   }
   lastActiveIndex = activeIndex;
   lastClasses = classes;

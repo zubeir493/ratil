@@ -277,3 +277,45 @@ it('merges consecutive highlighted words on the same row into a single highlight
     expect(bars1.filter((b) => b.className === 'hl confirmed')).toHaveLength(1);
   }
 });
+
+it('applies KFGQPC V4 WOFF2 font, burgundy CPAL ayah marks, 90deg corners, and underline-only masking', () => {
+  const page = getMushafPage(1);
+  const geometry = measureMushaf(page, 390, 680);
+  const html = createMushafHtml('test-font', geometry.words.map(({ token }) => token));
+
+  expect(html).toContain("src:url(data:font/woff2;base64,test-font) format('woff2')");
+  expect(html).toContain('<bdo dir="rtl">');
+  expect(html).toContain('document.fonts.load(\'24px Mushaf\', \'\\uFC41\')');
+  expect(html).toContain('@font-palette-values --ratil-ivory');
+  expect(html).toContain('@font-palette-values --ratil-night');
+  expect(html).toContain('.hl {position:fixed;border-radius:0;');
+  expect(html).toContain('border-radius:0; opacity:0; pointer-events:none;');
+  expect(html).not.toContain('.hl.veil');
+  expect(html).not.toContain("emitRun('veil'");
+  expect(html).toContain('.ivory .word, .p3 .word, .sepia .word {font-palette:--ratil-ivory}');
+  expect(html).toContain('.night.neutral-markers [data-marker], .black.neutral-markers [data-marker] {font-palette:--ratil-night-neutral}');
+  expect(html).toContain('.hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}');
+  expect(html).toContain('.hl.confirmed {background:var(--errorBg);border-bottom:2px dashed var(--mistake)}');
+  expect(html).toContain('ratilMistakeNudge 220ms ease-out 1');
+  expect(html).toContain('ratilAyahComplete 260ms ease-out 1');
+
+  const neutralScript = mushafAppearanceScript(
+    THEMES.ivory,
+    geometry.words.map(() => ({ visible: true, active: false, error: null, bookmarked: false })),
+    { burgundyAyahMarks: false }
+  );
+  expect(neutralScript).toContain('"ivory neutral-markers"');
+
+  const burgundyScript = mushafAppearanceScript(
+    THEMES.night,
+    geometry.words.map(() => ({ visible: true, active: false, error: null, bookmarked: false })),
+    { burgundyAyahMarks: true }
+  );
+  expect(burgundyScript).toContain('"night"');
+
+  // Verify Madani V4 Page 1 keeps line 5 (1:4+5) and page 531 keeps 54:50
+  const p1 = getMushafPage(1);
+  const p1Line5 = p1.lines[4];
+  expect(p1Line5?.type).toBe('text');
+  expect(getMushafPage(531).recitableTokens[0]?.id).toBe('54:50:1');
+});

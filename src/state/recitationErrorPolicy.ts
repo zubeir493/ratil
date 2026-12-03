@@ -43,9 +43,8 @@ export function shouldAcceptPositionLock(options: {
   }
   const nextPage = getPageForWord(nextWord);
   if (!approvedWord) {
-    if ((!targetSegments || targetSegments.length === 0) && Math.abs(nextPage - activePage) > 1) {
-      return { accept: false, reason: 'initial_lock_outside_active_page' };
-    }
+    // Allow Follow mode (`!targetSegments`) to acquire its initial lock anywhere in the Quran;
+    // subsequent position locks remain anchored locally to that discovered surah/page.
     return { accept: true };
   }
 
@@ -196,6 +195,12 @@ export function evaluateCheckerEventForUi(options: {
   }
 
   if (approvedWord) {
+    if (
+      (!targetSegments || targetSegments.length === 0) &&
+      event.location.surah !== approvedWord.surah
+    ) {
+      return { action: 'ignore' };
+    }
     if (
       event.location.surah === approvedWord.surah &&
       event.location.ayah - approvedWord.ayah > MAX_CHECKER_AHEAD_AYAHS

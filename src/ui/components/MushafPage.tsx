@@ -13,7 +13,7 @@ import {
 import { loadMushafPageFont } from '@/data/QcfFontManager';
 import decorations from '@/data/mushafDecoration.json';
 import { isWordVisibleInMask, type AutoRevealState } from '@/hifdh/autoRevealController';
-import type { ThemePalette } from '@/ui/theme';
+import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
 import { measureMushaf } from './mushafGeometry';
 import { createMushafHtml, mushafAppearanceScript, mushafLayoutScript, type WordAppearance } from './mushafHtml';
 import { WordToken, type WordErrorTone } from './WordToken';
@@ -24,6 +24,7 @@ export interface MushafPageProps {
   width: number;
   height: number;
   theme: ThemePalette;
+  burgundyAyahMarks?: boolean;
   blindMode: boolean;
   autoReveal: AutoRevealState;
   activeLockedWord: WordRef | null;
@@ -50,19 +51,26 @@ interface GlyphCanvasProps {
 function GlyphCanvas({ html, layout, appearance, onReady, onError }: GlyphCanvasProps) {
   const webView = useRef<WebView<Record<never, never>>>(null);
   const ready = useRef(false);
+  const lastLayout = useRef('');
+  const lastAppearance = useRef('');
   const source = useMemo(() => ({ html }), [html]);
 
   useEffect(() => {
-    if (ready.current) webView.current?.injectJavaScript(appearance);
+    if (!ready.current || appearance === lastAppearance.current) return;
+    lastAppearance.current = appearance;
+    webView.current?.injectJavaScript(appearance);
   }, [appearance]);
 
   useEffect(() => {
-    if (ready.current) webView.current?.injectJavaScript(layout);
+    if (!ready.current || layout === lastLayout.current) return;
+    lastLayout.current = layout;
+    webView.current?.injectJavaScript(layout);
   }, [layout]);
 
   return (
     <View
       pointerEvents="none"
+      collapsable={false}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={StyleSheet.absoluteFill}
@@ -77,13 +85,14 @@ function GlyphCanvas({ html, layout, appearance, onReady, onError }: GlyphCanvas
         bounces={false}
         overScrollMode="never"
         textZoom={100}
-        androidLayerType="hardware"
         onError={onError}
         onContentProcessDidTerminate={onError}
         onRenderProcessGone={onError}
         onMessage={({ nativeEvent }) => {
           if (nativeEvent.data === 'ready') {
             ready.current = true;
+            lastLayout.current = layout;
+            lastAppearance.current = appearance;
             webView.current?.injectJavaScript(layout + appearance);
           } else if (nativeEvent.data === 'painted') {
             onReady();
@@ -102,6 +111,7 @@ export const MushafPage = React.memo(function MushafPage({
   width,
   height,
   theme,
+  burgundyAyahMarks = true,
   blindMode,
   autoReveal,
   activeLockedWord,
@@ -148,6 +158,18 @@ export const MushafPage = React.memo(function MushafPage({
   )) : null, [font, pageData]);
   const layout = useMemo(() => mushafLayoutScript(geometry), [geometry]);
 
+  const activeBlockedWords = useMemo(() => {
+    if (!isCurrent || !blockedWordIds) return null;
+    let hit: Record<string, true> | null = null;
+    for (const { token } of words) {
+      if (blockedWordIds[token.id]) {
+        hit ??= {};
+        hit[token.id] = true;
+      }
+    }
+    return hit;
+  }, [blockedWordIds, isCurrent, words]);
+
   const appearances: WordAppearance[] = useMemo(() => words.map(({ token }) => {
     const visible = token.isMarkerOnly || isWordVisibleInMask({
       pageWordIndex: token.pageWordIndex,
@@ -158,7 +180,7 @@ export const MushafPage = React.memo(function MushafPage({
       micRevealedWordCount,
       manuallyRevealedIds: manuallyRevealedWords,
     });
-    const isBlockedSpot = Boolean(isCurrent && blockedWordIds?.[token.id]);
+    const isBlockedSpot = Boolean(activeBlockedWords?.[token.id]);
     let error = visible || isBlockedSpot ? (wordErrors[token.id] ?? null) : null;
     if ((visible || isBlockedSpot) && error !== 'confirmed' && token.wordEnd !== undefined) {
       for (let word = token.word + 1; word <= token.wordEnd; word++) {
@@ -176,21 +198,21 @@ export const MushafPage = React.memo(function MushafPage({
       error,
       bookmarked: Boolean(bookmarkedWords[token.id]),
     };
-  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, blockedWordIds, isCurrent, activeLockedWord, bookmarkedWords]);
+  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, bookmarkedWords]);
+
+  const appearanceScript = useMemo(
+    () => mushafAppearanceScript(theme, appearances, { burgundyAyahMarks }),
+    [theme, appearances, burgundyAyahMarks]
+  );
 
   return (
-    <View
-      style={{ width, height, direction: 'ltr' }}
-      aria-hidden={!isCurrent}
-      accessibilityElementsHidden={!isCurrent}
-      importantForAccessibility={isCurrent ? 'auto' : 'no-hide-descendants'}
-    >
+    <View collapsable={false} style={{ width, height, direction: 'ltr' }}>
       {html && !failed && (
         <GlyphCanvas
           key={attempt}
           html={html}
           layout={layout}
-          appearance={mushafAppearanceScript(theme, appearances)}
+          appearance={appearanceScript}
           onReady={() => {
             setRendered(true);
             onPaint(true);
@@ -203,7 +225,14 @@ export const MushafPage = React.memo(function MushafPage({
       )}
 
       {rendered && !failed ? (
-        <>
+        <View
+          collapsable={false}
+          pointerEvents={isCurrent ? 'box-none' : 'none'}
+          aria-hidden={!isCurrent}
+          accessibilityElementsHidden={!isCurrent}
+          importantForAccessibility={isCurrent ? 'auto' : 'no-hide-descendants'}
+          style={StyleSheet.absoluteFill}
+        >
           {pageData.lines.map((line, row) => {
             if (line.type === 'text') return null;
             const isTitle = line.type === 'surah-header';
@@ -246,12 +275,14 @@ export const MushafPage = React.memo(function MushafPage({
               />
             );
           })}
-        </>
+        </View>
       ) : (
         <View style={styles.status}>
           {failed ? (
             <>
-              <Text style={{ color: theme.textPrimary }}>Couldn’t load page {pageData.page}</Text>
+              <Text style={{ color: theme.textPrimary, fontFamily: FONT_FAMILIES.uiRegular }}>
+                Couldn’t load page {pageData.page}
+              </Text>
               <Pressable
                 accessibilityRole="button"
                 style={[styles.retry, { backgroundColor: theme.accentSoft }]}
@@ -262,7 +293,9 @@ export const MushafPage = React.memo(function MushafPage({
                   setAttempt((value) => value + 1);
                 }}
               >
-                <Text style={{ color: theme.accent, fontWeight: '600' }}>Retry</Text>
+                <Text style={{ color: theme.accentText, fontFamily: FONT_FAMILIES.uiSemiBold }}>
+                  Retry
+                </Text>
               </Pressable>
             </>
           ) : <ActivityIndicator accessibilityLabel="Loading Mushaf page" color={theme.accent} />}

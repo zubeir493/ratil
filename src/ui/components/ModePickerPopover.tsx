@@ -11,7 +11,7 @@ import {
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { APP_MODE_META, APP_MODE_ORDER, type AppMode } from '@/state/appMode';
-import type { ThemePalette } from '@/ui/theme';
+import { FONT_FAMILIES, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 
 export interface ModePickerPopoverProps {
   visible: boolean;
@@ -39,6 +39,7 @@ export function ModePickerPopover({
   const insets = useSafeAreaInsets();
   if (!visible) return null;
 
+  const t = getRatilTokens(theme);
   const bottomOffset = Math.max(insets.bottom, 10) + 76;
 
   return (
@@ -51,7 +52,7 @@ export function ModePickerPopover({
       onRequestClose={onClose}
       supportedOrientations={['portrait', 'landscape']}
     >
-      <View style={styles.layer}>
+      <View style={[styles.layer, { backgroundColor: t.scrimLight }]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -107,7 +108,7 @@ export function ModePickerPopover({
                 >
                   <Icon
                     size={18}
-                    strokeWidth={1.65}
+                    strokeWidth={1.75}
                     color={selected ? theme.accent : theme.textPrimary}
                   />
                 </View>
@@ -117,7 +118,7 @@ export function ModePickerPopover({
                     <Text
                       style={[
                         styles.titleEn,
-                        { color: selected ? theme.accent : theme.textPrimary },
+                        { color: selected ? t.accentText : theme.textPrimary },
                       ]}
                     >
                       {meta.labelEn}
@@ -125,7 +126,7 @@ export function ModePickerPopover({
                     <Text
                       style={[
                         styles.titleAr,
-                        { color: selected ? theme.accent : theme.textMuted },
+                        { color: selected ? t.accentText : theme.textMuted },
                       ]}
                     >
                       · {meta.labelAr}
@@ -163,7 +164,6 @@ export function ModePickerPopover({
 const styles = StyleSheet.create({
   layer: {
     flex: 1,
-    backgroundColor: 'rgba(13, 20, 16, 0.28)',
   },
   card: {
     position: 'absolute',
@@ -173,16 +173,16 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: 10,
     gap: 4,
-    shadowColor: '#000',
+    shadowColor: '#1A1718',
     shadowOpacity: 0.14,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
     elevation: 8,
   },
   heading: {
+    fontFamily: FONT_FAMILIES.uiBold,
     fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
     paddingHorizontal: 10,
     paddingTop: 4,
     paddingBottom: 2,
@@ -214,12 +214,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   titleEn: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 14.5,
-    fontWeight: '700',
   },
   titleAr: {
+    fontFamily: FONT_FAMILIES.arabicUiSemiBold,
     fontSize: 13.5,
-    fontWeight: '600',
   },
   phaseBadge: {
     paddingHorizontal: 6,
@@ -229,10 +229,11 @@ const styles = StyleSheet.create({
     marginLeft: 2,
   },
   phaseText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 9.5,
-    fontWeight: '700',
   },
   subtitle: {
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 11.5,
   },
 });

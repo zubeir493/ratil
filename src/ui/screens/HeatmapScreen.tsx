@@ -28,9 +28,9 @@ import {
   type MutashabihatSlip,
 } from '@/hifdh/mutashabihatDetector';
 import type { PersistedWordEventType } from '@/hifdh/sessionReducer';
+import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
 import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
-import type { ThemePalette } from '@/ui/theme';
 
 interface HeatmapScreenProps {
   theme: ThemePalette;
@@ -62,6 +62,7 @@ export function HeatmapScreen({
   onJumpToMushaf,
   onDatabaseChanged,
 }: HeatmapScreenProps) {
+  const t = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [pages, setPages] = useState<PageHeatmapSummary[]>([]);
@@ -110,24 +111,28 @@ export function HeatmapScreen({
 
   const tierColors = useMemo(
     () => ({
-      mastered: { bg: theme.accentSoft, border: theme.accent, text: theme.accent },
+      mastered: {
+        bg: t.correctSoft,
+        border: t.correctBorder,
+        text: t.correctText,
+      },
       review: {
-        bg: theme.hesitationSoft,
-        border: theme.errorResolved,
-        text: theme.errorResolved,
+        bg: t.hesitationSoft,
+        border: t.hesitationBorder,
+        text: t.hesitationText,
       },
       fragile: {
-        bg: theme.errorConfirmedSoft,
-        border: theme.errorConfirmed,
-        text: theme.errorConfirmed,
+        bg: t.mistakeSoft,
+        border: t.mistakeBorder,
+        text: t.mistakeText,
       },
       unseen: {
-        bg: theme.surfaceElevated,
-        border: theme.border,
-        text: theme.textMuted,
+        bg: t.surfaceElevated,
+        border: t.hairline,
+        text: t.textMuted,
       },
     }),
-    [theme]
+    [t]
   );
 
   const handleClearEntry = useCallback(
@@ -160,17 +165,17 @@ export function HeatmapScreen({
       <View
         style={[
           styles.centered,
-          { backgroundColor: theme.background, paddingTop: insets.top },
+          { backgroundColor: t.surfaceChrome, paddingTop: insets.top },
         ]}
       >
-        <ActivityIndicator color={theme.accent} />
+        <ActivityIndicator color={t.brandPrimary} />
       </View>
     );
   }
 
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: theme.background }]}
+      style={[styles.root, { backgroundColor: t.surfaceChrome }]}
       contentContainerStyle={[
         styles.content,
         {
@@ -181,10 +186,10 @@ export function HeatmapScreen({
     >
       {!embedded && (
         <View>
-          <Text style={[styles.title, { color: theme.textPrimary }]}>
-            Stability Heatmap & Mistakes
+          <Text style={[styles.title, { color: t.mushafInk }]}>
+            Stability Heatmap &amp; Mistakes
           </Text>
-          <Text style={[styles.subtitle, { color: theme.textMuted }]}>
+          <Text style={[styles.subtitle, { color: t.textMuted }]}>
             604-page memorization health across all 30 Juz
           </Text>
         </View>
@@ -202,7 +207,7 @@ export function HeatmapScreen({
                 },
               ]}
             />
-            <Text style={[styles.legendLabel, { color: theme.textMuted }]}>
+            <Text style={[styles.legendLabel, { color: t.textMuted }]}>
               {tier[0]!.toUpperCase() + tier.slice(1)}
             </Text>
           </View>
@@ -229,25 +234,25 @@ export function HeatmapScreen({
               style={[
                 styles.juzPill,
                 {
-                  backgroundColor: selected ? theme.accent : theme.surface,
+                  backgroundColor: selected ? t.brandPrimary : t.mushafPaper,
                   borderColor: selected
-                    ? theme.accent
+                    ? t.brandPrimary
                     : hasFragile
-                      ? theme.errorConfirmed
-                      : theme.border,
+                      ? t.mistake
+                      : t.hairline,
                 },
               ]}
             >
               <Text
                 style={[
                   styles.juzPillText,
-                  { color: selected ? theme.onAccent : theme.textPrimary },
+                  { color: selected ? t.onBrand : t.mushafInk },
                 ]}
               >
                 Juz {juz}
               </Text>
               {hasDue && !selected && (
-                <View style={[styles.dueMini, { backgroundColor: theme.errorResolved }]} />
+                <View style={[styles.dueMini, { backgroundColor: t.hesitation }]} />
               )}
             </Pressable>
           );
@@ -257,16 +262,16 @@ export function HeatmapScreen({
       <View
         style={[
           styles.gridCard,
-          { backgroundColor: theme.surface, borderColor: theme.border },
+          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
         ]}
       >
         <View style={styles.gridHeader}>
-          <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+          <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
             Juz {selectedJuz} Pages
           </Text>
           {selectedPage !== null && (
             <Pressable onPress={() => setSelectedPage(null)}>
-              <Text style={[styles.clearPageFilter, { color: theme.accent }]}>
+              <Text style={[styles.clearPageFilter, { color: t.accentText }]}>
                 Show all pages
               </Text>
             </Pressable>
@@ -286,7 +291,7 @@ export function HeatmapScreen({
                   styles.pageTile,
                   {
                     backgroundColor: palette.bg,
-                    borderColor: isSelected ? theme.textPrimary : palette.border,
+                    borderColor: isSelected ? t.mushafInk : palette.border,
                     borderWidth: isSelected ? 2 : 1,
                   },
                 ]}
@@ -296,7 +301,7 @@ export function HeatmapScreen({
                 </Text>
                 {item.isDue && (
                   <View
-                    style={[styles.dueCornerDot, { backgroundColor: theme.errorConfirmed }]}
+                    style={[styles.dueCornerDot, { backgroundColor: t.mistake }]}
                   />
                 )}
               </Pressable>
@@ -305,14 +310,14 @@ export function HeatmapScreen({
         </View>
 
         {inspectedPage && (
-          <View style={[styles.inspectBar, { borderTopColor: theme.border }]}>
+          <View style={[styles.inspectBar, { borderTopColor: t.hairline }]}>
             <View style={styles.fill}>
-              <Text style={[styles.inspectTitle, { color: theme.textPrimary }]}>
+              <Text style={[styles.inspectTitle, { color: t.mushafInk }]}>
                 Page {inspectedPage.page} ·{' '}
                 {getSurahMeta(inspectedPage.surah)?.nameSimple ?? 'Mushaf'} · Stability{' '}
                 {inspectedPage.stabilityScore}%
               </Text>
-              <Text style={[styles.inspectMeta, { color: theme.textMuted }]}>
+              <Text style={[styles.inspectMeta, { color: t.textMuted }]}>
                 {inspectedPage.confirmedCount} errors · {inspectedPage.resolvedCount}{' '}
                 self-corrections · {inspectedPage.hesitationCount} hesitations
               </Text>
@@ -325,9 +330,9 @@ export function HeatmapScreen({
                   blindMode: true,
                 })
               }
-              style={[styles.drillBtn, { backgroundColor: theme.accent }]}
+              style={[styles.drillBtn, { backgroundColor: t.brandPrimary }]}
             >
-              <Text style={[styles.drillBtnText, { color: theme.onAccent }]}>
+              <Text style={[styles.drillBtnText, { color: t.onBrand }]}>
                 Drill Page
               </Text>
             </Pressable>
@@ -336,8 +341,8 @@ export function HeatmapScreen({
       </View>
 
       <View style={styles.logSection}>
-        <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-          Mistake & Mutashabihat Log {selectedPage ? `(Page ${selectedPage})` : ''}
+        <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
+          Mistake &amp; Mutashabihat Log {selectedPage ? `(Page ${selectedPage})` : ''}
         </Text>
         <ScrollView
           horizontal
@@ -353,15 +358,15 @@ export function HeatmapScreen({
                 style={[
                   styles.filterChip,
                   {
-                    backgroundColor: active ? theme.accentSoft : theme.surface,
-                    borderColor: active ? theme.accent : theme.border,
+                    backgroundColor: active ? t.roseVeil : t.mushafPaper,
+                    borderColor: active ? t.brandPrimary : t.hairline,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.filterLabel,
-                    { color: active ? theme.accent : theme.textMuted },
+                    { color: active ? t.accentText : t.textMuted },
                   ]}
                 >
                   {flt.label}
@@ -375,10 +380,10 @@ export function HeatmapScreen({
           <View
             style={[
               styles.emptyCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
+              { backgroundColor: t.mushafPaper, borderColor: t.hairline },
             ]}
           >
-            <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+            <Text style={[styles.emptyText, { color: t.textMuted }]}>
               No matching events recorded yet. Complete a recitation session or double-tap any word on the Mushaf to flag spots for review.
             </Text>
           </View>
@@ -392,19 +397,19 @@ export function HeatmapScreen({
               });
               const accentColor =
                 entry.eventType === 'confirmed'
-                  ? theme.errorConfirmed
+                  ? t.mistakeText
                   : entry.eventType === 'mutashabihat' ||
                       entry.eventType === 'resolved'
-                    ? theme.errorResolved
+                    ? t.hesitationText
                     : entry.eventType === 'hesitation'
-                      ? theme.accentGold
-                      : theme.manualMark;
+                      ? t.brandGoldText
+                      : t.accentText;
               return (
                 <View
                   key={entry.id}
                   style={[
                     styles.logCard,
-                    { backgroundColor: theme.surface, borderColor: theme.border },
+                    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
                   ]}
                 >
                   <View style={styles.logTop}>
@@ -421,7 +426,7 @@ export function HeatmapScreen({
                                 : entry.errorClass ?? 'Confirmed Mistake'}
                         {entry.occurrences > 1 ? ` · ×${entry.occurrences}` : ''}
                       </Text>
-                      <Text style={[styles.logCoord, { color: theme.textMuted }]}>
+                      <Text style={[styles.logCoord, { color: t.textMuted }]}>
                         {wordLookup?.surahName ?? `Surah ${entry.surah}`} {entry.ayah}:
                         {entry.word} · Page {entry.pageNumber}
                       </Text>
@@ -432,7 +437,7 @@ export function HeatmapScreen({
                           styles.arabicWord,
                           {
                             fontFamily: BUNDLED_FONTS.UthmanicHafs,
-                            color: theme.textPrimary,
+                            color: t.mushafInk,
                           },
                         ]}
                       >
@@ -447,15 +452,15 @@ export function HeatmapScreen({
                         onPress={() => handleOpenMutashabihatLog(entry)}
                         style={[
                           styles.logBtn,
-                          { backgroundColor: theme.hesitationSoft },
+                          { backgroundColor: t.hesitationSoft },
                         ]}
                       >
                         <ArrowRightLeft
                           size={13}
-                          strokeWidth={1.65}
-                          color={theme.errorResolved}
+                          strokeWidth={1.75}
+                          color={t.hesitationText}
                         />
-                        <Text style={[styles.logBtnText, { color: theme.errorResolved }]}>
+                        <Text style={[styles.logBtnText, { color: t.hesitationText }]}>
                           Compare Sibling
                         </Text>
                       </Pressable>
@@ -468,20 +473,20 @@ export function HeatmapScreen({
                           blindMode: true,
                         })
                       }
-                      style={[styles.logBtn, { backgroundColor: theme.accentSoft }]}
+                      style={[styles.logBtn, { backgroundColor: t.roseVeil }]}
                     >
-                      <ExternalLink size={13} strokeWidth={1.65} color={theme.accent} />
-                      <Text style={[styles.logBtnText, { color: theme.accent }]}>
+                      <ExternalLink size={13} strokeWidth={1.75} color={t.accentText} />
+                      <Text style={[styles.logBtnText, { color: t.accentText }]}>
                         Drill This Passage
                       </Text>
                     </Pressable>
                     <Pressable
                       onPress={() => void handleClearEntry(entry)}
                       hitSlop={8}
-                      style={[styles.logBtn, { backgroundColor: theme.surfaceElevated }]}
+                      style={[styles.logBtn, { backgroundColor: t.surfaceElevated }]}
                     >
-                      <RotateCcw size={13} strokeWidth={1.5} color={theme.textMuted} />
-                      <Text style={[styles.logBtnText, { color: theme.textMuted }]}>
+                      <RotateCcw size={13} strokeWidth={1.6} color={t.textMuted} />
+                      <Text style={[styles.logBtnText, { color: t.textMuted }]}>
                         Clear
                       </Text>
                     </Pressable>
@@ -511,12 +516,12 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 16, gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
-  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
-  subtitle: { fontSize: 13, marginTop: 2 },
+  title: { fontFamily: FONT_FAMILIES.displayMedium, fontSize: 25, lineHeight: 29, letterSpacing: -0.4 },
+  subtitle: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 13, marginTop: 2 },
   legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendDot: { width: 11, height: 11, borderRadius: 4, borderWidth: 1 },
-  legendLabel: { fontSize: 11, fontWeight: '600' },
+  legendLabel: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 11 },
   juzStrip: { gap: 8, paddingVertical: 2 },
   juzPill: {
     flexDirection: 'row',
@@ -524,26 +529,34 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     borderWidth: 1,
   },
-  juzPillText: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  juzPillText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
   dueMini: { width: 6, height: 6, borderRadius: 3 },
-  gridCard: { borderWidth: 1, borderRadius: 18, padding: 14, gap: 12 },
+  gridCard: { borderWidth: 1, borderRadius: RADII.card, padding: 14, gap: 12 },
   gridHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
-  clearPageFilter: { fontSize: 12, fontWeight: '600' },
+  sectionTitle: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 15 },
+  clearPageFilter: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
   pageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   pageTile: {
     width: '18%',
     minWidth: 48,
     height: 40,
-    borderRadius: 10,
+    borderRadius: RADII.segmented,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
-  pageTileNum: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  pageTileNum: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
   dueCornerDot: {
     position: 'absolute',
     top: 4,
@@ -556,30 +569,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 1,
     paddingTop: 10,
   },
   fill: { flex: 1, gap: 2 },
-  inspectTitle: { fontSize: 13, fontWeight: '700' },
-  inspectMeta: { fontSize: 11 },
-  drillBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
-  drillBtnText: { fontSize: 12, fontWeight: '700' },
+  inspectTitle: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 13 },
+  inspectMeta: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 11 },
+  drillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADII.pill },
+  drillBtnText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
   logSection: { gap: 10 },
   filterRow: { gap: 8 },
   filterChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     borderWidth: 1,
   },
-  filterLabel: { fontSize: 12, fontWeight: '600' },
-  emptyCard: { borderWidth: 1, borderRadius: 16, padding: 16 },
-  emptyText: { fontSize: 12, lineHeight: 18 },
+  filterLabel: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
+  emptyCard: { borderWidth: 1, borderRadius: RADII.card, padding: 16 },
+  emptyText: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 12, lineHeight: 18 },
   logList: { gap: 10 },
-  logCard: { borderWidth: 1, borderRadius: 16, padding: 13, gap: 10 },
+  logCard: { borderWidth: 1, borderRadius: RADII.card, padding: 13, gap: 10 },
   logTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logTag: { fontSize: 12, fontWeight: '700' },
-  logCoord: { fontSize: 11, fontVariant: ['tabular-nums'] },
+  logTag: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
+  logCoord: {
+    fontFamily: FONT_FAMILIES.monoRegular,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
   arabicWord: { fontSize: 22, lineHeight: 32 },
   logActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   logBtn: {
@@ -588,7 +605,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 9,
+    borderRadius: RADII.pill,
   },
-  logBtnText: { fontSize: 12, fontWeight: '600' },
+  logBtnText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
 });

@@ -16,7 +16,7 @@ import {
   searchQuranAyahs,
   type QuranSearchResult,
 } from '@/state/quranSearch';
-import type { ThemePalette } from '@/ui/theme';
+import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { ReaderSheet } from './ReaderSheet';
 
 export interface SearchSheetProps {
@@ -108,6 +108,7 @@ export function SearchSheet({
   };
 
   const voiceBusy = startingVoice || isPreparingModel;
+  const t = getRatilTokens(theme);
 
   return (
     <ReaderSheet visible={visible} title="Search Qur'an" theme={theme} onClose={handleClose} large>
@@ -118,7 +119,7 @@ export function SearchSheet({
             { backgroundColor: theme.background, borderColor: theme.border },
           ]}
         >
-          <Search size={18} strokeWidth={1.65} color={theme.textMuted} />
+          <Search size={18} strokeWidth={1.75} color={theme.textMuted} />
           <TextInput
             accessibilityLabel="Search Arabic ayahs, surah, or ayah reference"
             value={query}
@@ -144,7 +145,7 @@ export function SearchSheet({
               onPress={() => setQuery('')}
               hitSlop={8}
             >
-              <X size={16} strokeWidth={1.7} color={theme.textMuted} />
+              <X size={16} strokeWidth={1.75} color={theme.textMuted} />
             </Pressable>
           )}
         </View>
@@ -169,7 +170,7 @@ export function SearchSheet({
           ) : isVoiceSearching ? (
             <Square size={15} fill={theme.accent} color={theme.accent} />
           ) : (
-            <Mic size={19} strokeWidth={1.7} color={theme.onAccent} />
+            <Mic size={19} strokeWidth={1.75} color={theme.onAccent} />
           )}
         </Pressable>
       </View>
@@ -187,7 +188,7 @@ export function SearchSheet({
           <Text
             style={[
               styles.voiceBannerText,
-              { color: voiceError ? theme.errorConfirmed : theme.accent },
+              { color: voiceError ? theme.errorConfirmed : t.accentText },
             ]}
           >
             {voiceError ?? 'Listening · Recite any ayah to find it offline'}
@@ -210,10 +211,10 @@ export function SearchSheet({
                 onPress={() => setQuery(ref)}
                 style={[
                   styles.quickChip,
-                  { backgroundColor: theme.background, borderColor: theme.border },
+                  { backgroundColor: t.roseVeil, borderColor: t.roseVeilBorder },
                 ]}
               >
-                <Text style={[styles.quickChipText, { color: theme.accent }]}>{ref}</Text>
+                <Text style={[styles.quickChipText, { color: t.accentText }]}>{ref}</Text>
               </Pressable>
             ))}
           </View>
@@ -243,13 +244,13 @@ export function SearchSheet({
               ]}
             >
               <View style={styles.resultTop}>
-                <Text style={[styles.resultMeta, { color: theme.accent }]}>
+                <Text style={[styles.resultMeta, { color: t.accentText }]}>
                   {item.surahNameSimple} · {item.surah}:{item.ayah}
                 </Text>
                 <View style={styles.resultBadges}>
                   {item.matchedBy === 'voice' && item.confidence !== undefined && (
                     <View style={[styles.badge, { backgroundColor: theme.accentSoft }]}>
-                      <Text style={[styles.badgeText, { color: theme.accent }]}>
+                      <Text style={[styles.badgeText, { color: t.accentText }]}>
                         {Math.round(item.confidence * 100)}%
                       </Text>
                     </View>
@@ -294,13 +295,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     borderWidth: 1,
     borderRadius: 14,
   },
   input: {
     flex: 1,
     minHeight: 46,
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 15,
   },
   micButton: {
@@ -318,20 +320,22 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   voiceBannerText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12.5,
   },
   emptyState: {
     paddingVertical: 16,
     gap: 10,
   },
   hintTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILIES.displayMedium,
+    fontSize: 18,
+    letterSpacing: -0.2,
   },
   hintBody: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
   },
   quickRow: {
     flexDirection: 'row',
@@ -340,14 +344,14 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   quickChip: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 10,
+    borderRadius: RADII.pill,
     borderWidth: 1,
   },
   quickChipText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 12.5,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   list: {
@@ -356,6 +360,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     paddingVertical: 20,
+    fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 13,
     textAlign: 'center',
   },
@@ -372,8 +377,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   resultMeta: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12.5,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   resultBadges: {
@@ -382,13 +387,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   badge: {
-    borderRadius: 8,
+    borderRadius: RADII.chip,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   badgeText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 11,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   arabicAyah: {

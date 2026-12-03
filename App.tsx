@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { loadBundledMushafFonts } from '@/data/QcfFontManager';
+import { RatilOpeningScreen } from '@/components/ui/RatilOpeningScreen';
+import { DEFAULT_THEME, FONT_FAMILIES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
 import { Phase1DebugScreen } from '@/ui/screens/Phase1DebugScreen';
-import { DEFAULT_THEME } from '@/ui/theme';
 
 export default function App() {
   return (
@@ -17,8 +18,10 @@ export default function App() {
 
 function ReaderApp() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const handleSplashComplete = useCallback(() => setSplashDone(true), []);
 
   useEffect(() => {
     let active = true;
@@ -37,18 +40,6 @@ function ReaderApp() {
     };
   }, []);
 
-  if (!fontsLoaded) {
-    return (
-      <View style={[styles.splash, { backgroundColor: DEFAULT_THEME.background }]}>
-        <ActivityIndicator color={DEFAULT_THEME.accent} size="large" />
-        <Text style={[styles.splashText, { color: DEFAULT_THEME.textMuted }]}>
-          Opening the Mushaf…
-        </Text>
-        <StatusBar style="dark" />
-      </View>
-    );
-  }
-
   if (showDiagnostics) {
     return (
       <View style={[styles.root, { backgroundColor: DEFAULT_THEME.background }]}>
@@ -63,41 +54,42 @@ function ReaderApp() {
             },
           ]}
         >
-          <Text style={[styles.backText, { color: DEFAULT_THEME.accent }]}>
+          <Text style={[styles.backText, { color: DEFAULT_THEME.accentText }]}>
             ← Back to Mushaf Reader
           </Text>
         </Pressable>
-        <StatusBar style="light" />
+        <StatusBar style={DEFAULT_THEME.tokens.isDark ? 'light' : 'dark'} />
       </View>
     );
   }
 
   return (
-    <>
-      {fontError ? (
-        <View style={[styles.fontWarn, { backgroundColor: DEFAULT_THEME.surface }]}>
-          <Text style={{ color: DEFAULT_THEME.errorResolved, fontSize: 11 }}>
-            Font fallback active: {fontError}
-          </Text>
-        </View>
+    <View style={[styles.root, { backgroundColor: DEFAULT_THEME.background }]}>
+      {fontsLoaded ? (
+        <>
+          {fontError ? (
+            <View style={[styles.fontWarn, { backgroundColor: DEFAULT_THEME.surface }]}>
+              <Text style={{ color: DEFAULT_THEME.errorResolved, fontSize: 11, fontFamily: FONT_FAMILIES.uiMedium }}>
+                Font fallback active: {fontError}
+              </Text>
+            </View>
+          ) : null}
+          <MushafScreen onOpenPhase1Diagnostics={() => setShowDiagnostics(true)} />
+        </>
       ) : null}
-      <MushafScreen onOpenPhase1Diagnostics={() => setShowDiagnostics(true)} />
-    </>
+      {!splashDone ? (
+        <>
+          <RatilOpeningScreen readyToExit={fontsLoaded} onComplete={handleSplashComplete} />
+          <StatusBar style="light" />
+        </>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  splash: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  splashText: {
-    fontSize: 13,
   },
   backButton: {
     position: 'absolute',
@@ -109,8 +101,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   backText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12,
-    fontWeight: '700',
   },
   fontWarn: {
     paddingHorizontal: 12,

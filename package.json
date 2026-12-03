@@ -13,6 +13,11 @@
     "postinstall": "patch-package"
   },
   "dependencies": {
+    "@expo-google-fonts/amiri": "^0.4.1",
+    "@expo-google-fonts/ibm-plex-sans-arabic": "^0.4.2",
+    "@expo-google-fonts/jetbrains-mono": "^0.4.1",
+    "@expo-google-fonts/newsreader": "^0.4.1",
+    "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@expo/vector-icons": "^15.1.1",
     "@siteed/audio-studio": "^3.2.2",
     "@tilawa/core": "^2.0.1",
@@ -31,9 +36,11 @@
     "onnxruntime-react-native": "^1.24.3",
     "react": "19.3.0",
     "react-native": "0.88.1",
+    "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-svg": "15.16.0",
     "react-native-webview": "14.0.1",
+    "react-native-worklets": "0.13.0",
     "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {

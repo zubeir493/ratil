@@ -1282,7 +1282,7 @@ index a7a919a..bc98b9e 100644
  export interface Tracker {
      push(evidence: PhonemeEvidence): EngineEvent[];
 diff --git a/node_modules/@tilawa/core/dist/engine/tracker.js b/node_modules/@tilawa/core/dist/engine/tracker.js
-index 6dd0f6d..dd083e3 100644
+index 6dd0f6d..8f48f27 100644
 --- a/node_modules/@tilawa/core/dist/engine/tracker.js
 +++ b/node_modules/@tilawa/core/dist/engine/tracker.js
 @@ -1,5 +1,5 @@
@@ -1360,13 +1360,14 @@ index 6dd0f6d..dd083e3 100644
  export function createTracker(index, options = {}) {
      const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
      const maxCandidates = options.maxCandidates ?? 64;
-@@ -181,16 +242,141 @@ export function createTracker(index, options = {}) {
+@@ -181,16 +242,145 @@ export function createTracker(index, options = {}) {
      const priorRange = options.priorRange;
      const jumpPhonemes = options.jumpPhonemes ?? 8;
      const memorization = options.mode === "memorization";
 -    const wordStarts = new Set(index.words.map((w) => w.start));
 +    const lockSurah = Boolean(options.lockSurah);
 +    const allowLoopRanges = Boolean(options.allowLoopRanges && options.pageRanges?.length);
++    const strictPageRanges = Boolean(options.strictPageRanges && options.pageRanges?.length);
 +    const maxAyahJump = typeof options.maxAyahJump === "number" && options.maxAyahJump >= 0 ? options.maxAyahJump : null;
 +    const backwardAyahWindow = maxAyahJump !== null ? Math.max(maxAyahJump + 4, 18) : null;
 +    let lockedSurah = null;
@@ -1396,7 +1397,7 @@ index 6dd0f6d..dd083e3 100644
 +        return hi > lo ? { lo, hi } : sb;
 +    };
 +    const initialPageBounds = (() => {
-+        if (maxAyahJump === null || !options.pageRanges?.length)
++        if (strictPageRanges || (maxAyahJump === null || !options.pageRanges?.length))
 +            return null;
 +        const padBack = Math.max(2, Math.floor(maxAyahJump / 2));
 +        let lo = Infinity;
@@ -1413,7 +1414,7 @@ index 6dd0f6d..dd083e3 100644
 +        return hi > lo ? { lo, hi } : null;
 +    })();
 +    const targetLoopBounds = (() => {
-+        if (!allowLoopRanges || !options.pageRanges?.length)
++        if ((!allowLoopRanges && !strictPageRanges) || !options.pageRanges?.length)
 +            return null;
 +        let lo = Infinity;
 +        let hi = -1;
@@ -1430,14 +1431,17 @@ index 6dd0f6d..dd083e3 100644
 +    })();
 +    const isAllowedSurahMatch = (m) => {
 +        const first = index.words[firstWord(m)];
-+        if (allowLoopRanges) {
++        if (strictPageRanges || allowLoopRanges) {
 +            if (!inPageRanges(first.surah, first.ayah))
 +                return false;
 +            if (!everLocked)
 +                return true;
 +            const anchorWord = (holding ?? last)?.observed?.[0]?.word;
 +            if (anchorWord && first.surah === anchorWord.surah && maxAyahJump !== null) {
-+                if (first.ayah - anchorWord.ayah > maxAyahJump)
++                const delta = first.ayah - anchorWord.ayah;
++                if (!allowLoopRanges && backwardAyahWindow !== null && delta < -backwardAyahWindow)
++                    return false;
++                if (delta > maxAyahJump)
 +                    return false;
 +            }
 +            return true;
@@ -1508,7 +1512,7 @@ index 6dd0f6d..dd083e3 100644
      /** `ref-v3`: `|` is timing. It is split out of the phonemes and merged into blank in posterior rows. */
      const boundaryToken = index.boundary;
      const boundaryId = boundaryToken ? tokenIds.get(boundaryToken) : undefined;
-@@ -262,9 +448,14 @@ export function createTracker(index, options = {}) {
+@@ -262,9 +452,14 @@ export function createTracker(index, options = {}) {
      /** The local search's cost for each of the last `CONFIRM` phonemes. */
      const stepCosts = [];
      const phraseList = options.phrases ? [
@@ -1525,7 +1529,7 @@ index 6dd0f6d..dd083e3 100644
      /** The latest phonemes, with the local search's cost for each and its state before each, for phrase detection. */
      let heard = "";
      let heardCost = [];
-@@ -320,30 +511,36 @@ export function createTracker(index, options = {}) {
+@@ -320,30 +515,36 @@ export function createTracker(index, options = {}) {
              throw new EvidenceError(`Only ${listed} of ${e.phonemes.length} decoded phonemes appear in their frames' top-k; posterior ids don't follow the inventory order`);
          }
      };
@@ -1568,7 +1572,7 @@ index 6dd0f6d..dd083e3 100644
          // Learner insertions and deletions shift the diagonal, so nearby diagonals vote for one location.
          const slack = Math.max(4, Math.ceil(query.length * 0.25));
          // Bins are centred on vote peaks with a fixed width: chaining nearby diagonals lets common grams join one bin
-@@ -381,8 +578,8 @@ export function createTracker(index, options = {}) {
+@@ -381,8 +582,8 @@ export function createTracker(index, options = {}) {
          }
          const byStart = new Map();
          for (const bin of bins) {
@@ -1579,13 +1583,13 @@ index 6dd0f6d..dd083e3 100644
              const a = alignSubstring(index.phonemes, lo, hi, query, isWordStart, { conf: queryConf });
              if (!a || a.per > maxPer)
                  continue;
-@@ -395,12 +592,25 @@ export function createTracker(index, options = {}) {
+@@ -395,12 +596,25 @@ export function createTracker(index, options = {}) {
      };
      /** Matches for the evidence, plus matches for what follows a leading basmala, which the index only holds as 1:1. */
      const locate = () => {
 -        const plain = fuzzyMatches(observed, observedConf);
 +        let searchBounds = null;
-+        if (allowLoopRanges && targetLoopBounds) {
++        if ((strictPageRanges || allowLoopRanges) && targetLoopBounds) {
 +            searchBounds = targetLoopBounds;
 +        }
 +        else if (!everLocked) {
@@ -1607,7 +1611,7 @@ index 6dd0f6d..dd083e3 100644
              // Basmala then 1:2 is just 1:1–1:2, which the plain search already found.
              .filter((m) => m.offset !== fatihaAyah2)
              .map((m) => ({
-@@ -470,6 +680,11 @@ export function createTracker(index, options = {}) {
+@@ -470,6 +684,11 @@ export function createTracker(index, options = {}) {
          if (fatihaNext && first.surah === 1 && first.word === 1 && first.ayah <= 2 && lastWord(m) >= fatihaRabbi)
              return FATIHA_BONUS;
          let bonus = openingBonus;
@@ -1619,7 +1623,7 @@ index 6dd0f6d..dd083e3 100644
          if (priorRange) {
              const inside = priorRange.ranges.some(({ from, to }) => {
                  for (let i = firstWord(m); i <= lastWord(m); i++) {
-@@ -787,6 +1002,23 @@ export function createTracker(index, options = {}) {
+@@ -787,6 +1006,23 @@ export function createTracker(index, options = {}) {
          for (const phrase of phraseList) {
              const n = phrase.p.length;
              const lo = Math.max(0, heard.length - Math.ceil(n * 1.6) - 4);
@@ -1643,7 +1647,21 @@ index 6dd0f6d..dd083e3 100644
              const a = alignSubstring(heard, lo, heard.length, phrase.p, () => true);
              if (!a || a.end < heard.length - 1 || a.cost / UNIT / n > PHRASE_MAX_COST)
                  continue;
-@@ -866,7 +1098,19 @@ export function createTracker(index, options = {}) {
+@@ -843,7 +1079,12 @@ export function createTracker(index, options = {}) {
+                 const conf = [...observedConf.slice(0, at), ...observedConf.slice(-n)];
+                 // Quran text can itself contain a near-repeat (من أجر إن أجري). Removing it would manufacture evidence
+                 // for a different passage. Keep the whole phrase whenever it fits the reference at least as well.
+-                const cost = (text, confidence) => Math.min(...fuzzyMatches(text, confidence).map((m) => m.cost));
++                const repeatBounds = strictPageRanges && targetLoopBounds
++                    ? targetLoopBounds
++                    : lockSurah && !reachedSurahEnd && !surahEndUnlock && lockedBounds
++                        ? lockedBounds
++                        : null;
++                const cost = (text, confidence) => Math.min(...fuzzyMatches(text, confidence, repeatBounds).map((m) => m.cost));
+                 if (cost(observed, observedConf) <= cost(collapsed, conf))
+                     continue;
+                 observed = collapsed;
+@@ -866,7 +1107,19 @@ export function createTracker(index, options = {}) {
          observedFrames.length = keep;
      };
      const startLocal = (m) => {
@@ -1664,7 +1682,33 @@ index 6dd0f6d..dd083e3 100644
          weak = false;
          pending = null;
          reacquiring = false;
-@@ -1249,23 +1493,32 @@ export function createTracker(index, options = {}) {
+@@ -1131,7 +1384,24 @@ export function createTracker(index, options = {}) {
+                 twin.buf = twin.buf.slice(-96);
+         }
+         const span = twin.span;
+-        const candidates = span.starts.map((st) => {
++        const filteredStarts = span.starts.filter((st) => {
++            const w = index.words[spoken(st)];
++            if (!w)
++                return false;
++            if (strictPageRanges && !inPageRanges(w.surah, w.ayah))
++                return false;
++            if (lockSurah && lockedSurah !== null && !surahEndUnlock && w.surah !== lockedSurah)
++                return false;
++            return true;
++        });
++        if (filteredStarts.length <= 1) {
++            twinSettled.add(spanId(span));
++            twin = null;
++            if (outside)
++                arm = false;
++            return null;
++        }
++        const candidates = filteredStarts.map((st) => {
+             const w = spoken(st + span.length);
+             const word = index.words[w];
+             return { id: st, phonemes: word ? index.phonemes.slice(word.start, word.end) : "" };
+@@ -1249,23 +1519,32 @@ export function createTracker(index, options = {}) {
              }
          }
          if (a.lock) {
@@ -1713,7 +1757,7 @@ index 6dd0f6d..dd083e3 100644
              }
          }
          // Between surahs the last position stays on screen, unless nothing locks for a while.
-@@ -1316,9 +1569,10 @@ export function createTracker(index, options = {}) {
+@@ -1316,9 +1595,10 @@ export function createTracker(index, options = {}) {
                  const cost = heardCost.slice(from).reduce((a, b) => a + b, 0) / heardPhrase.length;
                  if (cost >= PHRASE_LOCAL_COST) {
                      // Not Quran text where we are: rewind the local search to before the phrase, as if it was never heard.
@@ -1726,7 +1770,7 @@ index 6dd0f6d..dd083e3 100644
                          if (memorization)
                              steady = last.expected;
                          local = null;
-@@ -1342,6 +1596,11 @@ export function createTracker(index, options = {}) {
+@@ -1342,6 +1622,11 @@ export function createTracker(index, options = {}) {
                  }
              }
              const pos = local.position();
@@ -1738,7 +1782,7 @@ index 6dd0f6d..dd083e3 100644
              const relocated = considerTwin(ph.p, pos);
              if (relocated) {
                  events.push(relocated);
-@@ -1364,7 +1623,7 @@ export function createTracker(index, options = {}) {
+@@ -1364,7 +1649,7 @@ export function createTracker(index, options = {}) {
                  const a = assessOutsidePhrases();
                  if (options.trace)
                      shortlist = a.trace(null).shortlist;
@@ -1784,10 +1828,10 @@ index 7c0f02e..86c04ba 100644
          if (multi && wantHeads) {
              const h = heads.take(until - emitted);
 diff --git a/node_modules/@tilawa/core/dist/runtime/session.d.ts b/node_modules/@tilawa/core/dist/runtime/session.d.ts
-index 6a3383e..7f32dca 100644
+index 6a3383e..f5e864b 100644
 --- a/node_modules/@tilawa/core/dist/runtime/session.d.ts
 +++ b/node_modules/@tilawa/core/dist/runtime/session.d.ts
-@@ -13,6 +13,15 @@ export interface SessionPolicy {
+@@ -13,6 +13,23 @@ export interface SessionPolicy {
       * how the caller chunks audio or evidence. Default: one CTC frame (40 ms), so a cell is passed on as soon as it is decoded.
       */
      evidenceMs?: number;
@@ -1795,6 +1839,14 @@ index 6a3383e..7f32dca 100644
 +    acquireMs?: number;
 +    maxAyahJump?: number;
 +    allowLoopRanges?: boolean;
++    strictPageRanges?: boolean;
++    priorRange?: {
++        ranges: ReadonlyArray<{
++            from: { surah: number; ayah: number };
++            to: { surah: number; ayah: number };
++        }>;
++        weight: number;
++    };
 +    pageRanges?: ReadonlyArray<{
 +        surah: number;
 +        fromAyah: number;
@@ -1804,10 +1856,10 @@ index 6a3383e..7f32dca 100644
  export interface MemorizationPassage {
      surah: number;
 diff --git a/node_modules/@tilawa/core/dist/runtime/session.js b/node_modules/@tilawa/core/dist/runtime/session.js
-index 8c29bc2..e55ae7f 100644
+index 8c29bc2..6d381b0 100644
 --- a/node_modules/@tilawa/core/dist/runtime/session.js
 +++ b/node_modules/@tilawa/core/dist/runtime/session.js
-@@ -25,11 +25,24 @@ export function createEngine(options) {
+@@ -25,11 +25,26 @@ export function createEngine(options) {
          return { from: ref(first), to: ref(last) };
      }
      function start(mode, passage, policy = {}) {
@@ -1819,6 +1871,8 @@ index 8c29bc2..e55ae7f 100644
 +            ...(policy.lockSessionSurah !== undefined ? { lockSurah: policy.lockSessionSurah } : {}),
 +            ...(policy.maxAyahJump !== undefined ? { maxAyahJump: policy.maxAyahJump } : {}),
 +            ...(policy.allowLoopRanges !== undefined ? { allowLoopRanges: policy.allowLoopRanges } : {}),
++            ...(policy.strictPageRanges !== undefined ? { strictPageRanges: policy.strictPageRanges } : {}),
++            ...(policy.priorRange !== undefined ? { priorRange: policy.priorRange } : {}),
 +            ...(policy.pageRanges?.length ? { pageRanges: policy.pageRanges } : {}),
 +        });
          const recordLegacyGaps = options.recordEvidence && !index.boundary;
@@ -1834,7 +1888,7 @@ index 8c29bc2..e55ae7f 100644
              ...(passage && { passage }),
          };
          const checker = createChecker(index, checkerOptions);
-@@ -79,7 +92,9 @@ export function createEngine(options) {
+@@ -79,7 +94,9 @@ export function createEngine(options) {
              const out = tracker.push(trackerInput(e));
              if (recordLegacyGaps)
                  noteLocks(out);
@@ -1845,7 +1899,7 @@ index 8c29bc2..e55ae7f 100644
          };
          const finish = () => {
              const out = tracker.end();
-@@ -174,18 +189,48 @@ export function createEngine(options) {
+@@ -174,18 +191,48 @@ export function createEngine(options) {
   */
  function evidenceGrid(ms) {
      let held = [];
@@ -1898,7 +1952,7 @@ index 8c29bc2..e55ae7f 100644
              if (heads.length) {
                  const h = heads.take(take);
                  if (h)
-@@ -198,11 +243,16 @@ function evidenceGrid(ms) {
+@@ -198,11 +245,16 @@ function evidenceGrid(ms) {
          add(e) {
              frameMs = e.frameMs;
              inventory = e.inventory;
@@ -1919,7 +1973,7 @@ index 8c29bc2..e55ae7f 100644
              }
              if (e.heads)
                  heads.add(e.heads);
-@@ -210,20 +260,28 @@ function evidenceGrid(ms) {
+@@ -210,20 +262,28 @@ function evidenceGrid(ms) {
          /** Complete cells; `decoded`: the first frame whose phonemes may still be coming, when the source knows it. */
          ready(decoded) {
              const out = [];
@@ -1955,10 +2009,10 @@ index 8c29bc2..e55ae7f 100644
          },
      };
 diff --git a/node_modules/@tilawa/core/dist/session.d.ts b/node_modules/@tilawa/core/dist/session.d.ts
-index 8248161..f784822 100644
+index 8248161..e77bb61 100644
 --- a/node_modules/@tilawa/core/dist/session.d.ts
 +++ b/node_modules/@tilawa/core/dist/session.d.ts
-@@ -26,6 +26,15 @@ export interface ResolvedSessionPolicy {
+@@ -26,6 +26,23 @@ export interface ResolvedSessionPolicy {
      };
      minConfidence: number;
      evidenceMs: number;
@@ -1966,6 +2020,14 @@ index 8248161..f784822 100644
 +    acquireMs?: number;
 +    maxAyahJump?: number;
 +    allowLoopRanges?: boolean;
++    strictPageRanges?: boolean;
++    priorRange?: {
++        ranges: ReadonlyArray<{
++            from: { surah: number; ayah: number };
++            to: { surah: number; ayah: number };
++        }>;
++        weight: number;
++    };
 +    pageRanges?: ReadonlyArray<{
 +        surah: number;
 +        fromAyah: number;
@@ -1975,10 +2037,10 @@ index 8248161..f784822 100644
  /** The declared passage: its first and last words, and the ayah range it was declared with. */
  export interface DeclaredPassage extends MemorizationPassage {
 diff --git a/node_modules/@tilawa/core/dist/session.js b/node_modules/@tilawa/core/dist/session.js
-index 139538f..a1a3603 100644
+index 139538f..745b747 100644
 --- a/node_modules/@tilawa/core/dist/session.js
 +++ b/node_modules/@tilawa/core/dist/session.js
-@@ -12,6 +12,11 @@ export function resolvePolicy(p = {}, frameMs) {
+@@ -12,6 +12,13 @@ export function resolvePolicy(p = {}, frameMs) {
          confirm: p.confirm ? { ...p.confirm } : { ...DEFAULTS.policy.confirm },
          minConfidence: p.minConfidence ?? DEFAULTS.policy.minConfidence,
          evidenceMs: p.evidenceMs ?? frameMs,
@@ -1986,6 +2048,8 @@ index 139538f..a1a3603 100644
 +        ...(p.acquireMs !== undefined ? { acquireMs: p.acquireMs } : {}),
 +        ...(p.maxAyahJump !== undefined ? { maxAyahJump: p.maxAyahJump } : {}),
 +        ...(p.allowLoopRanges !== undefined ? { allowLoopRanges: p.allowLoopRanges } : {}),
++        ...(p.strictPageRanges !== undefined ? { strictPageRanges: p.strictPageRanges } : {}),
++        ...(p.priorRange !== undefined ? { priorRange: p.priorRange } : {}),
 +        ...(p.pageRanges !== undefined ? { pageRanges: p.pageRanges } : {}),
      };
  }

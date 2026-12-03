@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowLeft, Flame, LayoutGrid, SlidersHorizontal, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SegmentedControl } from '@/components/ui';
+import { FONT_FAMILIES, getRatilTokens } from '@/theme/tokens';
 import { DashboardScreen } from '@/ui/screens/DashboardScreen';
 import { HeatmapScreen } from '@/ui/screens/HeatmapScreen';
 import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
@@ -52,6 +54,10 @@ export function MenuHubModal({
   }, [initialSection, visible]);
 
   const { theme } = settings;
+  const t = getRatilTokens(theme);
+
+  const headerTitle =
+    section === 'settings' ? 'Settings' : section === 'heatmap' ? 'Stability' : 'Hifdh Hub';
 
   return (
     <Modal
@@ -66,7 +72,7 @@ export function MenuHubModal({
         style={[
           styles.root,
           {
-            backgroundColor: theme.background,
+            backgroundColor: t.surfaceChrome,
             paddingLeft: insets.left,
             paddingRight: insets.right,
           },
@@ -77,8 +83,8 @@ export function MenuHubModal({
             styles.header,
             {
               paddingTop: Math.max(12, insets.top + 6),
-              borderBottomColor: theme.border,
-              backgroundColor: theme.surface,
+              borderBottomColor: t.hairline,
+              backgroundColor: t.surfaceChrome,
             },
           ]}
         >
@@ -89,15 +95,13 @@ export function MenuHubModal({
               onPress={onClose}
               style={({ pressed }) => [
                 styles.iconBtn,
-                { backgroundColor: pressed ? theme.accentSoft : theme.surfaceElevated },
+                { backgroundColor: pressed ? t.roseVeil : t.surfaceElevated },
               ]}
             >
-              <ArrowLeft size={19} strokeWidth={1.7} color={theme.textPrimary} />
+              <ArrowLeft size={19} strokeWidth={1.75} color={t.mushafInk} />
             </Pressable>
 
-            <Text style={[styles.title, { color: theme.textPrimary }]}>
-              Hifdh & Settings
-            </Text>
+            <Text style={[styles.title, { color: t.mushafInk }]}>{headerTitle}</Text>
 
             <Pressable
               accessibilityRole="button"
@@ -105,48 +109,24 @@ export function MenuHubModal({
               onPress={onClose}
               style={({ pressed }) => [
                 styles.iconBtn,
-                { backgroundColor: pressed ? theme.accentSoft : theme.surfaceElevated },
+                { backgroundColor: pressed ? t.roseVeil : t.surfaceElevated },
               ]}
             >
-              <X size={19} strokeWidth={1.7} color={theme.textPrimary} />
+              <X size={19} strokeWidth={1.75} color={t.mushafInk} />
             </Pressable>
           </View>
 
-          <View style={[styles.segments, { backgroundColor: theme.surfaceElevated }]}>
-            {SECTIONS.map(({ id, label, Icon }) => {
-              const active = section === id;
-              return (
-                <Pressable
-                  key={id}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setSection(id)}
-                  style={[
-                    styles.segment,
-                    active && {
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      borderWidth: StyleSheet.hairlineWidth,
-                    },
-                  ]}
-                >
-                  <Icon
-                    size={15}
-                    strokeWidth={1.65}
-                    color={active ? theme.accent : theme.textMuted}
-                  />
-                  <Text
-                    style={[
-                      styles.segmentText,
-                      { color: active ? theme.accent : theme.textMuted },
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            selectedId={section}
+            theme={theme}
+            onSelect={setSection}
+            style={styles.segments}
+            options={SECTIONS.map(({ id, label, Icon }) => ({
+              id,
+              label,
+              icon: (color) => <Icon size={15} strokeWidth={1.75} color={color} />,
+            }))}
+          />
         </View>
 
         <View style={styles.body}>
@@ -201,7 +181,7 @@ export function MenuHubModal({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
     paddingHorizontal: 16,
     paddingBottom: 12,
     gap: 12,
@@ -220,31 +200,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    fontFamily: FONT_FAMILIES.displayMedium,
+    fontSize: 22,
+    lineHeight: 26,
+    letterSpacing: -0.35,
   },
   segments: {
-    flexDirection: 'row',
-    borderRadius: 14,
-    padding: 3,
-    gap: 4,
     maxWidth: 680,
     alignSelf: 'center',
     width: '100%',
-  },
-  segment: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 38,
-    borderRadius: 11,
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '700',
   },
   body: {
     flex: 1,
