@@ -29,6 +29,7 @@ export interface MushafPageProps {
   activeLockedWord: WordRef | null;
   micRevealedWordCount: number;
   manuallyRevealedWords?: Readonly<Record<string, true>>;
+  blockedWordIds?: Readonly<Record<string, true>>;
   wordErrors: Record<string, WordErrorTone>;
   bookmarkedWords: Record<string, true>;
   onPaint: (ready: boolean) => void;
@@ -106,6 +107,7 @@ export const MushafPage = React.memo(function MushafPage({
   activeLockedWord,
   micRevealedWordCount,
   manuallyRevealedWords,
+  blockedWordIds,
   wordErrors,
   bookmarkedWords,
   onPaint,
@@ -147,8 +149,18 @@ export const MushafPage = React.memo(function MushafPage({
   const layout = useMemo(() => mushafLayoutScript(geometry), [geometry]);
 
   const appearances: WordAppearance[] = useMemo(() => words.map(({ token }) => {
-    let error = wordErrors[token.id] ?? null;
-    if (error !== 'confirmed' && token.wordEnd !== undefined) {
+    const visible = token.isMarkerOnly || isWordVisibleInMask({
+      pageWordIndex: token.pageWordIndex,
+      wordId: token.id,
+      ayahKey: ayahCoordKey(token.surah, token.ayah),
+      blindMode,
+      autoReveal,
+      micRevealedWordCount,
+      manuallyRevealedIds: manuallyRevealedWords,
+    });
+    const isBlockedSpot = Boolean(isCurrent && blockedWordIds?.[token.id]);
+    let error = visible || isBlockedSpot ? (wordErrors[token.id] ?? null) : null;
+    if ((visible || isBlockedSpot) && error !== 'confirmed' && token.wordEnd !== undefined) {
       for (let word = token.word + 1; word <= token.wordEnd; word++) {
         const tone = wordErrors[`${token.surah}:${token.ayah}:${word}`];
         if (tone === 'confirmed') {
@@ -159,20 +171,12 @@ export const MushafPage = React.memo(function MushafPage({
       }
     }
     return {
-      visible: token.isMarkerOnly || isWordVisibleInMask({
-        pageWordIndex: token.pageWordIndex,
-        wordId: token.id,
-        ayahKey: ayahCoordKey(token.surah, token.ayah),
-        blindMode,
-        autoReveal,
-        micRevealedWordCount,
-        manuallyRevealedIds: manuallyRevealedWords,
-      }),
+      visible,
       active: activeLockedWord !== null && matchesWordRef(token, activeLockedWord),
       error,
       bookmarked: Boolean(bookmarkedWords[token.id]),
     };
-  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeLockedWord, bookmarkedWords]);
+  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, blockedWordIds, isCurrent, activeLockedWord, bookmarkedWords]);
 
   return (
     <View

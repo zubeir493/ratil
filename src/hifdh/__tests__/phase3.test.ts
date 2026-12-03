@@ -581,11 +581,11 @@ describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
     pump.dispose();
   });
 
-  it('defaults reader confirmation setting to delay (2.5s web parity)', async () => {
+  it('defaults reader confirmation setting to next-word for immediate live feedback', async () => {
     const mockSqlite = new MockSQLiteDatabase();
     const db = wrapExpoDatabase(mockSqlite as never);
     const ratilDb = new RatilDatabase(db);
     const settings = await ratilDb.getReaderSettings();
-    expect(settings.confirmAfter).toBe('delay');
+    expect(settings.confirmAfter).toBe('next-word');
   });
 });

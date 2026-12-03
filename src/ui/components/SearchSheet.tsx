@@ -1,0 +1,400 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Mic, Search, Square, X } from 'lucide-react-native';
+import type { PositionEvent } from '@tilawa/core';
+import { BUNDLED_FONTS } from '@/data/QcfFontManager';
+import {
+  resolveVoiceSearchResults,
+  searchQuranAyahs,
+  type QuranSearchResult,
+} from '@/state/quranSearch';
+import type { ThemePalette } from '@/ui/theme';
+import { ReaderSheet } from './ReaderSheet';
+
+export interface SearchSheetProps {
+  visible: boolean;
+  theme: ThemePalette;
+  isVoiceSearching: boolean;
+  isPreparingModel: boolean;
+  onClose: () => void;
+  onJumpToPage: (page: number) => void;
+  onStartVoiceSearch: (
+    onPosition: (event: PositionEvent) => void,
+    onError?: (message: string) => void
+  ) => Promise<boolean>;
+  onStopVoiceSearch: () => Promise<void>;
+}
+
+const QUICK_REFS = ['1:1', '2:255', '18:10', '36:1', '112:1'] as const;
+
+export function SearchSheet({
+  visible,
+  theme,
+  isVoiceSearching,
+  isPreparingModel,
+  onClose,
+  onJumpToPage,
+  onStartVoiceSearch,
+  onStopVoiceSearch,
+}: SearchSheetProps) {
+  const [query, setQuery] = useState('');
+  const [voiceResults, setVoiceResults] = useState<QuranSearchResult[]>([]);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [startingVoice, setStartingVoice] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setVoiceResults([]);
+      setVoiceError(null);
+      setStartingVoice(false);
+    }
+  }, [visible]);
+
+  const textResults = useMemo(() => {
+    if (!visible || !query.trim()) return [];
+    return searchQuranAyahs(query, 40);
+  }, [query, visible]);
+
+  const activeResults = isVoiceSearching || voiceResults.length > 0 ? voiceResults : textResults;
+
+  const handleClose = () => {
+    if (isVoiceSearching || startingVoice) {
+      void onStopVoiceSearch();
+    }
+    onClose();
+  };
+
+  const handleToggleVoice = async () => {
+    setVoiceError(null);
+    if (isVoiceSearching) {
+      await onStopVoiceSearch();
+      return;
+    }
+    if (startingVoice || isPreparingModel) return;
+    setStartingVoice(true);
+    setVoiceResults([]);
+    setQuery('');
+    try {
+      await onStartVoiceSearch(
+        (event) => {
+          const matches = resolveVoiceSearchResults(event, 6);
+          if (matches.length > 0) {
+            setVoiceResults(matches);
+          }
+        },
+        (msg) => {
+          setVoiceError(msg);
+        }
+      );
+    } finally {
+      setStartingVoice(false);
+    }
+  };
+
+  const handleSelectResult = (item: QuranSearchResult) => {
+    if (isVoiceSearching || startingVoice) {
+      void onStopVoiceSearch();
+    }
+    onJumpToPage(item.page);
+    onClose();
+  };
+
+  const voiceBusy = startingVoice || isPreparingModel;
+
+  return (
+    <ReaderSheet visible={visible} title="Search Qur'an" theme={theme} onClose={handleClose} large>
+      <View style={styles.searchBarRow}>
+        <View
+          style={[
+            styles.inputWrap,
+            { backgroundColor: theme.background, borderColor: theme.border },
+          ]}
+        >
+          <Search size={18} strokeWidth={1.65} color={theme.textMuted} />
+          <TextInput
+            accessibilityLabel="Search Arabic ayahs, surah, or ayah reference"
+            value={query}
+            onChangeText={(text) => {
+              setQuery(text);
+              if (text.trim() && voiceResults.length > 0) {
+                setVoiceResults([]);
+              }
+              if (isVoiceSearching) {
+                void onStopVoiceSearch();
+              }
+            }}
+            placeholder="Arabic phrase, surah, or 2:255"
+            placeholderTextColor={theme.textMuted}
+            autoCorrect={false}
+            returnKeyType="search"
+            style={[styles.input, { color: theme.textPrimary }]}
+          />
+          {query.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search query"
+              onPress={() => setQuery('')}
+              hitSlop={8}
+            >
+              <X size={16} strokeWidth={1.7} color={theme.textMuted} />
+            </Pressable>
+          )}
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={isVoiceSearching ? 'Stop voice search' : 'Search by reciting'}
+          accessibilityState={{ busy: voiceBusy, selected: isVoiceSearching }}
+          disabled={voiceBusy}
+          onPress={() => void handleToggleVoice()}
+          style={({ pressed }) => [
+            styles.micButton,
+            {
+              backgroundColor: isVoiceSearching ? theme.accentSoft : theme.accent,
+              borderColor: isVoiceSearching ? theme.accent : 'transparent',
+            },
+            pressed && { opacity: 0.8 },
+          ]}
+        >
+          {voiceBusy ? (
+            <ActivityIndicator size="small" color={theme.onAccent} />
+          ) : isVoiceSearching ? (
+            <Square size={15} fill={theme.accent} color={theme.accent} />
+          ) : (
+            <Mic size={19} strokeWidth={1.7} color={theme.onAccent} />
+          )}
+        </Pressable>
+      </View>
+
+      {(isVoiceSearching || voiceError) && (
+        <View
+          style={[
+            styles.voiceBanner,
+            {
+              backgroundColor: voiceError ? theme.errorConfirmedSoft : theme.accentSoft,
+              borderColor: voiceError ? theme.errorConfirmed : theme.accent,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.voiceBannerText,
+              { color: voiceError ? theme.errorConfirmed : theme.accent },
+            ]}
+          >
+            {voiceError ?? 'Listening · Recite any ayah to find it offline'}
+          </Text>
+        </View>
+      )}
+
+      {!query.trim() && activeResults.length === 0 && !isVoiceSearching ? (
+        <View style={styles.emptyState}>
+          <Text style={[styles.hintTitle, { color: theme.textPrimary }]}>
+            Instant Offline Search
+          </Text>
+          <Text style={[styles.hintBody, { color: theme.textMuted }]}>
+            Search across all 6,236 ayahs in Arabic, enter a surah name or reference (like 2:255), or tap the mic to find any verse by reciting it.
+          </Text>
+          <View style={styles.quickRow}>
+            {QUICK_REFS.map((ref) => (
+              <Pressable
+                key={ref}
+                onPress={() => setQuery(ref)}
+                style={[
+                  styles.quickChip,
+                  { backgroundColor: theme.background, borderColor: theme.border },
+                ]}
+              >
+                <Text style={[styles.quickChipText, { color: theme.accent }]}>{ref}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : (
+        <FlatList
+          style={styles.list}
+          data={activeResults}
+          keyExtractor={(item) => item.key}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+              {isVoiceSearching
+                ? 'Waiting to match your recitation…'
+                : 'No matching ayahs found'}
+            </Text>
+          }
+          renderItem={({ item }) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${item.surahNameSimple} ${item.surah}:${item.ayah}, Page ${item.page}`}
+              onPress={() => handleSelectResult(item)}
+              style={({ pressed }) => [
+                styles.resultCard,
+                { borderBottomColor: theme.border },
+                pressed && { backgroundColor: theme.accentSoft },
+              ]}
+            >
+              <View style={styles.resultTop}>
+                <Text style={[styles.resultMeta, { color: theme.accent }]}>
+                  {item.surahNameSimple} · {item.surah}:{item.ayah}
+                </Text>
+                <View style={styles.resultBadges}>
+                  {item.matchedBy === 'voice' && item.confidence !== undefined && (
+                    <View style={[styles.badge, { backgroundColor: theme.accentSoft }]}>
+                      <Text style={[styles.badgeText, { color: theme.accent }]}>
+                        {Math.round(item.confidence * 100)}%
+                      </Text>
+                    </View>
+                  )}
+                  <View style={[styles.badge, { backgroundColor: theme.surfaceElevated }]}>
+                    <Text style={[styles.badgeText, { color: theme.textMuted }]}>
+                      Page {item.page}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              {item.text ? (
+                <Text
+                  style={[
+                    styles.arabicAyah,
+                    {
+                      color: theme.textPrimary,
+                      fontFamily: BUNDLED_FONTS.UthmanicHafs,
+                    },
+                  ]}
+                  numberOfLines={3}
+                >
+                  {item.text}
+                </Text>
+              ) : null}
+            </Pressable>
+          )}
+        />
+      )}
+    </ReaderSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  searchBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  inputWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: 14,
+  },
+  input: {
+    flex: 1,
+    minHeight: 46,
+    fontSize: 15,
+  },
+  micButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1.25,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceBanner: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  voiceBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  emptyState: {
+    paddingVertical: 16,
+    gap: 10,
+  },
+  hintTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  hintBody: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 4,
+  },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  quickChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  list: {
+    flex: 1,
+    minHeight: 0,
+  },
+  emptyText: {
+    paddingVertical: 20,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  resultCard: {
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  resultTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  resultMeta: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  resultBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  badge: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  arabicAyah: {
+    fontSize: 19,
+    lineHeight: 33,
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+});

@@ -54,6 +54,7 @@ export interface PassageRange {
 
 export interface TakrarTarget extends PassageRange {
   goalCount: number;
+  segments?: PassageRange[];
 }
 
 export interface SessionReducerConfig {
@@ -88,6 +89,7 @@ export interface SessionReducerState {
   passStartRef: WordRef | null;
   farthestInPass: WordRef | null;
   passHadCheckerFlag: boolean;
+  passHadConfirmedMistake: boolean;
   passCompletedCleanly: boolean;
   recentCheckerFlag: RecentCheckerFlag | null;
   latestPositionObserved: PositionCandidate[];
@@ -154,9 +156,31 @@ function coordKey(ref: WordRef): string {
   return `${ref.surah}:${ref.ayah}:${ref.word}`;
 }
 
-function isWithinRange(ref: WordRef, range: PassageRange | null): boolean {
-  if (!range) return true;
-  return ref.surah === range.surah && ref.ayah >= range.fromAyah && ref.ayah <= range.toAyah;
+function getTargetSegments(
+  takrarTarget: TakrarTarget | null,
+  activePassage: PassageRange | null
+): PassageRange[] | null {
+  if (takrarTarget) {
+    return takrarTarget.segments && takrarTarget.segments.length > 0
+      ? takrarTarget.segments
+      : [takrarTarget];
+  }
+  return activePassage ? [activePassage] : null;
+}
+
+function isWithinSegments(ref: WordRef, segments: readonly PassageRange[] | null): boolean {
+  if (!segments || segments.length === 0) return true;
+  return segments.some(
+    (range) => ref.surah === range.surah && ref.ayah >= range.fromAyah && ref.ayah <= range.toAyah
+  );
+}
+
+function isWithinLoopScope(ref: WordRef, segments: readonly PassageRange[]): boolean {
+  if (isWithinSegments(ref, segments)) return true;
+  const lastSeg = segments[segments.length - 1];
+  if (!lastSeg) return false;
+  // Tolerate 1-ayah overshoot immediately past the target tail right before tracker snaps back.
+  return ref.surah === lastSeg.surah && ref.ayah === lastSeg.toAyah + 1 && ref.word <= 4;
 }
 
 function approxWordDelta(
@@ -187,6 +211,7 @@ export function createSessionReducerState(
     passStartRef: null,
     farthestInPass: null,
     passHadCheckerFlag: false,
+    passHadConfirmedMistake: false,
     passCompletedCleanly: false,
     recentCheckerFlag: null,
     latestPositionObserved: [],
@@ -210,6 +235,33 @@ export function createSessionReducerState(
   };
 }
 
+function hasReachedTargetTail(params: {
+  farthest: WordRef;
+  takrarTarget: TakrarTarget | null;
+  getAyahWordCount: (surah: number, ayah: number) => number;
+}): boolean {
+  const { farthest, takrarTarget, getAyahWordCount } = params;
+  if (!takrarTarget) {
+    const endWordCount = getAyahWordCount(farthest.surah, farthest.ayah);
+    const threshold = endWordCount >= 4 ? endWordCount - 1 : endWordCount;
+    return farthest.word >= threshold;
+  }
+  const segs =
+    takrarTarget.segments && takrarTarget.segments.length > 0
+      ? takrarTarget.segments
+      : [takrarTarget];
+  const lastSeg = segs[segs.length - 1]!;
+  if (farthest.surah === lastSeg.surah && farthest.ayah === lastSeg.toAyah) {
+    const endWordCount = getAyahWordCount(lastSeg.surah, lastSeg.toAyah);
+    const threshold = endWordCount >= 4 ? endWordCount - 1 : endWordCount;
+    return farthest.word >= threshold;
+  }
+  return (
+    farthest.surah === lastSeg.surah &&
+    farthest.ayah === lastSeg.toAyah + 1
+  );
+}
+
 function hasReachedTargetCompletion(params: {
   farthest: WordRef;
   restartedAt: WordRef;
@@ -218,26 +270,92 @@ function hasReachedTargetCompletion(params: {
 }): boolean {
   const { farthest, restartedAt, takrarTarget, getAyahWordCount } = params;
   if (takrarTarget) {
-    if (
-      farthest.surah !== takrarTarget.surah ||
-      restartedAt.surah !== takrarTarget.surah
-    ) {
+    const segs =
+      takrarTarget.segments && takrarTarget.segments.length > 0
+        ? takrarTarget.segments
+        : [takrarTarget];
+    const firstSeg = segs[0]!;
+    if (!hasReachedTargetTail({ farthest, takrarTarget, getAyahWordCount })) {
       return false;
     }
-    const endWordCount = getAyahWordCount(takrarTarget.surah, takrarTarget.toAyah);
+    if (restartedAt.surah !== firstSeg.surah) return false;
+    const firstWordCount = getAyahWordCount(firstSeg.surah, firstSeg.fromAyah);
+    const startWindow = Math.max(4, Math.ceil(firstWordCount * 0.7));
+    if (restartedAt.ayah === firstSeg.fromAyah && restartedAt.word <= startWindow) {
+      return true;
+    }
+    const totalAyahs = segs.reduce((sum, s) => sum + (s.toAyah - s.fromAyah + 1), 0);
     return (
-      farthest.ayah >= takrarTarget.toAyah &&
-      farthest.word >= endWordCount &&
-      restartedAt.ayah === takrarTarget.fromAyah &&
-      restartedAt.word <= 2
+      totalAyahs >= 2 &&
+      firstWordCount <= 5 &&
+      restartedAt.ayah === firstSeg.fromAyah + 1 &&
+      restartedAt.word <= 3
     );
   }
 
-  // Without an explicit block target: either single-ayah completion (word >= ayahLength -> restarted <= 2)
-  // or multi-ayah block completion within the same surah where farthest reached the end of its ayah.
+  // Without an explicit block target: same surah restart near opening after reaching ayah tail.
   if (farthest.surah !== restartedAt.surah) return false;
   const endWordCount = getAyahWordCount(farthest.surah, farthest.ayah);
-  return farthest.word >= endWordCount && restartedAt.word <= 2;
+  return farthest.word >= Math.max(1, endWordCount - 1) && restartedAt.word <= 3;
+}
+
+export function finalizeCurrentTakrarPass(
+  state: SessionReducerState,
+  timeMs = state.lastEventTimeMs,
+  options: SessionReducerOptions = {}
+): { state: SessionReducerState; kind: TakrarRestartKind | null } {
+  const getAyahWordCount = options.getAyahWordCount ?? defaultGetAyahWordCount;
+  const target = state.takrarTarget;
+  const farthest = state.farthestInPass;
+  if (!target || !farthest) {
+    return { state, kind: null };
+  }
+
+  const reachedTail = hasReachedTargetTail({
+    farthest,
+    takrarTarget: target,
+    getAyahWordCount,
+  });
+  if (!reachedTail) {
+    return { state, kind: null };
+  }
+
+  const segs =
+    target.segments && target.segments.length > 0 ? target.segments : [target];
+  const firstSeg = segs[0]!;
+  const isClean = !state.passHadConfirmedMistake;
+  const kind: TakrarRestartKind = isClean ? 'clean' : 'stumble_restart';
+
+  const log: RecordedTakrarLog = {
+    id: `tak_${state.takrarLogs.length + 1}_${Math.round(timeMs)}`,
+    surah: firstSeg.surah,
+    ayahStart: firstSeg.fromAyah,
+    ayahEnd: farthest.ayah,
+    kind,
+    reachedWord: farthest,
+    restartedAtWord: { surah: firstSeg.surah, ayah: firstSeg.fromAyah, word: 1 },
+    timeMs,
+  };
+
+  return {
+    kind,
+    state: {
+      ...state,
+      lastEventTimeMs: Math.max(state.lastEventTimeMs, timeMs),
+      lastLocked: null,
+      passStartRef: null,
+      farthestInPass: null,
+      passHadCheckerFlag: false,
+      passHadConfirmedMistake: false,
+      passCompletedCleanly: false,
+      recentCheckerFlag: null,
+      pendingSuspected: {},
+      recordedHesitationCoords: {},
+      takrarCleanCount: state.takrarCleanCount + (isClean ? 1 : 0),
+      takrarStumbleCount: state.takrarStumbleCount + (isClean ? 0 : 1),
+      takrarLogs: [...state.takrarLogs, log],
+    },
+  };
 }
 
 export function reduceSessionEvent(
@@ -288,8 +406,13 @@ export function reduceSessionEvent(
         passStartRef: nextRef,
         farthestInPass: nextRef,
         passCompletedCleanly:
-          nextRef.word >= getAyahWordCount(nextRef.surah, nextRef.ayah) &&
-          (!state.takrarTarget || nextRef.ayah >= state.takrarTarget.toAyah),
+          hasReachedTargetTail({
+            farthest: nextRef,
+            takrarTarget:
+              state.takrarTarget ??
+              (state.activePassage ? { ...state.activePassage, goalCount: 1 } : null),
+            getAyahWordCount,
+          }) && !state.passHadConfirmedMistake,
         pagesVisited,
         visitedWordCoords,
         distinctWordsCount,
@@ -351,11 +474,14 @@ export function reduceSessionEvent(
         recentFlag = null;
       }
 
-      const target = state.takrarTarget;
-      const reachedEndWord =
-        farthest.word >= getAyahWordCount(farthest.surah, farthest.ayah) &&
-        (!target ||
-          (farthest.surah === target.surah && farthest.ayah >= target.toAyah));
+      const tailScope =
+        state.takrarTarget ??
+        (state.activePassage ? { ...state.activePassage, goalCount: 1 } : null);
+      const reachedEndWord = hasReachedTargetTail({
+        farthest,
+        takrarTarget: tailScope,
+        getAyahWordCount,
+      });
 
       return {
         ...state,
@@ -363,7 +489,7 @@ export function reduceSessionEvent(
         latestPositionObserved: event.observed,
         lastLocked: { ref: nextRef, timeMs: event.timeMs, page: nextPage },
         farthestInPass: farthest,
-        passCompletedCleanly: reachedEndWord && !state.passHadCheckerFlag,
+        passCompletedCleanly: reachedEndWord && !state.passHadConfirmedMistake,
         recentCheckerFlag: recentFlag,
         wordEvents,
         hesitationCount,
@@ -385,16 +511,14 @@ export function reduceSessionEvent(
     }
 
     // 3. Backward jump (cmp < 0) -> Evaluate clean Takrar completion vs stumble restart
-    const activeRange = state.takrarTarget ?? state.activePassage;
+    const targetSegs = getTargetSegments(state.takrarTarget, state.activePassage);
     const sameSurah = prev.ref.surah === nextRef.surah;
     const backDelta = approxWordDelta(prev.ref, nextRef, getAyahWordCount);
-    const inScope =
-      sameSurah &&
-      (state.takrarTarget
-        ? isWithinRange(nextRef, state.takrarTarget) &&
-          isWithinRange(prev.ref, state.takrarTarget)
-        : activeRange
-          ? isWithinRange(nextRef, activeRange)
+    const inScope = state.takrarTarget
+      ? isWithinLoopScope(nextRef, targetSegs!) && isWithinLoopScope(prev.ref, targetSegs!)
+      : sameSurah &&
+        (targetSegs
+          ? isWithinSegments(nextRef, targetSegs)
           : prev.ref.ayah - nextRef.ayah <= 12);
 
     if (!inScope) {
@@ -407,8 +531,10 @@ export function reduceSessionEvent(
         passStartRef: nextRef,
         farthestInPass: nextRef,
         passHadCheckerFlag: false,
+        passHadConfirmedMistake: false,
         passCompletedCleanly: false,
         recentCheckerFlag: null,
+        pendingSuspected: {},
         pagesVisited,
         visitedWordCoords,
         distinctWordsCount,
@@ -432,6 +558,7 @@ export function reduceSessionEvent(
 
     const isMeaningfulRestart =
       backDelta >= 2 ||
+      nextRef.surah !== prev.ref.surah ||
       nextRef.ayah < prev.ref.ayah ||
       flagImmediatelyPrecededJump ||
       state.passHadCheckerFlag ||
@@ -447,7 +574,9 @@ export function reduceSessionEvent(
     }
 
     const isCleanTakrar =
-      reachedTargetEnd && !flagImmediatelyPrecededJump && !state.passHadCheckerFlag;
+      reachedTargetEnd &&
+      !state.passHadConfirmedMistake &&
+      !(flagImmediatelyPrecededJump && recentFlag?.state === 'confirmed');
     const kind: TakrarRestartKind = isCleanTakrar ? 'clean' : 'stumble_restart';
 
     const log: RecordedTakrarLog = {
@@ -469,8 +598,10 @@ export function reduceSessionEvent(
       passStartRef: nextRef,
       farthestInPass: nextRef,
       passHadCheckerFlag: false,
+      passHadConfirmedMistake: false,
       passCompletedCleanly: false,
       recentCheckerFlag: null,
+      pendingSuspected: {},
       // Reset per-pass hesitation dedup so future repetitions can track new hesitations cleanly.
       recordedHesitationCoords: {},
       takrarCleanCount: state.takrarCleanCount + (isCleanTakrar ? 1 : 0),
@@ -484,8 +615,14 @@ export function reduceSessionEvent(
 
   if (event.type === 'checker') {
     const nowTimeMs = Math.max(state.lastEventTimeMs, event.timeMs);
+    const targetSegs = getTargetSegments(state.takrarTarget, null);
+    const insideTakrarTarget =
+      !targetSegs || isWithinSegments(event.location, targetSegs);
 
     if (event.state === 'suspected') {
+      if (!insideTakrarTarget) {
+        return { ...state, lastEventTimeMs: nowTimeMs };
+      }
       return {
         ...state,
         lastEventTimeMs: nowTimeMs,
@@ -510,16 +647,17 @@ export function reduceSessionEvent(
         state.recentCheckerFlag?.id === event.id ? null : state.recentCheckerFlag;
       const hasRemainingSuspected = Object.keys(nextPending).length > 0;
       const hadConfirmedThisPass =
-        state.recentCheckerFlag !== null &&
-        state.recentCheckerFlag.id !== event.id &&
-        state.recentCheckerFlag.state === 'confirmed';
+        state.passHadConfirmedMistake ||
+        (state.recentCheckerFlag !== null &&
+          state.recentCheckerFlag.id !== event.id &&
+          state.recentCheckerFlag.state === 'confirmed');
       return {
         ...state,
         lastEventTimeMs: nowTimeMs,
         pendingSuspected: nextPending,
         recentCheckerFlag: clearedRecent,
         passHadCheckerFlag: hasRemainingSuspected || hadConfirmedThisPass,
-        uncertainCount: state.uncertainCount + 1,
+        uncertainCount: insideTakrarTarget ? state.uncertainCount + 1 : state.uncertainCount,
       };
     }
 
@@ -539,6 +677,17 @@ export function reduceSessionEvent(
       const page = getPage(event.location.surah, event.location.ayah);
       const clearedRecent =
         state.recentCheckerFlag?.id === event.id ? null : state.recentCheckerFlag;
+      const hasRemainingSuspected = Object.keys(nextPending).length > 0;
+
+      if (!insideTakrarTarget) {
+        return {
+          ...state,
+          lastEventTimeMs: nowTimeMs,
+          pendingSuspected: nextPending,
+          recentCheckerFlag: clearedRecent,
+          passHadCheckerFlag: hasRemainingSuspected || state.passHadConfirmedMistake,
+        };
+      }
 
       const recorded: RecordedWordEvent = {
         id: event.id,
@@ -559,6 +708,7 @@ export function reduceSessionEvent(
         lastEventTimeMs: nowTimeMs,
         pendingSuspected: nextPending,
         recentCheckerFlag: clearedRecent,
+        passHadCheckerFlag: hasRemainingSuspected || state.passHadConfirmedMistake,
         recordedCheckerIds: {
           ...state.recordedCheckerIds,
           [event.id]: 'resolved',
@@ -571,6 +721,14 @@ export function reduceSessionEvent(
     if (event.state === 'confirmed') {
       const nextPending = { ...state.pendingSuspected };
       delete nextPending[event.id];
+
+      if (!insideTakrarTarget) {
+        return {
+          ...state,
+          lastEventTimeMs: nowTimeMs,
+          pendingSuspected: nextPending,
+        };
+      }
 
       if (state.recordedCheckerIds[event.id] === 'confirmed') {
         return {
@@ -604,6 +762,8 @@ export function reduceSessionEvent(
         ...state,
         lastEventTimeMs: nowTimeMs,
         passHadCheckerFlag: true,
+        passHadConfirmedMistake: true,
+        passCompletedCleanly: false,
         recentCheckerFlag: {
           id: event.id,
           state: 'confirmed',
