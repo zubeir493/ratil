@@ -4,10 +4,18 @@ import { File, Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RotateCw } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
-import { TOTAL_MUSHAF_PAGES, getMushafPage, getPageForWord, getPageMeta, getSurahMeta } from '@/data/mushafRepository';
+import {
+  TOTAL_MUSHAF_PAGES,
+  getMushafPage,
+  getPageForAyah,
+  getPageForWord,
+  getPageMeta,
+  getSurahMeta,
+} from '@/data/mushafRepository';
 import { preloadMushafFontsAround } from '@/data/QcfFontManager';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
 import { APP_MODE_META, DEFAULT_APP_MODE, runModeTransition, type AppMode } from '@/state/appMode';
+import { useAlternateSession } from '@/state/useAlternateSession';
 import { useAutoReveal } from '@/state/useAutoReveal';
 import { useQariPlayer } from '@/state/useQariPlayer';
 import { useRecitationSession } from '@/state/useRecitationSession';
@@ -129,6 +137,16 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     onWillStartPlayback: () => void stopListening(),
   });
   const { stopPlayback } = qari;
+  const alternate = useAlternateSession({
+    activePage,
+    activePageRef,
+    activePageData,
+    requestPage,
+    qari,
+    recitation,
+    reveal,
+  });
+  const { stopAlternateSync } = alternate;
   const {
     stopAndClearReveal, enterRevealMode, pauseRevealTimer, onPageCommitted,
     getEffectiveRevealedCount, getWarmRevealMap, isAnyWordHiddenInMask, toggleAyahMask,
@@ -164,6 +182,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   }, []);
 
   const stopAllActiveSessions = useCallback(() => {
+    stopAlternateSync();
     void stopListening();
     void stopVoiceSearch();
     stopPlayback();
@@ -172,7 +191,17 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     clearLiveMistakes();
     stopAndClearReveal();
     clearPlaceholderNotice();
-  }, [clearLiveMistakes, clearPlaceholderNotice, clearReviewNotice, clearToast, stopAndClearReveal, stopListening, stopPlayback, stopVoiceSearch]);
+  }, [
+    clearLiveMistakes,
+    clearPlaceholderNotice,
+    clearReviewNotice,
+    clearToast,
+    stopAlternateSync,
+    stopAndClearReveal,
+    stopListening,
+    stopPlayback,
+    stopVoiceSearch,
+  ]);
 
   const handleSelectMode = useCallback((nextMode: AppMode) => {
     const transition = runModeTransition(activeMode, nextMode, stopAllActiveSessions);
@@ -182,10 +211,11 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   }, [activeMode, activePageData, enterRevealMode, stopAllActiveSessions]);
 
   const jumpFromSheet = useCallback((page: number) => {
+    stopAlternateSync();
     void stopListening();
     if (activeMode === 'test') handleSelectMode('recite');
     requestPage(page);
-  }, [activeMode, handleSelectMode, requestPage, stopListening]);
+  }, [activeMode, handleSelectMode, requestPage, stopAlternateSync, stopListening]);
 
   const handlePlaceholderAction = useCallback((mode: AppMode) => {
     const meta = APP_MODE_META[mode];
@@ -201,10 +231,11 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const handleStartVoiceSearch = useCallback(
     async (onPosition: (event: PositionEvent) => void, onError?: (msg: string) => void) => {
       pauseRevealTimer();
+      stopAlternateSync();
       stopPlayback();
       return await recitation.startVoiceSearch(onPosition, onError);
     },
-    [pauseRevealTimer, recitation, stopPlayback]
+    [pauseRevealTimer, recitation, stopAlternateSync, stopPlayback]
   );
 
   const handlePressAyahMarker = useCallback(
@@ -230,9 +261,19 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const lockedPage = recitation.lockedWord ? getPageForWord(recitation.lockedWord) : null;
   const activeListenWordPage = qari.activeWord ? getPageForWord(qari.activeWord) : null;
   const activeListenPage = qari.activeAyah?.page ?? null;
+  const activeQariTurnWordPage =
+    activeMode === 'alternate' && alternate.activeQariTurnWord
+      ? getPageForWord(alternate.activeQariTurnWord)
+      : null;
 
   const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => {
     const pageData = getMushafPage(page);
+    const pageQariTurnAyahs =
+      activeMode === 'alternate' &&
+      alternate.activeQariTurnAyahs &&
+      alternate.activeQariTurnAyahs.some((a) => getPageForAyah(a.surah, a.ayah) === page)
+        ? alternate.activeQariTurnAyahs
+        : null;
     return (
       <MushafPage
         pageData={pageData}
@@ -244,10 +285,19 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         blindMode={reveal.blindMode}
         autoReveal={warmReveal.get(page) ?? reveal.autoReveal}
         activeLockedWord={lockedPage === page ? recitation.lockedWord : null}
-        activeListenWord={activeListenWordPage === page ? qari.activeWord : null}
-        activeListenAyah={
-          activeListenPage === page && qari.supportsAyahTracking ? qari.activeAyah : null
+        activeListenWord={
+          activeMode === 'listen' && activeListenWordPage === page ? qari.activeWord : null
         }
+        activeListenAyah={
+          activeMode === 'listen' && activeListenPage === page && qari.supportsAyahTracking
+            ? qari.activeAyah
+            : null
+        }
+        activeQariTurnAyahs={pageQariTurnAyahs}
+        activeQariTurnWord={
+          activeQariTurnWordPage === page ? alternate.activeQariTurnWord : null
+        }
+        alwaysVisibleAyahKeys={activeMode === 'alternate' ? alternate.visibleAyahKeys : undefined}
         micRevealedWordCount={getEffectiveRevealedCount(page, pageData.recitableTokens.length)}
         manuallyRevealedWords={reveal.manuallyRevealedWords}
         blockedWordIds={recitation.blockedWordIds}
@@ -261,7 +311,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       />
     );
   }, [
-    activeListenPage, activeListenWordPage, activePage, burgundyAyahMarks, canvasSize.height, canvasSize.width,
+    activeListenPage, activeListenWordPage, activeMode, activePage, activeQariTurnWordPage,
+    alternate.activeQariTurnAyahs, alternate.activeQariTurnWord, alternate.visibleAyahKeys,
+    burgundyAyahMarks, canvasSize.height, canvasSize.width,
     getEffectiveRevealedCount, handlePressAyahMarker, lockedPage, overlays.bookmarksByPage,
     overlays.errorsByPage, qari.activeAyah, qari.activeWord, qari.supportsAyahTracking,
     recitation.blockedWordIds, recitation.handleDoubleTapWord, recitation.handleTapErrorWord,
@@ -294,7 +346,14 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const activeNotice = placeholderNotice
     ? { text: placeholderNotice, accent: false, onPress: clearPlaceholderNotice, icon: false }
-    : qari.playbackError
+    : alternate.statusMessage
+      ? {
+          text: alternate.statusMessage,
+          accent: alternate.phase !== 'error',
+          onPress: alternate.clearStatusMessage,
+          icon: false,
+        }
+      : qari.playbackError
       ? { text: qari.playbackError, accent: false, onPress: qari.clearPlaybackError, icon: false }
       : recitation.reviewNotice && !recitation.isListening
       ? { text: recitation.reviewNotice, accent: true, onPress: recitation.clearReviewNotice, icon: false }
@@ -461,10 +520,40 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onListenCancelDownload={qari.cancelDownload}
         onListenDeleteDownloads={() => qari.deleteDownloads()}
         onListenRefreshStats={qari.refreshDownloadStats}
+        altScope={alternate.altScope}
+        altAyahRange={alternate.altAyahRange}
+        altTargetSurahId={alternate.altSurahId}
+        altTarget={alternate.altTarget}
+        altAllowPageUnit={alternate.canSelectPageTurnUnit}
+        altTurnUnit={alternate.turnUnit}
+        altStarter={alternate.starter}
+        altLoopPassage={alternate.loopPassage}
+        altPreviewTurns={alternate.previewTurns}
+        altEffectiveQari={alternate.effectiveQariProfile}
+        altFellBackQari={alternate.fellBackFromUnsupportedQari}
+        altPhase={alternate.phase}
+        altCurrentTurn={alternate.currentTurn}
+        altIsSessionActive={alternate.isSessionActive}
+        altIsQariSpeaking={alternate.isQariSpeaking}
+        altIsUserMicActive={alternate.isUserMicActive}
+        altProgressFraction={alternate.progressFraction}
+        onAltTogglePlayPause={() => void alternate.togglePlayPause()}
+        onAltStop={() => void alternate.stopAlternate()}
+        onAltSkipTurn={() => void alternate.skipTurn()}
+        onAltCycleTurnUnit={alternate.cycleTurnUnit}
+        onAltToggleStarter={alternate.toggleStarter}
+        onAltChangeScope={alternate.setAltScope}
+        onAltChangeAyahRange={alternate.setAltAyahRange}
+        onAltChangeTargetSurah={alternate.setAltSurahId}
+        onAltChangeTurnUnit={alternate.setTurnUnit}
+        onAltChangeStarter={alternate.setStarter}
+        onAltToggleLoopPassage={alternate.toggleLoopPassage}
         onDismissModeHint={dismissModeHint} onOpenModePicker={() => setModePickerOpen(true)}
         onSelectMode={handleSelectMode} onStartRecite={() => void recitation.startListening()}
         onStopRecite={() => void recitation.stopListening()}
-        onToggleBlindMode={() => reveal.toggleBlindMode(recitation.isListening)}
+        onToggleBlindMode={() =>
+          reveal.toggleBlindMode(recitation.isListening || alternate.isSessionActive)
+        }
         onChangeReciteSubMode={recitation.setReciteSubMode}
         onChangeTargetScope={recitation.setTargetScope}
         onChangeAyahRange={recitation.setAyahRange}

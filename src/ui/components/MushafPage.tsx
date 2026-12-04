@@ -30,6 +30,9 @@ export interface MushafPageProps {
   activeLockedWord: WordRef | null;
   activeListenWord?: WordRef | null;
   activeListenAyah?: { surah: number; ayah: number } | null;
+  activeQariTurnAyahs?: ReadonlyArray<{ surah: number; ayah: number }> | null;
+  activeQariTurnWord?: WordRef | null;
+  alwaysVisibleAyahKeys?: Readonly<Record<string, true>>;
   micRevealedWordCount: number;
   manuallyRevealedWords?: Readonly<Record<string, true>>;
   blockedWordIds?: Readonly<Record<string, true>>;
@@ -119,6 +122,9 @@ export const MushafPage = React.memo(function MushafPage({
   activeLockedWord,
   activeListenWord = null,
   activeListenAyah = null,
+  activeQariTurnAyahs = null,
+  activeQariTurnWord = null,
+  alwaysVisibleAyahKeys,
   micRevealedWordCount,
   manuallyRevealedWords,
   blockedWordIds,
@@ -175,15 +181,19 @@ export const MushafPage = React.memo(function MushafPage({
   }, [blockedWordIds, isCurrent, words]);
 
   const appearances: WordAppearance[] = useMemo(() => words.map(({ token }) => {
-    const visible = token.isMarkerOnly || isWordVisibleInMask({
-      pageWordIndex: token.pageWordIndex,
-      wordId: token.id,
-      ayahKey: ayahCoordKey(token.surah, token.ayah),
-      blindMode,
-      autoReveal,
-      micRevealedWordCount,
-      manuallyRevealedIds: manuallyRevealedWords,
-    });
+    const ayahKey = ayahCoordKey(token.surah, token.ayah);
+    const visible =
+      token.isMarkerOnly ||
+      Boolean(alwaysVisibleAyahKeys?.[ayahKey]) ||
+      isWordVisibleInMask({
+        pageWordIndex: token.pageWordIndex,
+        wordId: token.id,
+        ayahKey,
+        blindMode,
+        autoReveal,
+        micRevealedWordCount,
+        manuallyRevealedIds: manuallyRevealedWords,
+      });
     const isBlockedSpot = Boolean(activeBlockedWords?.[token.id]);
     let error = visible || isBlockedSpot ? (wordErrors[token.id] ?? null) : null;
     if ((visible || isBlockedSpot) && error !== 'confirmed' && token.wordEnd !== undefined) {
@@ -202,6 +212,11 @@ export const MushafPage = React.memo(function MushafPage({
         activeListenAyah !== null &&
         token.surah === activeListenAyah.surah &&
         token.ayah === activeListenAyah.ayah);
+    const inQariTurn =
+      activeQariTurnAyahs !== null &&
+      activeQariTurnAyahs.some((a) => a.surah === token.surah && a.ayah === token.ayah);
+    const isQariCursor =
+      activeQariTurnWord !== null && matchesWordRef(token, activeQariTurnWord);
     return {
       visible,
       active:
@@ -209,8 +224,10 @@ export const MushafPage = React.memo(function MushafPage({
         isListeningCursor,
       error,
       bookmarked: Boolean(bookmarkedWords[token.id]),
+      qariTurn: inQariTurn,
+      qariActive: isQariCursor,
     };
-  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, bookmarkedWords]);
+  }), [words, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, bookmarkedWords]);
 
   const appearanceScript = useMemo(
     () => mushafAppearanceScript(theme, appearances, { burgundyAyahMarks }),

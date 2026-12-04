@@ -27,6 +27,13 @@ import {
 } from '@/audio/qariPlaybackEngine';
 import { ReciteFab, SegmentedControl } from '@/components/ui';
 import {
+  formatTurnUnitLabel,
+  type AlternatePhase,
+  type AlternateStarter,
+  type AlternateTurn,
+  type AlternateTurnUnit,
+} from '@/hifdh/alternateEngine';
+import {
   AYAH_INTERVAL_MAX_MS,
   AYAH_INTERVAL_MIN_MS,
   WORD_INTERVAL_MAX_MS,
@@ -47,6 +54,7 @@ import {
 import type { QariPlaybackStatus } from '@/state/useQariPlayer';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
+import { AlternateSetupPanel } from './AlternateSetupPanel';
 import { ListenSetupPanel } from './ListenSetupPanel';
 import { TargetRangeSection } from './TargetRangeSection';
 
@@ -111,6 +119,35 @@ export interface ModeActionBarProps {
   onListenCancelDownload: () => void;
   onListenDeleteDownloads: () => void;
   onListenRefreshStats?: () => void;
+  // Alternate mode state & callbacks
+  altScope: ReciteTargetScope;
+  altAyahRange: AyahRangeSelection;
+  altTargetSurahId: number;
+  altTarget: ResolvedReciteTarget;
+  altAllowPageUnit: boolean;
+  altTurnUnit: AlternateTurnUnit;
+  altStarter: AlternateStarter;
+  altLoopPassage: boolean;
+  altPreviewTurns: readonly AlternateTurn[];
+  altEffectiveQari: QariProfile;
+  altFellBackQari: boolean;
+  altPhase: AlternatePhase;
+  altCurrentTurn: AlternateTurn | null;
+  altIsSessionActive: boolean;
+  altIsQariSpeaking: boolean;
+  altIsUserMicActive: boolean;
+  altProgressFraction: number;
+  onAltTogglePlayPause: () => void;
+  onAltStop: () => void;
+  onAltSkipTurn: () => void;
+  onAltCycleTurnUnit: () => void;
+  onAltToggleStarter: () => void;
+  onAltChangeScope: (scope: ReciteTargetScope) => void;
+  onAltChangeAyahRange: (range: AyahRangeSelection) => void;
+  onAltChangeTargetSurah: (surahId: number) => void;
+  onAltChangeTurnUnit: (unit: AlternateTurnUnit) => void;
+  onAltChangeStarter: (starter: AlternateStarter) => void;
+  onAltToggleLoopPassage: () => void;
   // Shared / Recite / Reveal callbacks
   onDismissModeHint: () => void;
   onOpenModePicker: () => void;
@@ -201,6 +238,34 @@ export function ModeActionBar({
   onListenCancelDownload,
   onListenDeleteDownloads,
   onListenRefreshStats,
+  altScope,
+  altAyahRange,
+  altTargetSurahId,
+  altTarget,
+  altAllowPageUnit,
+  altTurnUnit,
+  altStarter,
+  altLoopPassage,
+  altPreviewTurns,
+  altEffectiveQari,
+  altFellBackQari,
+  altPhase,
+  altCurrentTurn,
+  altIsSessionActive,
+  altIsQariSpeaking,
+  altIsUserMicActive,
+  altProgressFraction,
+  onAltTogglePlayPause,
+  onAltStop,
+  onAltSkipTurn,
+  onAltCycleTurnUnit,
+  onAltToggleStarter,
+  onAltChangeScope,
+  onAltChangeAyahRange,
+  onAltChangeTargetSurah,
+  onAltChangeTurnUnit,
+  onAltChangeStarter,
+  onAltToggleLoopPassage,
   onDismissModeHint,
   onOpenModePicker,
   onSelectMode,
@@ -225,16 +290,22 @@ export function ModeActionBar({
   const [revealPaceOpen, setRevealPaceOpen] = useState(false);
   const [reciteOptionsOpen, setReciteOptionsOpen] = useState(false);
   const [listenOptionsOpen, setListenOptionsOpen] = useState(false);
+  const [alternateOptionsOpen, setAlternateOptionsOpen] = useState(false);
 
   useEffect(() => {
     if (activeMode !== 'reveal') setRevealPaceOpen(false);
     if (activeMode !== 'recite') setReciteOptionsOpen(false);
     if (activeMode !== 'listen') setListenOptionsOpen(false);
+    if (activeMode !== 'alternate') setAlternateOptionsOpen(false);
   }, [activeMode]);
 
   useEffect(() => {
     if (listening) setReciteOptionsOpen(false);
   }, [listening]);
+
+  useEffect(() => {
+    if (altIsSessionActive) setAlternateOptionsOpen(false);
+  }, [altIsSessionActive]);
 
   if (activeMode === 'test') {
     return null;
@@ -244,6 +315,7 @@ export function ModeActionBar({
     setRevealPaceOpen(false);
     setReciteOptionsOpen(false);
     setListenOptionsOpen(false);
+    setAlternateOptionsOpen(false);
   };
 
   const handlePrimaryTap = () => {
@@ -256,6 +328,11 @@ export function ModeActionBar({
     if (activeMode === 'listen') {
       setListenOptionsOpen(false);
       onListenTogglePlayPause();
+      return;
+    }
+    if (activeMode === 'alternate') {
+      setAlternateOptionsOpen(false);
+      onAltTogglePlayPause();
       return;
     }
     if (activeMode === 'reveal') {
@@ -280,6 +357,10 @@ export function ModeActionBar({
     }
     if (activeMode === 'listen') {
       setListenOptionsOpen((open) => !open);
+      return;
+    }
+    if (activeMode === 'alternate') {
+      setAlternateOptionsOpen((open) => !open);
       return;
     }
     if (activeMode === 'reveal') {
@@ -310,22 +391,28 @@ export function ModeActionBar({
       ? revealProgress
       : activeMode === 'listen' && listenStatus !== 'idle'
         ? listenProgressFraction
-        : activeMode === 'recite' && listening && reciteSubMode === 'takrar'
-          ? takrarProgress
-          : activeMode === 'recite' && listening && reciteSubMode === 'memorize'
-            ? targetProgress.fraction
-            : null;
+        : activeMode === 'alternate' && altIsSessionActive
+          ? altProgressFraction
+          : activeMode === 'recite' && listening && reciteSubMode === 'takrar'
+            ? takrarProgress
+            : activeMode === 'recite' && listening && reciteSubMode === 'memorize'
+              ? targetProgress.fraction
+              : null;
 
   const listenActive =
     activeMode === 'listen' && (listenStatus === 'playing' || listenStatus === 'echo_pause');
+  const altRunning = activeMode === 'alternate' && altIsSessionActive && altPhase !== 'paused';
   const fabBusy =
     (activeMode === 'recite' && preparing) ||
-    (activeMode === 'listen' && listenStatus === 'loading');
+    (activeMode === 'listen' && listenStatus === 'loading') ||
+    (activeMode === 'alternate' &&
+      (altPhase === 'qari_loading' || altPhase === 'user_starting' || preparing));
 
-  // Keep Recite & Listen FABs solid filled burgundy (never outline when paused)
+  // Keep Recite, Listen & Alternate FABs solid filled burgundy (never outline when paused)
   const fabState =
     (activeMode === 'recite' && listening) ||
     listenActive ||
+    (activeMode === 'alternate' && altIsUserMicActive) ||
     (activeMode === 'reveal' && autoReveal.playing)
       ? 'listening'
       : activeMode === 'reveal' &&
@@ -340,6 +427,7 @@ export function ModeActionBar({
   const trayOpen =
     (activeMode === 'recite' && reciteOptionsOpen && !listening) ||
     (activeMode === 'listen' && listenOptionsOpen) ||
+    (activeMode === 'alternate' && alternateOptionsOpen && !altIsSessionActive) ||
     (activeMode === 'reveal' && revealPaceOpen);
 
   const stylePillLabel =
@@ -381,14 +469,28 @@ export function ModeActionBar({
             style={{ marginLeft: 2 }}
           />
         )
-      : undefined;
+      : activeMode === 'alternate'
+        ? altRunning
+          ? <Pause size={20} strokeWidth={2.2} color={t.fabIconColor} fill={t.fabIconColor} />
+          : (
+            <Play
+              size={21}
+              strokeWidth={1.9}
+              color={t.fabIconColor}
+              fill={t.fabIconColor}
+              style={{ marginLeft: 2 }}
+            />
+          )
+        : undefined;
 
   const trayHeading =
     activeMode === 'recite'
       ? 'Recitation Setup'
       : activeMode === 'listen'
         ? 'Listen Setup'
-        : 'Auto-Reveal Pace';
+        : activeMode === 'alternate'
+          ? 'Alternate Setup'
+          : 'Auto-Reveal Pace';
 
   return (
     <>
@@ -408,7 +510,10 @@ export function ModeActionBar({
                 style={{
                   width: `${Math.min(1, Math.max(0, topProgress)) * 100}%`,
                   height: '100%',
-                  backgroundColor: activeMode === 'listen' ? t.brandGold : t.brandPrimary,
+                  backgroundColor:
+                    activeMode === 'listen' || (activeMode === 'alternate' && altIsQariSpeaking)
+                      ? t.brandGold
+                      : t.brandPrimary,
                 }}
               />
             </View>
@@ -592,6 +697,216 @@ export function ModeActionBar({
                       {listenQari.shortName}
                     </Text>
                   </Pressable>
+                )}
+              </View>
+            ) : activeMode === 'alternate' ? (
+              <View style={styles.leftCluster}>
+                {altIsSessionActive ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop alternating session"
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      onAltStop();
+                    }}
+                    style={({ pressed }) => [
+                      styles.miniCircleBtn,
+                      circleShadow,
+                      {
+                        backgroundColor: t.surfaceChrome,
+                        borderColor: t.pillBorder,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Square
+                      size={13}
+                      strokeWidth={2}
+                      color={t.brandPrimary}
+                      fill={t.brandPrimary}
+                    />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Alternate settings"
+                    accessibilityState={{ expanded: trayOpen }}
+                    onPress={handleToggleTray}
+                    style={({ pressed }) => [
+                      styles.miniCircleBtn,
+                      circleShadow,
+                      {
+                        backgroundColor: t.surfaceChrome,
+                        borderColor: trayOpen ? t.brandPrimary : t.pillBorder,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <ChevronUp size={17} strokeWidth={1.85} color={t.mushafInk} />
+                  </Pressable>
+                )}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    masked ? 'Show words' : 'Hide your turn words with Hifdh veil'
+                  }
+                  accessibilityState={{ selected: masked }}
+                  onPress={() => {
+                    triggerRatilHaptic('selection');
+                    onToggleBlindMode();
+                  }}
+                  style={({ pressed }) => [
+                    styles.miniCircleBtn,
+                    circleShadow,
+                    {
+                      backgroundColor: masked ? t.roseVeil : t.surfaceChrome,
+                      borderColor: masked ? t.brandPrimary : t.pillBorder,
+                    },
+                    pressed && { opacity: 0.78 },
+                  ]}
+                >
+                  <BlindIcon size={16} strokeWidth={1.85} color={t.brandPrimary} />
+                </Pressable>
+
+                {altIsSessionActive && altCurrentTurn ? (
+                  <>
+                    <View
+                      style={[
+                        styles.listenQariPill,
+                        {
+                          backgroundColor:
+                            altPhase === 'paused'
+                              ? t.surfaceChrome
+                              : altIsQariSpeaking || altPhase === 'handoff_to_qari'
+                                ? t.goldTintBg
+                                : t.roseVeil,
+                          borderColor:
+                            altPhase === 'paused'
+                              ? t.pillBorder
+                              : altIsQariSpeaking || altPhase === 'handoff_to_qari'
+                                ? t.goldTintBorder
+                                : t.brandPrimary,
+                        },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.contextRangeText,
+                          {
+                            color:
+                              altPhase === 'paused'
+                                ? t.textMuted
+                                : altIsQariSpeaking || altPhase === 'handoff_to_qari'
+                                  ? t.brandGoldText
+                                  : t.accentText,
+                          },
+                        ]}
+                      >
+                        {altPhase === 'paused'
+                          ? `Paused · ${altCurrentTurn.label}`
+                          : altPhase === 'qari_loading'
+                            ? `Loading · ${altCurrentTurn.label}`
+                            : altIsQariSpeaking || altPhase === 'handoff_to_qari'
+                              ? `Qari · ${altCurrentTurn.label}`
+                              : `Your Turn · ${altCurrentTurn.label}`}
+                      </Text>
+                    </View>
+
+                    {mistakeCount > 0 && (
+                      <View
+                        style={[
+                          styles.statusDotPill,
+                          {
+                            backgroundColor: t.mistakeSoft,
+                            borderColor: t.mistake,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.statusDotText, { color: t.mistakeText }]}>
+                          {mistakeCount}
+                        </Text>
+                      </View>
+                    )}
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Skip to next turn"
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onAltSkipTurn();
+                      }}
+                      style={({ pressed }) => [
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        {
+                          backgroundColor: t.surfaceChrome,
+                          borderColor: t.pillBorder,
+                        },
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <SkipForward size={15} strokeWidth={1.9} color={t.mushafInk} />
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Turn size ${formatTurnUnitLabel(altTurnUnit)}. Tap to cycle`}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onAltCycleTurnUnit();
+                      }}
+                      style={({ pressed }) => [
+                        styles.speedPill,
+                        {
+                          backgroundColor: t.surfaceChrome,
+                          borderColor: t.pillBorder,
+                        },
+                        pressed && { backgroundColor: t.roseVeil, borderColor: t.brandPrimary },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.contextRangeText, { color: t.mushafInk }]}
+                      >
+                        {formatTurnUnitLabel(altTurnUnit, true)}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Starter ${altStarter === 'qari' ? 'Qari first' : 'You first'}. Tap to switch`}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onAltToggleStarter();
+                      }}
+                      style={({ pressed }) => [
+                        styles.listenQariPill,
+                        {
+                          backgroundColor:
+                            altStarter === 'qari' ? t.goldTintBg : t.roseVeil,
+                          borderColor:
+                            altStarter === 'qari' ? t.goldTintBorder : t.brandPrimary,
+                        },
+                        pressed && { opacity: 0.82 },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.contextRangeText,
+                          {
+                            color: altStarter === 'qari' ? t.brandGoldText : t.accentText,
+                          },
+                        ]}
+                      >
+                        {altStarter === 'qari' ? 'Qari 1st' : 'You 1st'}
+                      </Text>
+                    </Pressable>
+                  </>
                 )}
               </View>
             ) : (
@@ -939,6 +1254,34 @@ export function ModeActionBar({
                 onCancelDownload={onListenCancelDownload}
                 onDeleteDownloads={onListenDeleteDownloads}
                 onRefreshStats={onListenRefreshStats}
+              />
+            ) : activeMode === 'alternate' ? (
+              <AlternateSetupPanel
+                theme={theme}
+                scope={altScope}
+                ayahRange={altAyahRange}
+                targetSurahId={altTargetSurahId}
+                pageSurahs={pageSurahs}
+                target={altTarget}
+                allowPageUnit={altAllowPageUnit}
+                turnUnit={altTurnUnit}
+                starter={altStarter}
+                loopPassage={altLoopPassage}
+                blindMode={masked}
+                previewTurns={altPreviewTurns}
+                effectiveQari={altEffectiveQari}
+                fellBackFromUnsupportedQari={altFellBackQari}
+                playbackSpeed={listenPlaybackSpeed}
+                disabled={altIsSessionActive || preparing}
+                onChangeScope={onAltChangeScope}
+                onChangeAyahRange={onAltChangeAyahRange}
+                onChangeTargetSurah={onAltChangeTargetSurah}
+                onChangeTurnUnit={onAltChangeTurnUnit}
+                onChangeStarter={onAltChangeStarter}
+                onToggleLoopPassage={onAltToggleLoopPassage}
+                onToggleBlindMode={onToggleBlindMode}
+                onSelectQari={onListenSelectQari}
+                onChangeSpeed={onListenChangeSpeed}
               />
             ) : (
               <View

@@ -24,8 +24,8 @@ describe('Phase A: AppMode state & transition guard', () => {
     expect(APP_MODE_META.recite.available).toBe(true);
     expect(APP_MODE_META.reveal.available).toBe(true);
     expect(APP_MODE_META.listen.available).toBe(true);
+    expect(APP_MODE_META.alternate.available).toBe(true);
     expect(APP_MODE_META.test.available).toBe(false);
-    expect(APP_MODE_META.alternate.available).toBe(false);
   });
 
   it('invokes stopAllActiveSessions() synchronously whenever switching modes', () => {

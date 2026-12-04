@@ -56,8 +56,7 @@ export const APP_MODE_META: Record<AppMode, AppModeMeta> = {
     labelEn: 'Alternate',
     labelAr: 'التناوب',
     subtitle: 'Take turns back-and-forth with a Qari',
-    available: false,
-    comingPhaseLabel: 'Phase C',
+    available: true,
   },
 };
 

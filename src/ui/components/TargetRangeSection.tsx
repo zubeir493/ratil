@@ -2,7 +2,12 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Minus, Plus } from 'lucide-react-native';
 import { SegmentedControl } from '@/components/ui';
-import { getSurahMeta } from '@/data/mushafRepository';
+import {
+  getMushafPage,
+  getPageAyahRanges,
+  getPageForAyah,
+  getSurahMeta,
+} from '@/data/mushafRepository';
 import type {
   AyahRangeSelection,
   ReciteTargetScope,
@@ -42,7 +47,67 @@ export function TargetRangeSection({
   onChangeTargetSurah,
 }: TargetRangeSectionProps) {
   const t = getRatilTokens(theme);
-  const rangeSurahMax = getSurahMeta(ayahRange.surah)?.versesCount ?? 286;
+  const rangeSurahMeta = getSurahMeta(ayahRange.surah);
+  const rangeSurahMax = rangeSurahMeta?.versesCount ?? 286;
+  const rangeSurahEndPage = rangeSurahMeta?.endPage ?? 604;
+  const fromPage = getPageForAyah(ayahRange.surah, ayahRange.fromAyah);
+  const restOfPageTo = Math.min(
+    rangeSurahMax,
+    getPageAyahRanges(getMushafPage(fromPage)).find((r) => r.surah === ayahRange.surah)
+      ?.toAyah ?? ayahRange.toAyah
+  );
+  const twoPagesTo =
+    fromPage < rangeSurahEndPage
+      ? Math.min(
+          rangeSurahMax,
+          getPageAyahRanges(getMushafPage(Math.min(rangeSurahEndPage, fromPage + 1))).find(
+            (r) => r.surah === ayahRange.surah
+          )?.toAyah ?? restOfPageTo
+        )
+      : restOfPageTo;
+
+  const quickSpans: { key: string; label: string; toAyah: number }[] = [
+    {
+      key: '3',
+      label: '3 Ayahs',
+      toAyah: Math.min(rangeSurahMax, ayahRange.fromAyah + 2),
+    },
+  ];
+  if (rangeSurahMax - ayahRange.fromAyah + 1 >= 5) {
+    quickSpans.push({
+      key: '5',
+      label: '5 Ayahs',
+      toAyah: Math.min(rangeSurahMax, ayahRange.fromAyah + 4),
+    });
+  }
+  if (rangeSurahMax - ayahRange.fromAyah + 1 >= 10) {
+    quickSpans.push({
+      key: '10',
+      label: '10 Ayahs',
+      toAyah: Math.min(rangeSurahMax, ayahRange.fromAyah + 9),
+    });
+  }
+  if (restOfPageTo > ayahRange.fromAyah) {
+    quickSpans.push({
+      key: 'page-end',
+      label: 'End of Page',
+      toAyah: restOfPageTo,
+    });
+  }
+  if (twoPagesTo > restOfPageTo) {
+    quickSpans.push({
+      key: 'two-pages',
+      label: '2 Pages',
+      toAyah: twoPagesTo,
+    });
+  }
+  if (rangeSurahMax > restOfPageTo) {
+    quickSpans.push({
+      key: 'surah-end',
+      label: 'Surah End',
+      toAyah: rangeSurahMax,
+    });
+  }
 
   const nudgeFromAyah = (delta: number) => {
     const nextFrom = Math.max(1, Math.min(rangeSurahMax, ayahRange.fromAyah + delta));
@@ -164,6 +229,44 @@ export function TargetRangeSection({
                 <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
               </Pressable>
             </View>
+          </View>
+
+          <View style={styles.chipRow}>
+            {quickSpans.map((preset) => {
+              const selected = ayahRange.toAyah === preset.toAyah;
+              return (
+                <Pressable
+                  key={preset.key}
+                  disabled={disabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Set range to ${preset.label}`}
+                  onPress={() =>
+                    onChangeAyahRange({
+                      surah: ayahRange.surah,
+                      fromAyah: ayahRange.fromAyah,
+                      toAyah: preset.toAyah,
+                    })
+                  }
+                  style={({ pressed }) => [
+                    styles.miniChip,
+                    {
+                      backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                      borderColor: selected ? t.brandPrimary : t.hairline,
+                    },
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.miniChipText,
+                      { color: selected ? t.accentText : t.textMuted },
+                    ]}
+                  >
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       )}

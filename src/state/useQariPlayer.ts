@@ -13,6 +13,7 @@ import {
   QariAudioCache,
   buildAyahPlaybackQueue,
   getQariById,
+  isSurahSupportedByQari,
   resolveWordForProgress,
   type NormalizedWordSegment,
   type QariDownloadProgress,
@@ -70,6 +71,19 @@ export type QariPlaybackStatus =
   | 'paused'
   | 'echo_pause'
   | 'error';
+
+export interface OneShotQueueOptions {
+  queue: QueuedAyah[];
+  reciterId?: string;
+  speed?: PlaybackSpeedOption;
+  /** Keep audio session foreground-compatible for fast turn-by-turn PlayAndRecord handoffs. */
+  forTurnHandoff?: boolean;
+  onWordChange?: (word: WordRef | null) => void;
+  onAyahChange?: (ayah: QueuedAyah) => void;
+  onPlayingStarted?: () => void;
+  onComplete: () => void;
+  onError: (message: string) => void;
+}
 
 export interface UseQariPlayerOptions {
   activePage: number;
@@ -190,6 +204,7 @@ export function useQariPlayer({
   const activeWordRef = useRef<WordRef | null>(null);
   const activeModeKindRef = useRef<'ayah-file' | 'chapter-timed' | 'chapter-untimed'>('ayah-file');
   const activeWordSegmentsRef = useRef<NormalizedWordSegment[] | undefined>(undefined);
+  const activeReciterIdRef = useRef<string>(qariId);
   const loadedSourceUriRef = useRef<string | null>(null);
   const chapterTimingRef = useRef<{
     surah: number;
@@ -201,7 +216,10 @@ export function useQariPlayer({
   const hasObservedPlayingRef = useRef(false);
   const trackStartedAtRef = useRef(0);
   const consecutivePausedCountRef = useRef(0);
-  const audioSessionConfiguredRef = useRef(false);
+  const audioSessionModeRef = useRef<'background' | 'foreground' | 'recording' | null>(null);
+  const playerKeepAliveRef = useRef<boolean>(true);
+  const oneShotOptionsRef = useRef<OneShotQueueOptions | null>(null);
+  const oneShotSpeedRef = useRef<PlaybackSpeedOption | null>(null);
 
   const qariIdRef = useRef(qariId);
   qariIdRef.current = qariId;
@@ -215,6 +233,10 @@ export function useQariPlayer({
   echoEnabledRef.current = echoPauseEnabled;
   const statusRef = useRef(status);
   statusRef.current = status;
+  const updateStatus = useCallback((next: QariPlaybackStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
   const listenTargetRef = useRef(listenTarget);
   listenTargetRef.current = listenTarget;
 
@@ -230,6 +252,7 @@ export function useQariPlayer({
       }
       activeWordRef.current = next;
       setActiveWord(next);
+      oneShotOptionsRef.current?.onWordChange?.(next);
       if (next) {
         const wordPage = getPageForWord(next);
         if (wordPage !== activePageRef.current) {
@@ -248,16 +271,36 @@ export function useQariPlayer({
     setEchoRemainingMs(0);
   }, []);
 
+  const disposePlayer = useCallback(() => {
+    statusSubRef.current?.remove();
+    statusSubRef.current = null;
+    const player = playerRef.current;
+    playerRef.current = null;
+    loadedSourceUriRef.current = null;
+    if (!player) return;
+    try {
+      player.pause();
+      player.clearLockScreenControls?.();
+      player.setActiveForLockScreen?.(false);
+      player.replace(null);
+      player.remove();
+    } catch {
+      // Ignore cleanup errors on disposal
+    }
+  }, []);
+
   const stopPlayback = useCallback(() => {
     generationRef.current += 1;
     clearEchoTimer();
+    oneShotOptionsRef.current = null;
+    oneShotSpeedRef.current = null;
     activePlayTokenRef.current = null;
     handledFinishTokenRef.current = null;
     activeWordSegmentsRef.current = undefined;
     chapterTimingRef.current = null;
     hasObservedPlayingRef.current = false;
     consecutivePausedCountRef.current = 0;
-    audioSessionConfiguredRef.current = false;
+    audioSessionModeRef.current = null;
     loadedSourceUriRef.current = null;
     commitActiveWord(null);
     try {
@@ -267,14 +310,14 @@ export function useQariPlayer({
     } catch {
       // Ignore cleanup errors on disposal
     }
-    setStatus('idle');
+    updateStatus('idle');
     setActiveAyah(null);
     setAyahRepetition(1);
     setQueueIndex(0);
     setQueueLength(0);
     setPlaybackError(null);
     void setIsAudioActiveAsync(false).catch(() => {});
-  }, [clearEchoTimer, commitActiveWord]);
+  }, [clearEchoTimer, commitActiveWord, updateStatus]);
 
   const playQueueEntryRef = useRef<
     (index: number, rep: number, reciterIdOverride?: string, continuousChapterHandoff?: boolean) => Promise<void>
@@ -283,6 +326,7 @@ export function useQariPlayer({
   const advanceAfterCurrentAyah = useCallback(
     (expectedToken: string) => {
       if (unmountedRef.current || activePlayTokenRef.current !== expectedToken) return;
+      const oneShot = oneShotOptionsRef.current;
 
       if (activeModeKindRef.current === 'chapter-untimed') {
         const cur = queueRef.current[queueIndexRef.current];
@@ -293,24 +337,28 @@ export function useQariPlayer({
           void playQueueEntryRef.current(nextSurahIndex, 1);
           return;
         }
-        if (loopRangeRef.current && queueRef.current.length > 0) {
+        if (!oneShot && loopRangeRef.current && queueRef.current.length > 0) {
           void playQueueEntryRef.current(0, 1);
           return;
         }
+        const onDone = oneShot?.onComplete;
         stopPlayback();
+        onDone?.();
         return;
       }
 
       const step = computeNextPlaybackStep({
         queueIndex: queueIndexRef.current,
         queueLength: queueRef.current.length,
-        ayahRepetition: ayahRepRef.current,
-        repeatPerAyah: repeatRef.current,
-        loopRange: loopRangeRef.current,
+        ayahRepetition: oneShot ? 1 : ayahRepRef.current,
+        repeatPerAyah: oneShot ? 1 : repeatRef.current,
+        loopRange: oneShot ? false : loopRangeRef.current,
       });
 
       if (step.action === 'complete') {
+        const onDone = oneShot?.onComplete;
         stopPlayback();
+        onDone?.();
         return;
       }
 
@@ -319,7 +367,7 @@ export function useQariPlayer({
       const continuousChapter =
         activeModeKindRef.current === 'chapter-timed' &&
         step.action === 'advance-ayah' &&
-        !echoEnabledRef.current &&
+        (!echoEnabledRef.current || oneShot !== null) &&
         prevItem !== undefined &&
         nextItem !== undefined &&
         prevItem.surah === nextItem.surah &&
@@ -341,7 +389,7 @@ export function useQariPlayer({
       const pauseMs = computeEchoPauseDurationMs(durationSeconds, speedRef.current);
       const deadline = Date.now() + pauseMs;
       commitActiveWord(null);
-      setStatus('echo_pause');
+      updateStatus('echo_pause');
       setEchoRemainingMs(pauseMs);
 
       echoIntervalRef.current = setInterval(() => {
@@ -357,26 +405,44 @@ export function useQariPlayer({
         }
       }, 100);
     },
-    [advanceAfterCurrentAyah, clearEchoTimer, commitActiveWord]
+    [advanceAfterCurrentAyah, clearEchoTimer, commitActiveWord, updateStatus]
   );
 
-  const configureBackgroundAudioMode = useCallback(async () => {
-    if (audioSessionConfiguredRef.current) return;
-    await setIsAudioActiveAsync(true);
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      allowsRecording: false,
-      interruptionMode: 'doNotMix',
-      shouldPlayInBackground: true,
-    });
-    audioSessionConfiguredRef.current = true;
-  }, []);
+  const configureAudioSessionFor = useCallback(
+    async (mode: 'background' | 'foreground' | 'recording', force = false) => {
+      if (!force && audioSessionModeRef.current === mode) return;
+      if (mode === 'recording') {
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: true,
+          interruptionMode: 'doNotMix',
+          shouldPlayInBackground: false,
+        });
+      } else {
+        await setIsAudioActiveAsync(true);
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: false,
+          interruptionMode: 'doNotMix',
+          shouldPlayInBackground: mode === 'background',
+        });
+      }
+      audioSessionModeRef.current = mode;
+    },
+    []
+  );
 
-  const ensurePlayer = useCallback((): AudioPlayer => {
-    if (playerRef.current) return playerRef.current;
+  const ensurePlayer = useCallback((keepAudioSessionActive = true): AudioPlayer => {
+    if (playerRef.current && playerKeepAliveRef.current === keepAudioSessionActive) {
+      return playerRef.current;
+    }
+    if (playerRef.current) {
+      disposePlayer();
+    }
+    playerKeepAliveRef.current = keepAudioSessionActive;
     const player = createAudioPlayer(null, {
       updateInterval: 80,
-      keepAudioSessionActive: true,
+      keepAudioSessionActive,
     });
     statusSubRef.current = player.addListener('playbackStatusUpdate', (st: AudioStatus) => {
       if (unmountedRef.current) return;
@@ -385,7 +451,13 @@ export function useQariPlayer({
 
       if (st.error) {
         clearEchoTimer();
-        setStatus('error');
+        const oneShot = oneShotOptionsRef.current;
+        if (oneShot) {
+          stopPlayback();
+          oneShot.onError(st.error);
+          return;
+        }
+        updateStatus('error');
         setPlaybackError(st.error);
         return;
       }
@@ -409,7 +481,7 @@ export function useQariPlayer({
           // Another app took audio focus or OS lock-screen paused playback
           hasObservedPlayingRef.current = false;
           consecutivePausedCountRef.current = 0;
-          setStatus('paused');
+          updateStatus('paused');
           return;
         }
       } else {
@@ -449,7 +521,8 @@ export function useQariPlayer({
         ) {
           handledFinishTokenRef.current = token;
           const ayahDurationSec = spanMs / 1000;
-          if (echoEnabledRef.current) {
+          const isOneShot = oneShotOptionsRef.current !== null;
+          if (echoEnabledRef.current && !isOneShot) {
             try {
               player.pause();
             } catch {
@@ -460,9 +533,9 @@ export function useQariPlayer({
             const step = computeNextPlaybackStep({
               queueIndex: queueIndexRef.current,
               queueLength: queueRef.current.length,
-              ayahRepetition: ayahRepRef.current,
-              repeatPerAyah: repeatRef.current,
-              loopRange: loopRangeRef.current,
+              ayahRepetition: isOneShot ? 1 : ayahRepRef.current,
+              repeatPerAyah: isOneShot ? 1 : repeatRef.current,
+              loopRange: isOneShot ? false : loopRangeRef.current,
             });
             const nextItem = queueRef.current[step.nextQueueIndex];
             const willNeedPauseOrSeek =
@@ -502,7 +575,7 @@ export function useQariPlayer({
         const progress01 = durationSec > 0 ? Math.max(0, Math.min(1, currentSec / durationSec)) : 0;
         const wordSegs =
           activeWordSegmentsRef.current ??
-          cacheRef.current?.getWordSegmentsForAyah(qariIdRef.current, item.surah, item.ayah);
+          cacheRef.current?.getWordSegmentsForAyah(activeReciterIdRef.current, item.surah, item.ayah);
         if (wordSegs && !activeWordSegmentsRef.current) {
           activeWordSegmentsRef.current = wordSegs;
         }
@@ -513,7 +586,7 @@ export function useQariPlayer({
 
       if (st.didJustFinish && handledFinishTokenRef.current !== token) {
         handledFinishTokenRef.current = token;
-        if (echoEnabledRef.current) {
+        if (echoEnabledRef.current && !oneShotOptionsRef.current) {
           const trackDuration =
             Number.isFinite(st.duration) && st.duration > 0
               ? st.duration
@@ -528,7 +601,19 @@ export function useQariPlayer({
     });
     playerRef.current = player;
     return player;
-  }, [advanceAfterCurrentAyah, clearEchoTimer, commitActiveWord, startEchoPause]);
+  }, [advanceAfterCurrentAyah, clearEchoTimer, commitActiveWord, disposePlayer, startEchoPause, stopPlayback, updateStatus]);
+
+  const waitForPlayerLoaded = useCallback(
+    async (player: AudioPlayer, gen: number, timeoutMs = 1500): Promise<void> => {
+      if (player.isLoaded) return;
+      const deadline = Date.now() + timeoutMs;
+      while (!player.isLoaded && Date.now() < deadline) {
+        if (unmountedRef.current || generationRef.current !== gen) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    },
+    []
+  );
 
   const playQueueEntry = useCallback(
     async (
@@ -560,34 +645,40 @@ export function useQariPlayer({
       setAyahRepetition(rep);
       setActiveAyah(item);
       setPlaybackError(null);
+      oneShotOptionsRef.current?.onAyahChange?.(item);
 
       if (item.page !== activePageRef.current) {
         requestPage(item.page);
       }
 
-      const activeQari = reciterIdOverride ?? qariIdRef.current;
+      const activeQari = reciterIdOverride ?? activeReciterIdRef.current ?? qariIdRef.current;
+      activeReciterIdRef.current = activeQari;
       const reciter = getQariById(activeQari);
       const cache = cacheRef.current!;
+      const oneShot = oneShotOptionsRef.current;
+      const effectiveSpeed = oneShotSpeedRef.current ?? speedRef.current;
+      const targetAudioMode = oneShot?.forTurnHandoff ? 'foreground' : 'background';
 
       // Check synchronous fast path so already-cached / prefetched ayahs switch without spinner lag
       const fastResolved = cache.resolveCachedFast(activeQari, item.surah, item.ayah);
       if (!fastResolved && !continuousChapterHandoff) {
-        setStatus('loading');
+        updateStatus('loading');
       }
 
       try {
-        if (!audioSessionConfiguredRef.current) {
+        if (!oneShot) {
           onWillStartPlayback?.();
-          await configureBackgroundAudioMode();
-        } else if (!continuousChapterHandoff) {
-          onWillStartPlayback?.();
+        }
+        const forceAudioMode = Boolean(oneShot?.forTurnHandoff && index === 0);
+        if (forceAudioMode || audioSessionModeRef.current !== targetAudioMode) {
+          await configureAudioSessionFor(targetAudioMode, forceAudioMode);
         }
 
         const resolved =
           fastResolved ?? (await cache.resolveAudioForAyah(activeQari, item.surah, item.ayah));
         if (unmountedRef.current || generationRef.current !== gen) return;
 
-        const player = ensurePlayer();
+        const player = ensurePlayer(!oneShot?.forTurnHandoff);
         const surahName = getSurahMeta(item.surah)?.nameSimple ?? `Surah ${item.surah}`;
         trackStartedAtRef.current = Date.now();
         consecutivePausedCountRef.current = 0;
@@ -618,23 +709,33 @@ export function useQariPlayer({
 
             if (!sameUri) {
               hasObservedPlayingRef.current = false;
+              try {
+                player.pause();
+              } catch {
+                // Ignore pause before replace
+              }
               player.replace({ uri: resolved.uri });
               loadedSourceUriRef.current = resolved.uri;
+              await waitForPlayerLoaded(player, gen);
+              if (unmountedRef.current || generationRef.current !== gen) return;
             }
             if (!seamlessAlreadyHere) {
               await player.seekTo(resolved.ayahStartMs / 1000);
+              if (unmountedRef.current || generationRef.current !== gen) return;
             }
             player.shouldCorrectPitch = true;
-            player.setPlaybackRate(speedRef.current);
-            player.setActiveForLockScreen(
-              true,
-              {
-                title: `${surahName} · Ayah ${item.ayah}`,
-                artist: reciter.shortName,
-                albumTitle: reciter.nameEn,
-              },
-              { showSeekForward: true, showSeekBackward: true }
-            );
+            player.setPlaybackRate(effectiveSpeed);
+            if (!oneShot?.forTurnHandoff) {
+              player.setActiveForLockScreen(
+                true,
+                {
+                  title: `${surahName} · Ayah ${item.ayah}`,
+                  artist: reciter.shortName,
+                  albumTitle: reciter.nameEn,
+                },
+                { showSeekForward: true, showSeekBackward: true }
+              );
+            }
             if (!player.playing) {
               player.play();
             }
@@ -646,16 +747,23 @@ export function useQariPlayer({
             commitActiveWord(null);
             if (loadedSourceUriRef.current !== resolved.uri || !player.isLoaded) {
               hasObservedPlayingRef.current = false;
+              try {
+                player.pause();
+              } catch {
+                // Ignore pause before replace
+              }
               player.replace({ uri: resolved.uri });
               loadedSourceUriRef.current = resolved.uri;
             }
             player.shouldCorrectPitch = true;
-            player.setPlaybackRate(speedRef.current);
-            player.setActiveForLockScreen(true, {
-              title: surahName,
-              artist: reciter.shortName,
-              albumTitle: reciter.nameEn,
-            });
+            player.setPlaybackRate(effectiveSpeed);
+            if (!oneShot?.forTurnHandoff) {
+              player.setActiveForLockScreen(true, {
+                title: surahName,
+                artist: reciter.shortName,
+                albumTitle: reciter.nameEn,
+              });
+            }
             player.play();
           }
         } else {
@@ -664,19 +772,26 @@ export function useQariPlayer({
           chapterTimingRef.current = null;
           activeWordSegmentsRef.current = resolved.wordSegments;
           hasObservedPlayingRef.current = false;
+          try {
+            player.pause();
+          } catch {
+            // Ignore pause before replace
+          }
           player.replace({ uri: resolved.uri });
           loadedSourceUriRef.current = resolved.uri;
           player.shouldCorrectPitch = true;
-          player.setPlaybackRate(speedRef.current);
-          player.setActiveForLockScreen(
-            true,
-            {
-              title: `${surahName} · Ayah ${item.ayah}`,
-              artist: reciter.shortName,
-              albumTitle: reciter.nameEn,
-            },
-            { showSeekForward: true, showSeekBackward: true }
-          );
+          player.setPlaybackRate(effectiveSpeed);
+          if (!oneShot?.forTurnHandoff) {
+            player.setActiveForLockScreen(
+              true,
+              {
+                title: `${surahName} · Ayah ${item.ayah}`,
+                artist: reciter.shortName,
+                albumTitle: reciter.nameEn,
+              },
+              { showSeekForward: true, showSeekBackward: true }
+            );
+          }
           player.play();
           commitActiveWord(
             resolveWordForProgress(item.surah, item.ayah, 0, resolved.wordSegments)
@@ -684,8 +799,9 @@ export function useQariPlayer({
         }
 
         if (statusRef.current !== 'playing') {
-          setStatus('playing');
+          updateStatus('playing');
         }
+        oneShotOptionsRef.current?.onPlayingStarted?.();
 
         const upcoming = queue.slice(index + 1, index + 5);
         if (upcoming.length > 0) {
@@ -693,26 +809,38 @@ export function useQariPlayer({
         }
       } catch (err) {
         if (unmountedRef.current || generationRef.current !== gen) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        const activeOneShot = oneShotOptionsRef.current;
+        if (activeOneShot) {
+          stopPlayback();
+          activeOneShot.onError(msg);
+          return;
+        }
         commitActiveWord(null);
-        setStatus('error');
-        setPlaybackError(err instanceof Error ? err.message : String(err));
+        updateStatus('error');
+        setPlaybackError(msg);
       }
     },
     [
       activePageRef,
       clearEchoTimer,
       commitActiveWord,
-      configureBackgroundAudioMode,
+      configureAudioSessionFor,
       ensurePlayer,
       onWillStartPlayback,
       requestPage,
       stopPlayback,
+      updateStatus,
+      waitForPlayerLoaded,
     ]
   );
   playQueueEntryRef.current = playQueueEntry;
 
   const startPlayback = useCallback(
     async (startAt?: { surah: number; ayah: number }) => {
+      oneShotOptionsRef.current = null;
+      oneShotSpeedRef.current = null;
+      activeReciterIdRef.current = qariIdRef.current;
       const { queue, initialIndex } = buildAyahPlaybackQueue(
         listenTargetRef.current.segments,
         startAt
@@ -722,6 +850,65 @@ export function useQariPlayer({
       await playQueueEntry(initialIndex, 1);
     },
     [playQueueEntry]
+  );
+
+  const startOneShotQueue = useCallback(
+    async (options: OneShotQueueOptions) => {
+      if (options.queue.length === 0) {
+        options.onComplete();
+        return;
+      }
+      const targetReciter = getQariById(options.reciterId ?? qariIdRef.current);
+      const unsupported = options.queue.find((q) => !isSurahSupportedByQari(targetReciter, q.surah));
+      if (unsupported) {
+        const surahName = getSurahMeta(unsupported.surah)?.nameSimple ?? `Surah ${unsupported.surah}`;
+        options.onError(
+          `${targetReciter.shortName} does not include ${surahName} (${unsupported.surah}). Pick another Qari.`
+        );
+        return;
+      }
+      oneShotOptionsRef.current = options;
+      oneShotSpeedRef.current = options.speed ?? speedRef.current;
+      activeReciterIdRef.current = targetReciter.id;
+      queueRef.current = options.queue;
+      await playQueueEntry(0, 1, targetReciter.id, false);
+    },
+    [playQueueEntry]
+  );
+
+  const prepareForExternalRecording = useCallback(async () => {
+    generationRef.current += 1;
+    clearEchoTimer();
+    oneShotOptionsRef.current = null;
+    oneShotSpeedRef.current = null;
+    activePlayTokenRef.current = null;
+    handledFinishTokenRef.current = null;
+    activeWordSegmentsRef.current = undefined;
+    chapterTimingRef.current = null;
+    hasObservedPlayingRef.current = false;
+    consecutivePausedCountRef.current = 0;
+    commitActiveWord(null);
+    disposePlayer();
+    updateStatus('idle');
+    setActiveAyah(null);
+    try {
+      await setIsAudioActiveAsync(false);
+    } catch {
+      // Ignore audio session deactivation error
+    }
+    try {
+      await configureAudioSessionFor('recording', true);
+    } catch {
+      // Non-fatal audio mode switch
+    }
+  }, [clearEchoTimer, commitActiveWord, configureAudioSessionFor, disposePlayer, updateStatus]);
+
+  const prefetchAyahs = useCallback(
+    async (ayahs: readonly { surah: number; ayah: number }[], reciterIdOverride?: string) => {
+      if (ayahs.length === 0) return;
+      await cacheRef.current?.prefetch(reciterIdOverride ?? qariIdRef.current, ayahs);
+    },
+    []
   );
 
   const pausePlayback = useCallback(() => {
@@ -740,8 +927,8 @@ export function useQariPlayer({
     } catch {
       // Ignore pause error
     }
-    setStatus('paused');
-  }, [clearEchoTimer]);
+    updateStatus('paused');
+  }, [clearEchoTimer, updateStatus]);
 
   const resumePlayback = useCallback(async () => {
     if (statusRef.current !== 'paused') {
@@ -764,30 +951,33 @@ export function useQariPlayer({
     trackStartedAtRef.current = Date.now();
     try {
       onWillStartPlayback?.();
-      if (!audioSessionConfiguredRef.current) {
-        await configureBackgroundAudioMode();
+      const desiredAudioMode = oneShotOptionsRef.current?.forTurnHandoff
+        ? 'foreground'
+        : 'background';
+      if (audioSessionModeRef.current !== desiredAudioMode) {
+        await configureAudioSessionFor(desiredAudioMode);
       }
       const player = ensurePlayer();
       if (player.isLoaded && loadedSourceUriRef.current) {
-        const reciter = getQariById(qariIdRef.current);
+        const reciter = getQariById(activeReciterIdRef.current ?? qariIdRef.current);
         const surahName = getSurahMeta(item.surah)?.nameSimple ?? `Surah ${item.surah}`;
-        player.setPlaybackRate(speedRef.current);
+        player.setPlaybackRate(oneShotSpeedRef.current ?? speedRef.current);
         player.setActiveForLockScreen(true, {
           title: `${surahName} · Ayah ${item.ayah}`,
           artist: reciter.shortName,
           albumTitle: reciter.nameEn,
         });
         player.play();
-        setStatus('playing');
+        updateStatus('playing');
       } else {
         await playQueueEntry(queueIndexRef.current, ayahRepRef.current);
       }
     } catch (err) {
       if (unmountedRef.current || generationRef.current !== gen) return;
-      setStatus('error');
+      updateStatus('error');
       setPlaybackError(err instanceof Error ? err.message : String(err));
     }
-  }, [configureBackgroundAudioMode, ensurePlayer, onWillStartPlayback, playQueueEntry, startPlayback]);
+  }, [configureAudioSessionFor, ensurePlayer, onWillStartPlayback, playQueueEntry, startPlayback, updateStatus]);
 
   const togglePlayPause = useCallback(async () => {
     const s = statusRef.current;
@@ -990,7 +1180,7 @@ export function useQariPlayer({
       } catch {
         // Ignore cleanup failure
       }
-      audioSessionConfiguredRef.current = false;
+      audioSessionModeRef.current = null;
       playerRef.current = null;
       void setIsAudioActiveAsync(false).catch(() => {});
     };
@@ -1044,6 +1234,9 @@ export function useQariPlayer({
     deleteDownloads,
     refreshDownloadStats,
     startPlayback,
+    startOneShotQueue,
+    prepareForExternalRecording,
+    prefetchAyahs,
     pausePlayback,
     resumePlayback,
     togglePlayPause,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { setAudioModeAsync } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type {
@@ -133,6 +134,20 @@ function pageFromCoordKey(key: string): number {
   const ayah = Number(key.slice(first + 1, second));
   if (!Number.isInteger(surah) || !Number.isInteger(ayah)) return 1;
   return getPageForAyah(surah, ayah);
+}
+
+export interface ScopedTurnRecitationOptions {
+  passage: PassageRange;
+  startPage: number;
+  preserveHighlights?: boolean;
+  onTurnWordLocked?: (
+    word: WordRef,
+    errorGateActive: boolean,
+    isOvershoot: boolean
+  ) => void;
+  onTurnGateCleared?: (lastWord: WordRef | null) => void;
+  onTurnCheckerBlocked?: () => void;
+  onTurnEngineError?: (message: string) => void;
 }
 
 export interface UseRecitationSessionOptions {
@@ -292,6 +307,9 @@ export function useRecitationSession({
   const takrarEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const memorizeNotifiedRef = useRef(false);
   const stopListeningRef = useRef<(() => Promise<void>) | null>(null);
+  const scopedTurnRef = useRef<ScopedTurnRecitationOptions | null>(null);
+  const alternateTelemetryRef = useRef<SessionReducerState | null>(null);
+  const alternateStartedAtRef = useRef<Date | null>(null);
   const activePolicyRef = useRef<{
     confirm: { after: 'next-word' } | { after: 'delay'; ms: number };
     minConfidence: number;
@@ -752,6 +770,9 @@ export function useRecitationSession({
   const feedSessionReducer = useCallback(
     (event: EngineEvent) => {
       if (event.type !== 'position' && event.type !== 'checker') return;
+      if (alternateTelemetryRef.current) {
+        alternateTelemetryRef.current = reduceSessionEvent(alternateTelemetryRef.current, event);
+      }
       const prevReducer = sessionReducerRef.current;
       if (!prevReducer) return;
       const nextReducer = reduceSessionEvent(prevReducer, event);
@@ -769,32 +790,34 @@ export function useRecitationSession({
         }
       }
 
-      if (reciteSubModeRef.current === 'takrar') {
-        if (nextReducer.takrarCleanCount > prevReducer.takrarCleanCount) {
-          applyTakrarPassOutcome(
-            'clean',
-            nextReducer.takrarCleanCount,
-            nextReducer.takrarStumbleCount,
-            false,
-            activeSessionTokenRef.current
-          );
-        } else if (nextReducer.takrarStumbleCount > prevReducer.takrarStumbleCount) {
-          applyTakrarPassOutcome(
-            'stumble_restart',
-            nextReducer.takrarCleanCount,
-            nextReducer.takrarStumbleCount,
-            false,
-            activeSessionTokenRef.current
-          );
+      if (!scopedTurnRef.current) {
+        if (reciteSubModeRef.current === 'takrar') {
+          if (nextReducer.takrarCleanCount > prevReducer.takrarCleanCount) {
+            applyTakrarPassOutcome(
+              'clean',
+              nextReducer.takrarCleanCount,
+              nextReducer.takrarStumbleCount,
+              false,
+              activeSessionTokenRef.current
+            );
+          } else if (nextReducer.takrarStumbleCount > prevReducer.takrarStumbleCount) {
+            applyTakrarPassOutcome(
+              'stumble_restart',
+              nextReducer.takrarCleanCount,
+              nextReducer.takrarStumbleCount,
+              false,
+              activeSessionTokenRef.current
+            );
+          }
+        } else if (
+          reciteSubModeRef.current === 'memorize' &&
+          nextReducer.passCompletedCleanly &&
+          !memorizeNotifiedRef.current
+        ) {
+          memorizeNotifiedRef.current = true;
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          showLiveStatus(`Completed ${activeTargetRef.current.shortLabel} cleanly!`, 3600);
         }
-      } else if (
-        reciteSubModeRef.current === 'memorize' &&
-        nextReducer.passCompletedCleanly &&
-        !memorizeNotifiedRef.current
-      ) {
-        memorizeNotifiedRef.current = true;
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        showLiveStatus(`Completed ${activeTargetRef.current.shortLabel} cleanly!`, 3600);
       }
 
       if (
@@ -812,12 +835,29 @@ export function useRecitationSession({
   const handleEngineEvent = useCallback(
     (event: EngineEvent) => {
       if (unmountedRef.current) return;
-      const targetSegs =
-        reciteSubModeRef.current === 'free' ? undefined : activeTargetRef.current.segments;
+      const activeTurn = scopedTurnRef.current;
+      const targetSegs = activeTurn
+        ? [activeTurn.passage]
+        : reciteSubModeRef.current === 'free'
+          ? undefined
+          : activeTargetRef.current.segments;
 
       if (event.type === 'position') {
         const word = event.observed[0]?.word;
         if (event.state !== 'locked' || !word) return;
+
+        if (activeTurn) {
+          if (word.surah !== activeTurn.passage.surah) return;
+          const isTurnOvershoot =
+            word.ayah === activeTurn.passage.toAyah + 1 && word.word <= 3;
+          if (isTurnOvershoot) {
+            if (!errorGateRef.current) {
+              feedSessionReducer(event);
+              activeTurn.onTurnWordLocked?.(word, false, true);
+            }
+            return;
+          }
+        }
 
         if (targetSegs) {
           if (!isWordInTargetSegments(word, targetSegs)) return;
@@ -888,6 +928,11 @@ export function useRecitationSession({
         sessionLastLockedWordRef.current = word;
         approvedLockedWordRef.current = word;
         applyApprovedPosition(word);
+
+        if (activeTurn) {
+          activeTurn.onTurnWordLocked?.(word, Boolean(errorGateRef.current), false);
+          return;
+        }
 
         if (reciteSubModeRef.current === 'takrar') {
           if (
@@ -968,6 +1013,7 @@ export function useRecitationSession({
         if (decision.blocksProgress) {
           const nextGate = activateErrorGate(errorGateRef.current, event.id, decision.words);
           setErrorGate(nextGate);
+          activeTurn?.onTurnCheckerBlocked?.();
           if (nextGate) {
             approvedLockedWordRef.current = nextGate.anchorTokenBeforeError;
             if (nextGate.anchorTokenBeforeError) {
@@ -1039,6 +1085,7 @@ export function useRecitationSession({
 
     activeSessionTokenRef.current += 1;
     startingMicRef.current = false;
+    isListeningRef.current = false;
     setStartingMic(false);
     setIsListening(false);
     setIsVoiceSearching(false);
@@ -1072,6 +1119,7 @@ export function useRecitationSession({
 
     sessionRef.current = null;
     voiceSessionRef.current = null;
+    scopedTurnRef.current = null;
     sessionReducerRef.current = null;
     sessionStartedAtRef.current = null;
     activePolicyRef.current = null;
@@ -1477,6 +1525,303 @@ export function useRecitationSession({
     [ensureEngineReady, stopListening]
   );
 
+  const beginAlternateTelemetry = useCallback(
+    (primaryPassage: PassageRange) => {
+      const started = new Date();
+      alternateStartedAtRef.current = started;
+      alternateTelemetryRef.current = createSessionReducerState({
+        hesitationThresholdMs,
+        activePassage: primaryPassage,
+        startedAtMs: started.getTime(),
+      });
+    },
+    [hesitationThresholdMs]
+  );
+
+  const finishAlternateTelemetry = useCallback(
+    async (primaryPage: number) => {
+      const summary = alternateTelemetryRef.current;
+      const startedAt = alternateStartedAtRef.current ?? new Date();
+      alternateTelemetryRef.current = null;
+      alternateStartedAtRef.current = null;
+      if (!summary || summary.distinctWordsCount < 1) return;
+      try {
+        const db = dbRef.current ?? (await getRatilDatabase());
+        dbRef.current = db;
+        await db.saveSessionTelemetry({
+          sessionId: `alt_${startedAt.getTime()}`,
+          mode: 'alternate',
+          primaryPage,
+          summary,
+          startedAt,
+          endedAt: new Date(),
+        });
+        if (!unmountedRef.current) {
+          await loadHeatmapForPage(primaryPage);
+          setHeatmapRevision((r) => r + 1);
+        }
+      } catch {
+        // Non-fatal Alternate telemetry persistence
+      }
+    },
+    [loadHeatmapForPage]
+  );
+
+  const stopScopedTurnRecitation = useCallback(
+    async (options?: { keepHighlights?: boolean }) => {
+      scopedTurnRef.current = null;
+      clearTakrarEndTimer();
+      activeSessionTokenRef.current += 1;
+      startingMicRef.current = false;
+      isListeningRef.current = false;
+      setStartingMic(false);
+      setIsListening(false);
+      unsubscribeSessionRef.current?.();
+      unsubscribeSessionRef.current = null;
+      audioPumpRef.current?.dispose();
+      audioPumpRef.current = null;
+      const active = sessionRef.current;
+      sessionRef.current = null;
+      sessionReducerRef.current = null;
+      sessionStartedAtRef.current = null;
+      activePolicyRef.current = null;
+      activeMemorizePassageRef.current = null;
+      setErrorGate(null);
+      hesitationWordsRef.current.clear();
+      rawLockedWordRef.current = null;
+      rawLockedSpanStartRef.current = null;
+      approvedLockedWordRef.current = null;
+      sessionLockedSurahRef.current = null;
+      sessionLastLockedWordRef.current = null;
+      setLockedWord(null);
+      clearToast();
+      clearNavigationLocks();
+      if (!options?.keepHighlights) {
+        setMistakeHighlights({});
+      }
+      try {
+        await audioServiceRef.current?.stop();
+        active?.dispose();
+      } finally {
+        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+      }
+    },
+    [clearNavigationLocks, clearTakrarEndTimer, clearToast, setErrorGate]
+  );
+
+  const startScopedTurnRecitation = useCallback(
+    async (options: ScopedTurnRecitationOptions): Promise<boolean> => {
+      if (isPreparingModel) return false;
+      startingMicRef.current = true;
+      const sessionToken = ++activeSessionTokenRef.current;
+      setStartingMic(true);
+      setEngineError(null);
+
+      try {
+        if (voiceSearchingRef.current || voiceSessionRef.current) {
+          await stopVoiceSearch();
+          activeSessionTokenRef.current = sessionToken;
+        }
+
+        const ready = await ensureEngineReady();
+        if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+          return false;
+        }
+        if (!ready) {
+          options.onTurnEngineError?.(
+            'Download a recitation model in Settings to recite your turn.'
+          );
+          onOpenSettings();
+          return false;
+        }
+
+        unsubscribeSessionRef.current?.();
+        unsubscribeSessionRef.current = null;
+        audioPumpRef.current?.dispose();
+        audioPumpRef.current = null;
+        sessionRef.current?.dispose();
+        sessionRef.current = null;
+        await audioServiceRef.current?.stop();
+
+        if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+          return false;
+        }
+
+        clearTakrarEndTimer();
+        clearLiveStatus();
+        clearToast();
+        if (!options.preserveHighlights) {
+          setMistakeHighlights({});
+        }
+        setLockedWord(null);
+        setErrorGate(null);
+        hesitationWordsRef.current.clear();
+        slipByEventIdRef.current.clear();
+        rawLockedWordRef.current = null;
+        rawLockedSpanStartRef.current = null;
+        approvedLockedWordRef.current = null;
+        sessionLockedSurahRef.current = null;
+        sessionLastLockedWordRef.current = null;
+
+        if (activePageRef.current !== options.startPage) {
+          requestPage(options.startPage);
+        }
+
+        scopedTurnRef.current = options;
+        activeMemorizePassageRef.current = options.passage;
+        sessionStartedAtRef.current = new Date();
+        sessionReducerRef.current = createSessionReducerState({
+          hesitationThresholdMs,
+          activePassage: options.passage,
+          startedAtMs: sessionStartedAtRef.current.getTime(),
+        });
+
+        const sessionPolicy = {
+          ...LIVE_CONFIRM_POLICY,
+          confirm:
+            confirmAfter === 'delay'
+              ? ({ after: 'delay', ms: 2500 } as const)
+              : ({ after: 'next-word' } as const),
+          minConfidence,
+          lockSessionSurah: true as const,
+          maxAyahJump: 4,
+          allowLoopRanges: false,
+          strictPageRanges: true,
+          pageRanges: [options.passage],
+        };
+        activePolicyRef.current = sessionPolicy;
+
+        try {
+          await setAudioModeAsync({
+            playsInSilentMode: true,
+            allowsRecording: true,
+            interruptionMode: 'doNotMix',
+            shouldPlayInBackground: false,
+          });
+        } catch {
+          // Non-fatal audio mode switch
+        }
+
+        if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+          return false;
+        }
+
+        const session = engineAdapterRef.current!.startMemorization(
+          options.passage,
+          sessionPolicy
+        );
+        sessionRef.current = session;
+        unsubscribeSessionRef.current = session.subscribe((event) => {
+          if (activeSessionTokenRef.current !== sessionToken) return;
+          handleEngineEventRef.current(event);
+        });
+
+        await activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+        if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+          unsubscribeSessionRef.current?.();
+          unsubscribeSessionRef.current = null;
+          session.dispose();
+          if (sessionRef.current === session) sessionRef.current = null;
+          void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+          return false;
+        }
+
+        const pump = new AudioCoalescingPump({
+          sampleRate: 16000,
+          deliver: async (samples, sampleRate) => {
+            if (activeSessionTokenRef.current !== sessionToken) return;
+            const active = sessionRef.current;
+            if (!active || active.state !== 'active') return;
+            try {
+              await active.pushAudio(samples, sampleRate);
+            } catch (err) {
+              if (sessionRef.current !== active || active.state !== 'active') return;
+              throw err;
+            }
+          },
+          onError: (err) => {
+            if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
+              const msg = err instanceof Error ? err.message : String(err);
+              setEngineError(msg);
+              options.onTurnEngineError?.(msg);
+            }
+          },
+        });
+        audioPumpRef.current = pump;
+
+        await audioServiceRef.current!.start(
+          {
+            onChunk: (chunk) => {
+              if (activeSessionTokenRef.current !== sessionToken) return;
+              const active = sessionRef.current;
+              if (!active || active.state !== 'active') return;
+              pump.enqueue(chunk.samples);
+            },
+            onError: (err) => {
+              if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
+                setEngineError(err.message);
+                options.onTurnEngineError?.(err.message);
+              }
+            },
+          },
+          { chunkDurationMs: 240 }
+        );
+
+        if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) {
+          pump.dispose();
+          if (audioPumpRef.current === pump) audioPumpRef.current = null;
+          await audioServiceRef.current!.stop();
+          unsubscribeSessionRef.current?.();
+          unsubscribeSessionRef.current = null;
+          sessionRef.current?.dispose();
+          sessionRef.current = null;
+          scopedTurnRef.current = null;
+          void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+          return false;
+        }
+
+        setIsListening(true);
+        return true;
+      } catch (err) {
+        scopedTurnRef.current = null;
+        audioPumpRef.current?.dispose();
+        audioPumpRef.current = null;
+        unsubscribeSessionRef.current?.();
+        unsubscribeSessionRef.current = null;
+        sessionRef.current?.dispose();
+        sessionRef.current = null;
+        await audioServiceRef.current?.stop();
+        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
+          setEngineError(msg);
+          options.onTurnEngineError?.(msg);
+        }
+        return false;
+      } finally {
+        if (activeSessionTokenRef.current === sessionToken) {
+          startingMicRef.current = false;
+          if (!unmountedRef.current) setStartingMic(false);
+        }
+      }
+    },
+    [
+      activePageRef,
+      clearLiveStatus,
+      clearTakrarEndTimer,
+      clearToast,
+      confirmAfter,
+      ensureEngineReady,
+      hesitationThresholdMs,
+      isPreparingModel,
+      minConfidence,
+      onOpenSettings,
+      requestPage,
+      setErrorGate,
+      stopVoiceSearch,
+    ]
+  );
+
   const handleTapErrorWord = useCallback(
     (token: MushafWordToken) => {
       onManualRevealWord(token.id);
@@ -1495,13 +1840,14 @@ export function useRecitationSession({
           sessionLastLockedWordRef.current = tokRef;
           approvedLockedWordRef.current = tokRef;
           setLockedWord(tokRef);
+          scopedTurnRef.current?.onTurnGateCleared?.(tokRef);
         }
         if (res.revealedUpTo) {
           onAdvanceRevealProgress(res.revealedUpTo.page, res.revealedUpTo.count);
         }
       }
     },
-    [dismissToastForEvent, onAdvanceRevealProgress, onManualRevealWord]
+    [dismissToastForEvent, onAdvanceRevealProgress, onManualRevealWord, setErrorGate]
   );
 
   const handleDoubleTapWord = useCallback(
@@ -1542,8 +1888,11 @@ export function useRecitationSession({
       if (gate?.eventId === id) {
         setErrorGate(null);
         hesitationWordsRef.current.delete(id);
-        const targetSegs =
-          reciteSubModeRef.current === 'free' ? undefined : activeTargetRef.current.segments;
+        const targetSegs = scopedTurnRef.current
+          ? [scopedTurnRef.current.passage]
+          : reciteSubModeRef.current === 'free'
+            ? undefined
+            : activeTargetRef.current.segments;
         const candidate = rawLockedWordRef.current;
         const canUseCandidate =
           candidate !== null &&
@@ -1559,6 +1908,7 @@ export function useRecitationSession({
         approvedLockedWordRef.current = resumeWord;
         sessionLastLockedWordRef.current = resumeWord;
         applyApprovedPosition(resumeWord);
+        scopedTurnRef.current?.onTurnGateCleared?.(resumeWord);
       }
     },
     [activePageRef, applyApprovedPosition, clearToast, setErrorGate]
@@ -1761,6 +2111,10 @@ export function useRecitationSession({
     deleteModel,
     startListening,
     stopListening,
+    startScopedTurnRecitation,
+    stopScopedTurnRecitation,
+    beginAlternateTelemetry,
+    finishAlternateTelemetry,
     startVoiceSearch,
     stopVoiceSearch,
     clearToast,

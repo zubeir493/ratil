@@ -8,6 +8,8 @@ export interface WordAppearance {
   active: boolean;
   error: WordErrorTone;
   bookmarked: boolean;
+  qariTurn?: boolean;
+  qariActive?: boolean;
 }
 
 export interface MushafAppearanceOptions {
@@ -33,15 +35,27 @@ export function mushafAppearanceScript(
     hesitation: t.hesitation,
     mark: theme.manualMark,
     gold: t.brandGold,
+    qariBg: t.goldTintBg,
+    qariCursor: t.goldTintBorder,
     markerAccent: burgundyMarks ? t.brandPrimary : t.mushafInk,
   };
   let activeIndex = -1;
-  const classes = states.map(({ visible, active, error, bookmarked }, idx) => {
-    if (active) activeIndex = idx;
-    return ['word', !visible && 'masked', active && 'locked', error, bookmarked && 'marked']
-      .filter(Boolean)
-      .join(' ');
-  });
+  const classes = states.map(
+    ({ visible, active, error, bookmarked, qariTurn, qariActive }, idx) => {
+      if (active || qariActive) activeIndex = idx;
+      return [
+        'word',
+        !visible && 'masked',
+        active && 'locked',
+        qariTurn && 'qari',
+        qariActive && 'qari-word',
+        error,
+        bookmarked && 'marked',
+      ]
+        .filter(Boolean)
+        .join(' ');
+    }
+  );
   const paletteClass = `${theme.id}${burgundyMarks ? '' : ' neutral-markers'}`;
   return `window.paintMushaf(${JSON.stringify(paletteClass)}, ${JSON.stringify(colors)}, ${JSON.stringify(classes)}, ${activeIndex}); true;`;
 }
@@ -98,6 +112,7 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
 .hl.confirmed {background:var(--errorBg);border-bottom:2px dashed var(--mistake)}
 .hl.resolved {background:var(--resolvedBg);border-bottom:1.5px solid var(--correct)}
 .hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}
+.hl.qari {background:var(--qariBg)}
 .hl.locked {background:var(--locked)}
 #cursor {
   position:fixed; left:0; top:0; width:0; height:0;
@@ -223,13 +238,18 @@ const mergedBoxAt = (index, matcher) => {
 };
 const moveCursor = (index, colors) => {
   if (!hasCursor) return;
-  if (colors && colors.locked) cursor.style.background = colors.locked;
   if (index < 0 || !wordBoxes[index]) {
     cursorShown = false;
     cursor.style.opacity = '0';
     return;
   }
-  const box = (lastClasses ? mergedBoxAt(index, (cls) => hasClass(cls, 'locked')) : null) || wordBoxes[index];
+  const activeCls = lastClasses ? lastClasses[index] : '';
+  const isQariWord = hasClass(activeCls, 'qari-word');
+  if (colors) {
+    cursor.style.background = isQariWord ? (colors.qariCursor || colors.locked) : (colors.locked || '');
+  }
+  const matchName = isQariWord ? 'qari-word' : 'locked';
+  const box = (lastClasses ? mergedBoxAt(index, (cls) => hasClass(cls, matchName)) : null) || wordBoxes[index];
   const left = box[0] + 'px';
   const top = (box[1] + cursorTopOffset) + 'px';
   const width = box[2] + 'px';
@@ -296,6 +316,7 @@ const paintHighlights = (classes, activeIndex) => {
       i++;
     }
   };
+  emitRun('qari', (cls) => hasClass(cls, 'qari'), null);
   for (let t = 0; t < TONES.length; t++) {
     const tone = TONES[t];
     emitRun(tone, (cls) => toneOf(cls) === tone, null);
