@@ -172,7 +172,7 @@ export function useRecitationSession({
   const [takrarCount, setTakrarCount] = useState(0);
   const [takrarStumbleCount, setTakrarStumbleCount] = useState(0);
 
-  const [showStabilityHeatmap, setShowStabilityHeatmap] = useState(true);
+  const [showStabilityHeatmap, setShowStabilityHeatmap] = useState(false);
   const [hesitationThresholdMs, setHesitationThresholdMs] = useState(
     DEFAULT_HESITATION_THRESHOLD_MS
   );
@@ -379,6 +379,7 @@ export function useRecitationSession({
         setHesitationThresholdMs(saved.hesitationThresholdMs);
         setConfirmAfter(saved.confirmAfter);
         setMinConfidence(saved.minConfidence);
+        setShowStabilityHeatmap(saved.showStabilityHeatmap);
       })
       .catch(() => {
         // Non-fatal if SQLite isn't ready yet
@@ -435,11 +436,11 @@ export function useRecitationSession({
   }, []);
 
   useEffect(() => {
-    if (isListening || startingMic || isVoiceSearching) return;
+    if (!showStabilityHeatmap || isListening || startingMic || isVoiceSearching) return;
     void loadHeatmapForPage(activePage);
     if (activePage > 1) void loadHeatmapForPage(activePage - 1);
     if (activePage < TOTAL_MUSHAF_PAGES) void loadHeatmapForPage(activePage + 1);
-  }, [activePage, heatmapRevision, isListening, isVoiceSearching, loadHeatmapForPage, startingMic]);
+  }, [activePage, heatmapRevision, isListening, isVoiceSearching, loadHeatmapForPage, showStabilityHeatmap, startingMic]);
 
   useEffect(() => {
     void refreshModelState(selectedTier);
@@ -1597,6 +1598,24 @@ export function useRecitationSession({
     setHeatmapRevision((r) => r + 1);
   }, []);
 
+  const toggleStabilityHeatmap = useCallback((enabled: boolean) => {
+    setShowStabilityHeatmap(enabled);
+    void dbRef.current?.saveReaderSettings({ showStabilityHeatmap: enabled });
+  }, []);
+
+  const resetStabilityHeatmap = useCallback(async () => {
+    const db = dbRef.current ?? (await getRatilDatabase());
+    dbRef.current = db;
+    await db.resetStabilityHeatmap();
+    if (!unmountedRef.current) {
+      setHeatmapOverlays({});
+      setMistakeHighlights({});
+      setBookmarkedWords({});
+      setErrorGate(null);
+      setHeatmapRevision((r) => r + 1);
+    }
+  }, [setErrorGate]);
+
   const clearReviewNotice = useCallback(() => {
     setReviewNotice(null);
   }, []);
@@ -1653,7 +1672,8 @@ export function useRecitationSession({
       listening: isListening || startingMic,
       engineInfo,
       engineError,
-      onToggleStabilityHeatmap: setShowStabilityHeatmap,
+      onToggleStabilityHeatmap: toggleStabilityHeatmap,
+      onResetStabilityHeatmap: resetStabilityHeatmap,
       onChangeHesitationThresholdMs: changeHesitationThresholdMs,
       onChangeConfirmAfter: changeConfirmAfter,
       onChangeMinConfidence: changeMinConfidence,
@@ -1677,10 +1697,12 @@ export function useRecitationSession({
       minConfidence,
       modelState,
       recommendedTier,
+      resetStabilityHeatmap,
       selectTier,
       selectedTier,
       showStabilityHeatmap,
       startingMic,
+      toggleStabilityHeatmap,
     ]
   );
 

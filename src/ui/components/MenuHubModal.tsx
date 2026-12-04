@@ -152,6 +152,7 @@ export function MenuHubModal({
                 onJumpToMushaf(opts);
               }}
               onDatabaseChanged={onDatabaseChanged}
+              onResetHeatmap={settings.onResetStabilityHeatmap}
             />
           )}
 

@@ -28,6 +28,8 @@ export interface MushafPageProps {
   blindMode: boolean;
   autoReveal: AutoRevealState;
   activeLockedWord: WordRef | null;
+  activeListenWord?: WordRef | null;
+  activeListenAyah?: { surah: number; ayah: number } | null;
   micRevealedWordCount: number;
   manuallyRevealedWords?: Readonly<Record<string, true>>;
   blockedWordIds?: Readonly<Record<string, true>>;
@@ -115,6 +117,8 @@ export const MushafPage = React.memo(function MushafPage({
   blindMode,
   autoReveal,
   activeLockedWord,
+  activeListenWord = null,
+  activeListenAyah = null,
   micRevealedWordCount,
   manuallyRevealedWords,
   blockedWordIds,
@@ -192,13 +196,21 @@ export const MushafPage = React.memo(function MushafPage({
         error ??= tone ?? null;
       }
     }
+    const isListeningCursor =
+      (activeListenWord !== null && matchesWordRef(token, activeListenWord)) ||
+      (activeListenWord === null &&
+        activeListenAyah !== null &&
+        token.surah === activeListenAyah.surah &&
+        token.ayah === activeListenAyah.ayah);
     return {
       visible,
-      active: activeLockedWord !== null && matchesWordRef(token, activeLockedWord),
+      active:
+        (activeLockedWord !== null && matchesWordRef(token, activeLockedWord)) ||
+        isListeningCursor,
       error,
       bookmarked: Boolean(bookmarkedWords[token.id]),
     };
-  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, bookmarkedWords]);
+  }), [words, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, bookmarkedWords]);
 
   const appearanceScript = useMemo(
     () => mushafAppearanceScript(theme, appearances, { burgundyAyahMarks }),

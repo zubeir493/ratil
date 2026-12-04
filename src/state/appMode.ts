@@ -27,8 +27,7 @@ export const APP_MODE_META: Record<AppMode, AppModeMeta> = {
     labelEn: 'Listen',
     labelAr: 'الاستماع',
     subtitle: 'Listen, loop, and pace with a Qari',
-    available: false,
-    comingPhaseLabel: 'Phase B',
+    available: true,
   },
   recite: {
     id: 'recite',

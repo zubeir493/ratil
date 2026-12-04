@@ -53,5 +53,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'onnxruntime-react-native',
     './plugins/withOnnxRuntimeFix',
     'expo-sqlite',
+    [
+      'expo-audio',
+      {
+        enableBackgroundPlayback: true,
+        enableBackgroundRecording: false,
+      },
+    ],
   ],
 });

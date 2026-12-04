@@ -42,6 +42,7 @@ interface HeatmapScreenProps {
     blindMode?: boolean;
   }) => void;
   onDatabaseChanged?: () => void;
+  onResetHeatmap?: () => Promise<void> | void;
 }
 
 type LogFilter = 'all' | PersistedWordEventType;
@@ -61,6 +62,7 @@ export function HeatmapScreen({
   embedded = false,
   onJumpToMushaf,
   onDatabaseChanged,
+  onResetHeatmap,
 }: HeatmapScreenProps) {
   const t = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
@@ -71,6 +73,7 @@ export function HeatmapScreen({
   const [logFilter, setLogFilter] = useState<LogFilter>('all');
   const [logs, setLogs] = useState<WordEventLogEntry[]>([]);
   const [compareSlip, setCompareSlip] = useState<MutashabihatSlip | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -145,6 +148,22 @@ export function HeatmapScreen({
     [loadData, onDatabaseChanged]
   );
 
+  const handleResetHeatmap = useCallback(async () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    setConfirmReset(false);
+    if (onResetHeatmap) {
+      await onResetHeatmap();
+    } else {
+      const db = await getRatilDatabase();
+      await db.resetStabilityHeatmap();
+    }
+    await loadData();
+    onDatabaseChanged?.();
+  }, [confirmReset, loadData, onDatabaseChanged, onResetHeatmap]);
+
   const handleOpenMutashabihatLog = useCallback((entry: WordEventLogEntry) => {
     if (!entry.mutashabihatPairId) return;
     const cat = getMutashabihatByPairId(entry.mutashabihatPairId);
@@ -195,23 +214,53 @@ export function HeatmapScreen({
         </View>
       )}
 
-      <View style={styles.legendRow}>
-        {(['mastered', 'review', 'fragile', 'unseen'] as const).map((tier) => (
-          <View key={tier} style={styles.legendItem}>
-            <View
-              style={[
-                styles.legendDot,
-                {
-                  backgroundColor: tierColors[tier].bg,
-                  borderColor: tierColors[tier].border,
-                },
-              ]}
-            />
-            <Text style={[styles.legendLabel, { color: t.textMuted }]}>
-              {tier[0]!.toUpperCase() + tier.slice(1)}
-            </Text>
-          </View>
-        ))}
+      <View style={styles.legendBar}>
+        <View style={styles.legendRow}>
+          {(['mastered', 'review', 'fragile', 'unseen'] as const).map((tier) => (
+            <View key={tier} style={styles.legendItem}>
+              <View
+                style={[
+                  styles.legendDot,
+                  {
+                    backgroundColor: tierColors[tier].bg,
+                    borderColor: tierColors[tier].border,
+                  },
+                ]}
+              />
+              <Text style={[styles.legendLabel, { color: t.textMuted }]}>
+                {tier[0]!.toUpperCase() + tier.slice(1)}
+              </Text>
+            </View>
+          ))}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={confirmReset ? 'Confirm reset heatmap' : 'Reset stability heatmap'}
+          onPress={() => void handleResetHeatmap()}
+          style={({ pressed }) => [
+            styles.logBtn,
+            {
+              backgroundColor: confirmReset ? t.mistakeSoft : t.surfaceElevated,
+              borderColor: confirmReset ? t.mistake : t.hairline,
+              borderWidth: 1,
+            },
+            pressed && { opacity: 0.78 },
+          ]}
+        >
+          <RotateCcw
+            size={12}
+            strokeWidth={1.85}
+            color={confirmReset ? t.mistakeText : t.accentText}
+          />
+          <Text
+            style={[
+              styles.logBtnText,
+              { color: confirmReset ? t.mistakeText : t.accentText },
+            ]}
+          >
+            {confirmReset ? 'Tap to reset' : 'Reset'}
+          </Text>
+        </Pressable>
       </View>
 
       <ScrollView
@@ -518,7 +567,13 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
   title: { fontFamily: FONT_FAMILIES.displayMedium, fontSize: 25, lineHeight: 29, letterSpacing: -0.4 },
   subtitle: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 13, marginTop: 2 },
-  legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  legendBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, flex: 1 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendDot: { width: 11, height: 11, borderRadius: 4, borderWidth: 1 },
   legendLabel: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 11 },

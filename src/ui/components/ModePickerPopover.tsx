@@ -64,7 +64,7 @@ export function ModePickerPopover({
           style={[
             styles.card,
             {
-              left: Math.max(14, insets.left + 14),
+              right: Math.max(14, insets.right + 14),
               bottom: bottomOffset,
               backgroundColor: theme.surface,
               borderColor: theme.border,

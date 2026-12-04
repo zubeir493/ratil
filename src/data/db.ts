@@ -126,12 +126,14 @@ export interface ReaderSettingsPersisted {
   hesitationThresholdMs: number;
   confirmAfter: 'next-word' | 'delay';
   minConfidence: number;
+  showStabilityHeatmap: boolean;
 }
 
 const DEFAULT_READER_SETTINGS: ReaderSettingsPersisted = {
   hesitationThresholdMs: 2500,
   confirmAfter: 'next-word',
   minConfidence: 0.6,
+  showStabilityHeatmap: false,
 };
 
 const MIGRATIONS_SQL = `
@@ -377,6 +379,7 @@ export class RatilDatabase {
     const rawThreshold = await this.getSetting('hesitation_threshold_ms');
     const rawConfirm = await this.getSetting('confirm_after');
     const rawConfidence = await this.getSetting('min_confidence');
+    const rawHeatmap = await this.getSetting('show_stability_heatmap');
 
     const threshold = rawThreshold ? Number(rawThreshold) : DEFAULT_READER_SETTINGS.hesitationThresholdMs;
     const minConfidence = rawConfidence ? Number(rawConfidence) : DEFAULT_READER_SETTINGS.minConfidence;
@@ -389,6 +392,7 @@ export class RatilDatabase {
       minConfidence: Number.isFinite(minConfidence)
         ? Math.max(0.35, Math.min(0.95, minConfidence))
         : DEFAULT_READER_SETTINGS.minConfidence,
+      showStabilityHeatmap: rawHeatmap === '1',
     };
   }
 
@@ -401,6 +405,9 @@ export class RatilDatabase {
     }
     if (next.minConfidence !== undefined) {
       await this.setSetting('min_confidence', next.minConfidence.toFixed(2));
+    }
+    if (next.showStabilityHeatmap !== undefined) {
+      await this.setSetting('show_stability_heatmap', next.showStabilityHeatmap ? '1' : '0');
     }
   }
 
@@ -737,6 +744,18 @@ export class RatilDatabase {
         `DELETE FROM word_events WHERE surah = ? AND ayah = ? AND word = ?`,
         [surah, ayah, word]
       );
+    });
+  }
+
+  async resetStabilityHeatmap(): Promise<void> {
+    await this.init();
+    await this.enqueueWrite(async () => {
+      await this.db.withTransactionAsync(async () => {
+        await this.db.runAsync(`DELETE FROM takrar_logs`);
+        await this.db.runAsync(`DELETE FROM word_events`);
+        await this.db.runAsync(`DELETE FROM fsrs_cards`);
+        await this.db.runAsync(`DELETE FROM sessions`);
+      });
     });
   }
 

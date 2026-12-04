@@ -23,6 +23,7 @@
     "@tilawa/core": "^2.0.1",
     "expo": "~58.1.0",
     "expo-asset": "~58.0.21",
+    "expo-audio": "~58.0.12",
     "expo-crypto": "~58.0.9",
     "expo-dev-client": "~58.0.22",
     "expo-device": "~58.0.5",

@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
-import { loadBundledMushafFonts } from '@/data/QcfFontManager';
+import {
+  loadBundledMushafFonts,
+  loadMushafPageFont,
+  preloadMushafFontsAround,
+} from '@/data/QcfFontManager';
 import { RatilOpeningScreen } from '@/components/ui/RatilOpeningScreen';
 import { DEFAULT_THEME, FONT_FAMILIES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
@@ -25,7 +29,10 @@ function ReaderApp() {
 
   useEffect(() => {
     let active = true;
-    void loadBundledMushafFonts()
+    void Promise.all([
+      loadBundledMushafFonts(),
+      loadMushafPageFont(1).catch(() => undefined),
+    ])
       .then(() => {
         if (active) setFontsLoaded(true);
       })
@@ -39,6 +46,14 @@ function ReaderApp() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!splashDone) return;
+    const timer = setTimeout(() => {
+      void preloadMushafFontsAround(1, 2);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [splashDone]);
 
   if (showDiagnostics) {
     return (

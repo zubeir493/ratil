@@ -581,11 +581,24 @@ describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
     pump.dispose();
   });
 
-  it('defaults reader confirmation setting to next-word for immediate live feedback', async () => {
+  it('defaults reader confirmation setting to next-word and stability heatmap to disabled, and supports heatmap reset', async () => {
     const mockSqlite = new MockSQLiteDatabase();
     const db = wrapExpoDatabase(mockSqlite as never);
     const ratilDb = new RatilDatabase(db);
     const settings = await ratilDb.getReaderSettings();
     expect(settings.confirmAfter).toBe('next-word');
+    expect(settings.showStabilityHeatmap).toBe(false);
+
+    await ratilDb.saveReaderSettings({ showStabilityHeatmap: true });
+    expect((await ratilDb.getReaderSettings()).showStabilityHeatmap).toBe(true);
+
+    await ratilDb.toggleManualWeakMark({ surah: 2, ayah: 255, word: 1, page: 42 });
+    const beforeReset = await ratilDb.getPageHeatmapOverlay(42);
+    expect(Object.keys(beforeReset.bookmarkedWords).length).toBe(1);
+
+    await ratilDb.resetStabilityHeatmap();
+    const afterReset = await ratilDb.getPageHeatmapOverlay(42);
+    expect(Object.keys(afterReset.bookmarkedWords).length).toBe(0);
+    expect(Object.keys(afterReset.wordErrors).length).toBe(0);
   });
 });

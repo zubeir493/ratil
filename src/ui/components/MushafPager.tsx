@@ -109,7 +109,7 @@ export const MushafPager = React.memo(function MushafPager({
       const target = destination;
       const timer = setTimeout(() => {
         setWarmForcedPage(target);
-      }, 240);
+      }, 90);
       return () => clearTimeout(timer);
     }
 

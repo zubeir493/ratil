@@ -36,6 +36,7 @@ export interface SettingsContentProps {
   onSelectTheme: (id: MushafThemeId) => void;
   onToggleBurgundyAyahMarks?: (enabled: boolean) => void;
   onToggleStabilityHeatmap: (enabled: boolean) => void;
+  onResetStabilityHeatmap?: () => Promise<void> | void;
   onChangeHesitationThresholdMs: (ms: number) => void;
   onChangeConfirmAfter: (mode: 'next-word' | 'delay') => void;
   onChangeMinConfidence: (conf: number) => void;
@@ -73,6 +74,7 @@ export function SettingsContent({
   onSelectTheme,
   onToggleBurgundyAyahMarks,
   onToggleStabilityHeatmap,
+  onResetStabilityHeatmap,
   onChangeHesitationThresholdMs,
   onChangeConfirmAfter,
   onChangeMinConfidence,
@@ -86,6 +88,7 @@ export function SettingsContent({
   const [showHesitationOptions, setShowHesitationOptions] = useState(false);
   const [showErrorOptions, setShowErrorOptions] = useState(false);
   const [showEngine, setShowEngine] = useState(expandEngineInitially || Boolean(engineError));
+  const [confirmHeatmapReset, setConfirmHeatmapReset] = useState(false);
 
   useEffect(() => {
     if (expandEngineInitially || engineError) setShowEngine(true);
@@ -192,6 +195,52 @@ export function SettingsContent({
               onValueChange={onToggleStabilityHeatmap}
             />
           </View>
+
+          {onResetStabilityHeatmap ? (
+            <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+              <View style={styles.rowText}>
+                <Text style={[styles.rowTitle, { color: t.mushafInk }]}>
+                  Reset Stability Heatmap
+                </Text>
+                <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                  Clear recorded heatmap scores, mistakes &amp; FSRS history
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  confirmHeatmapReset ? 'Confirm reset stability heatmap' : 'Reset stability heatmap'
+                }
+                disabled={listening}
+                onPress={() => {
+                  triggerRatilHaptic('selection');
+                  if (!confirmHeatmapReset) {
+                    setConfirmHeatmapReset(true);
+                    return;
+                  }
+                  setConfirmHeatmapReset(false);
+                  void onResetStabilityHeatmap();
+                }}
+                style={({ pressed }) => [
+                  styles.themeChip,
+                  {
+                    backgroundColor: confirmHeatmapReset ? t.mistakeSoft : t.surfaceChrome,
+                    borderColor: confirmHeatmapReset ? t.mistake : t.borderStrong,
+                    opacity: listening ? 0.5 : pressed ? 0.75 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.themeChipText,
+                    { color: confirmHeatmapReset ? t.mistakeText : t.accentText },
+                  ]}
+                >
+                  {confirmHeatmapReset ? 'Tap to reset' : 'Reset'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
 
           <Pressable
             accessibilityRole="button"

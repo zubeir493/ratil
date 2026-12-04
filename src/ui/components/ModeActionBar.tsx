@@ -1,15 +1,31 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
   Minus,
+  Pause,
+  Play,
   Plus,
+  SkipBack,
+  SkipForward,
+  Square,
+  X,
 } from 'lucide-react-native';
+import type {
+  QariDownloadProgress,
+  QariProfile,
+  SurahDownloadStats,
+  WholeQuranDownloadStats,
+} from '@/audio/qariAudio';
+import {
+  PLAYBACK_SPEED_OPTIONS,
+  formatSpeedLabel,
+  type AyahRepeatOption,
+  type PlaybackSpeedOption,
+} from '@/audio/qariPlaybackEngine';
 import { ReciteFab, SegmentedControl } from '@/components/ui';
-import { getSurahMeta } from '@/data/mushafRepository';
 import {
   AYAH_INTERVAL_MAX_MS,
   AYAH_INTERVAL_MIN_MS,
@@ -28,8 +44,11 @@ import {
   type AppMode,
   type ReciteSubMode,
 } from '@/state/appMode';
+import type { QariPlaybackStatus } from '@/state/useQariPlayer';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
+import { ListenSetupPanel } from './ListenSetupPanel';
+import { TargetRangeSection } from './TargetRangeSection';
 
 export const COLLAPSED_BAR_ROW_HEIGHT = 68;
 
@@ -40,7 +59,7 @@ export function getCollapsedModeBarHeight(bottomInset: number): number {
 export interface ModeActionBarProps {
   theme: ThemePalette;
   bottomInset: number;
-  topBarHeight?: number;
+  topInset?: number;
   activeMode: AppMode;
   reciteSubMode: ReciteSubMode;
   targetScope: ReciteTargetScope;
@@ -59,6 +78,40 @@ export interface ModeActionBarProps {
   autoReveal: AutoRevealState;
   showModeHint: boolean;
   subscribeAudioLevel?: (listener: (level: number) => void) => () => void;
+  // Listen mode state & callbacks
+  listenStatus: QariPlaybackStatus;
+  listenQari: QariProfile;
+  listenPlaybackSpeed: PlaybackSpeedOption;
+  listenRepeatPerAyah: AyahRepeatOption;
+  listenLoopRange: boolean;
+  listenEchoPauseEnabled: boolean;
+  listenScope: ReciteTargetScope;
+  listenAyahRange: AyahRangeSelection;
+  listenTargetSurahId: number;
+  listenTarget: ResolvedReciteTarget;
+  listenProgressFraction: number;
+  listenActiveSurahForDownload: number;
+  listenSurahDownloadStats: SurahDownloadStats;
+  listenWholeQuranDownloadStats: WholeQuranDownloadStats;
+  listenDownloadProgress: QariDownloadProgress | null;
+  onListenTogglePlayPause: () => void;
+  onListenStop: () => void;
+  onListenSkipPrev: () => void;
+  onListenSkipNext: () => void;
+  onListenSelectQari: (id: string) => void;
+  onListenChangeSpeed: (speed: PlaybackSpeedOption) => void;
+  onListenChangeRepeatPerAyah: (rep: AyahRepeatOption) => void;
+  onListenToggleLoopRange: () => void;
+  onListenToggleEchoPause: () => void;
+  onListenChangeScope: (scope: ReciteTargetScope) => void;
+  onListenChangeAyahRange: (range: AyahRangeSelection) => void;
+  onListenChangeTargetSurah: (surahId: number) => void;
+  onListenDownloadSurah: () => void;
+  onListenDownloadWholeQuran: () => void;
+  onListenCancelDownload: () => void;
+  onListenDeleteDownloads: () => void;
+  onListenRefreshStats?: () => void;
+  // Shared / Recite / Reveal callbacks
   onDismissModeHint: () => void;
   onOpenModePicker: () => void;
   onSelectMode: (mode: AppMode) => void;
@@ -92,18 +145,12 @@ const SUB_MODE_HINT: Record<ReciteSubMode, string> = {
   takrar: 'Follows live and counts each clean repetition toward your goal.',
 };
 
-const SCOPE_OPTIONS = [
-  { id: 'ayah-range' as const, label: 'Ayah Range' },
-  { id: 'page' as const, label: 'Full Page' },
-  { id: 'surah' as const, label: 'Full Surah' },
-];
-
 const TAKRAR_GOALS = [3, 5, 10, 20] as const;
 
 export function ModeActionBar({
   theme,
   bottomInset,
-  topBarHeight = 0,
+  topInset = 0,
   activeMode,
   reciteSubMode,
   targetScope,
@@ -122,6 +169,38 @@ export function ModeActionBar({
   autoReveal,
   showModeHint,
   subscribeAudioLevel,
+  listenStatus,
+  listenQari,
+  listenPlaybackSpeed,
+  listenRepeatPerAyah,
+  listenLoopRange,
+  listenEchoPauseEnabled,
+  listenScope,
+  listenAyahRange,
+  listenTargetSurahId,
+  listenTarget,
+  listenProgressFraction,
+  listenActiveSurahForDownload,
+  listenSurahDownloadStats,
+  listenWholeQuranDownloadStats,
+  listenDownloadProgress,
+  onListenTogglePlayPause,
+  onListenStop,
+  onListenSkipPrev,
+  onListenSkipNext,
+  onListenSelectQari,
+  onListenChangeSpeed,
+  onListenChangeRepeatPerAyah,
+  onListenToggleLoopRange,
+  onListenToggleEchoPause,
+  onListenChangeScope,
+  onListenChangeAyahRange,
+  onListenChangeTargetSurah,
+  onListenDownloadSurah,
+  onListenDownloadWholeQuran,
+  onListenCancelDownload,
+  onListenDeleteDownloads,
+  onListenRefreshStats,
   onDismissModeHint,
   onOpenModePicker,
   onSelectMode,
@@ -145,10 +224,12 @@ export function ModeActionBar({
   const t = getRatilTokens(theme);
   const [revealPaceOpen, setRevealPaceOpen] = useState(false);
   const [reciteOptionsOpen, setReciteOptionsOpen] = useState(false);
+  const [listenOptionsOpen, setListenOptionsOpen] = useState(false);
 
   useEffect(() => {
     if (activeMode !== 'reveal') setRevealPaceOpen(false);
     if (activeMode !== 'recite') setReciteOptionsOpen(false);
+    if (activeMode !== 'listen') setListenOptionsOpen(false);
   }, [activeMode]);
 
   useEffect(() => {
@@ -159,11 +240,22 @@ export function ModeActionBar({
     return null;
   }
 
+  const closeAllTrays = () => {
+    setRevealPaceOpen(false);
+    setReciteOptionsOpen(false);
+    setListenOptionsOpen(false);
+  };
+
   const handlePrimaryTap = () => {
     if (activeMode === 'recite') {
       setReciteOptionsOpen(false);
       if (listening) onStopRecite();
       else onStartRecite();
+      return;
+    }
+    if (activeMode === 'listen') {
+      setListenOptionsOpen(false);
+      onListenTogglePlayPause();
       return;
     }
     if (activeMode === 'reveal') {
@@ -186,6 +278,10 @@ export function ModeActionBar({
       setReciteOptionsOpen((open) => !open);
       return;
     }
+    if (activeMode === 'listen') {
+      setListenOptionsOpen((open) => !open);
+      return;
+    }
     if (activeMode === 'reveal') {
       setRevealPaceOpen((open) => !open);
       return;
@@ -193,25 +289,11 @@ export function ModeActionBar({
     onOpenModePicker();
   };
 
-  const rangeSurahMax = getSurahMeta(ayahRange.surah)?.versesCount ?? 286;
-  const nudgeFromAyah = (delta: number) => {
-    const nextFrom = Math.max(1, Math.min(rangeSurahMax, ayahRange.fromAyah + delta));
-    const nextTo = Math.max(nextFrom, ayahRange.toAyah);
-    onChangeAyahRange({ surah: ayahRange.surah, fromAyah: nextFrom, toAyah: nextTo });
-  };
-  const nudgeToAyah = (delta: number) => {
-    const nextTo = Math.max(1, Math.min(rangeSurahMax, ayahRange.toAyah + delta));
-    const nextFrom = Math.min(ayahRange.fromAyah, nextTo);
-    onChangeAyahRange({ surah: ayahRange.surah, fromAyah: nextFrom, toAyah: nextTo });
-  };
-  const selectRangeSurah = (surahId: number) => {
-    const meta = getSurahMeta(surahId);
-    const maxA = meta?.versesCount ?? 1;
-    onChangeAyahRange({
-      surah: surahId,
-      fromAyah: 1,
-      toAyah: Math.min(maxA, 3),
-    });
+  const handleCycleListenSpeed = () => {
+    triggerRatilHaptic('selection');
+    const idx = PLAYBACK_SPEED_OPTIONS.indexOf(listenPlaybackSpeed);
+    const next = PLAYBACK_SPEED_OPTIONS[(idx + 1) % PLAYBACK_SPEED_OPTIONS.length]!;
+    onListenChangeSpeed(next);
   };
 
   const isWordUnit = autoReveal.unit === 'word';
@@ -226,15 +308,25 @@ export function ModeActionBar({
   const topProgress =
     activeMode === 'reveal'
       ? revealProgress
-      : activeMode === 'recite' && listening && reciteSubMode === 'takrar'
-        ? takrarProgress
-        : activeMode === 'recite' && listening && reciteSubMode === 'memorize'
-          ? targetProgress.fraction
-          : null;
+      : activeMode === 'listen' && listenStatus !== 'idle'
+        ? listenProgressFraction
+        : activeMode === 'recite' && listening && reciteSubMode === 'takrar'
+          ? takrarProgress
+          : activeMode === 'recite' && listening && reciteSubMode === 'memorize'
+            ? targetProgress.fraction
+            : null;
 
-  const fabBusy = activeMode === 'recite' && preparing;
+  const listenActive =
+    activeMode === 'listen' && (listenStatus === 'playing' || listenStatus === 'echo_pause');
+  const fabBusy =
+    (activeMode === 'recite' && preparing) ||
+    (activeMode === 'listen' && listenStatus === 'loading');
+
+  // Keep Recite & Listen FABs solid filled burgundy (never outline when paused)
   const fabState =
-    (activeMode === 'recite' && listening) || (activeMode === 'reveal' && autoReveal.playing)
+    (activeMode === 'recite' && listening) ||
+    listenActive ||
+    (activeMode === 'reveal' && autoReveal.playing)
       ? 'listening'
       : activeMode === 'reveal' &&
           !autoReveal.playing &&
@@ -247,6 +339,7 @@ export function ModeActionBar({
   const meta = APP_MODE_META[activeMode];
   const trayOpen =
     (activeMode === 'recite' && reciteOptionsOpen && !listening) ||
+    (activeMode === 'listen' && listenOptionsOpen) ||
     (activeMode === 'reveal' && revealPaceOpen);
 
   const stylePillLabel =
@@ -258,7 +351,7 @@ export function ModeActionBar({
           ? `Takrar ${takrarCount}/${takrarGoal}`
           : `Takrar ${takrarGoal}×`;
 
-  const showLiveStrip =
+  const showReciteLiveStrip =
     !trayOpen &&
     activeMode === 'recite' &&
     listening &&
@@ -275,40 +368,458 @@ export function ModeActionBar({
     default: {},
   });
 
+  const fabCustomIcon =
+    activeMode === 'listen'
+      ? listenActive
+        ? <Pause size={20} strokeWidth={2.2} color={t.fabIconColor} fill={t.fabIconColor} />
+        : (
+          <Play
+            size={21}
+            strokeWidth={1.9}
+            color={t.fabIconColor}
+            fill={t.fabIconColor}
+            style={{ marginLeft: 2 }}
+          />
+        )
+      : undefined;
+
+  const trayHeading =
+    activeMode === 'recite'
+      ? 'Recitation Setup'
+      : activeMode === 'listen'
+        ? 'Listen Setup'
+        : 'Auto-Reveal Pace';
+
   return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        styles.overlayRoot,
-        trayOpen ? [styles.overlayExpanded, { top: topBarHeight }] : styles.overlayCollapsed,
-      ]}
-    >
-      {/* Full-canvas popup panel up to TopBar — never resizes the Mushaf */}
-      {trayOpen && (
+    <>
+      <View pointerEvents="box-none" style={styles.overlayCollapsed}>
         <View
-          accessibilityViewIsModal
           style={[
-            styles.overlaySheet,
+            styles.wrapper,
             {
-              backgroundColor: t.surfaceChrome,
-              borderTopColor: t.hairline,
+              backgroundColor: t.mushafPaper,
+              paddingBottom: Math.max(bottomInset, 8),
             },
           ]}
         >
+          {topProgress !== null && (
+            <View style={[styles.progressTrack, { backgroundColor: t.surfaceElevated }]}>
+              <View
+                style={{
+                  width: `${Math.min(1, Math.max(0, topProgress)) * 100}%`,
+                  height: '100%',
+                  backgroundColor: activeMode === 'listen' ? t.brandGold : t.brandPrimary,
+                }}
+              />
+            </View>
+          )}
+
+          {showModeHint && !trayOpen && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss mode switcher hint"
+              onPress={onDismissModeHint}
+              style={[styles.hintPill, { backgroundColor: t.mushafInk }]}
+            >
+              <Text style={[styles.hintText, { color: t.mushafPaper }]}>
+                Hold FAB to switch mode
+              </Text>
+            </Pressable>
+          )}
+
+          {showReciteLiveStrip && (
+            <View
+              style={[
+                styles.liveStrip,
+                { backgroundColor: t.surfaceChrome, borderBottomColor: t.hairline },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.liveStripText,
+                  { color: liveStatus ? t.accentText : t.mushafInk },
+                ]}
+              >
+                {liveStatus
+                  ? liveStatus
+                  : reciteSubMode === 'takrar'
+                    ? `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`
+                    : `Memorize · ${activeTarget.description}`}
+              </Text>
+              <Text style={[styles.liveStripCount, { color: t.textMuted }]}>
+                {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.barRow}>
+            {activeMode === 'listen' ? (
+              <View style={styles.leftCluster}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Listen settings"
+                  accessibilityState={{ expanded: trayOpen }}
+                  onPress={handleToggleTray}
+                  style={({ pressed }) => [
+                    styles.miniCircleBtn,
+                    circleShadow,
+                    {
+                      backgroundColor: t.surfaceChrome,
+                      borderColor: trayOpen ? t.brandPrimary : t.pillBorder,
+                    },
+                    pressed && { opacity: 0.78 },
+                  ]}
+                >
+                  <ChevronUp size={17} strokeWidth={1.85} color={t.mushafInk} />
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous ayah"
+                  disabled={listenStatus === 'idle'}
+                  onPress={() => {
+                    triggerRatilHaptic('selection');
+                    onListenSkipPrev();
+                  }}
+                  style={({ pressed }) => [
+                    styles.miniCircleBtn,
+                    circleShadow,
+                    {
+                      backgroundColor: t.surfaceChrome,
+                      borderColor: t.pillBorder,
+                      opacity: listenStatus === 'idle' ? 0.45 : 1,
+                    },
+                    pressed && { opacity: 0.78 },
+                  ]}
+                >
+                  <SkipBack size={15} strokeWidth={1.9} color={t.mushafInk} />
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Next ayah"
+                  disabled={listenStatus === 'idle'}
+                  onPress={() => {
+                    triggerRatilHaptic('selection');
+                    onListenSkipNext();
+                  }}
+                  style={({ pressed }) => [
+                    styles.miniCircleBtn,
+                    circleShadow,
+                    {
+                      backgroundColor: t.surfaceChrome,
+                      borderColor: t.pillBorder,
+                      opacity: listenStatus === 'idle' ? 0.45 : 1,
+                    },
+                    pressed && { opacity: 0.78 },
+                  ]}
+                >
+                  <SkipForward size={15} strokeWidth={1.9} color={t.mushafInk} />
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Playback speed ${formatSpeedLabel(listenPlaybackSpeed)}. Tap to change`}
+                  onPress={handleCycleListenSpeed}
+                  style={({ pressed }) => [
+                    styles.speedPill,
+                    {
+                      backgroundColor:
+                        listenPlaybackSpeed !== 1 ? t.roseVeil : t.surfaceChrome,
+                      borderColor:
+                        listenPlaybackSpeed !== 1 ? t.brandPrimary : t.pillBorder,
+                    },
+                    pressed && { opacity: 0.78 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.speedPillText,
+                      {
+                        color:
+                          listenPlaybackSpeed !== 1 ? t.accentText : t.mushafInk,
+                      },
+                    ]}
+                  >
+                    {formatSpeedLabel(listenPlaybackSpeed)}
+                  </Text>
+                </Pressable>
+
+                {listenStatus !== 'idle' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop audio playback"
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      onListenStop();
+                    }}
+                    style={({ pressed }) => [
+                      styles.miniCircleBtn,
+                      circleShadow,
+                      {
+                        backgroundColor: t.surfaceChrome,
+                        borderColor: t.pillBorder,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Square
+                      size={13}
+                      strokeWidth={2}
+                      color={t.brandPrimary}
+                      fill={t.brandPrimary}
+                    />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reciter ${listenQari.shortName}. Tap to change`}
+                    onPress={handleToggleTray}
+                    style={({ pressed }) => [
+                      styles.listenQariPill,
+                      {
+                        backgroundColor: t.surfaceChrome,
+                        borderColor: t.pillBorder,
+                      },
+                      pressed && { opacity: 0.8 },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.contextRangeText, { color: t.mushafInk }]}
+                    >
+                      {listenQari.shortName}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : (
+              <View style={styles.leftCluster}>
+                <View style={styles.miniCircleCluster}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      activeMode === 'recite'
+                        ? 'Toggle recitation range and mode options'
+                        : activeMode === 'reveal'
+                          ? 'Toggle auto-reveal pace'
+                          : 'Open mode picker'
+                    }
+                    accessibilityState={{ expanded: trayOpen }}
+                    disabled={activeMode === 'recite' && (listening || preparing)}
+                    onPress={handleToggleTray}
+                    style={({ pressed }) => [
+                      styles.miniCircleBtn,
+                      circleShadow,
+                      {
+                        backgroundColor: t.surfaceChrome,
+                        borderColor:
+                          activeMode === 'recite' && reciteSubMode !== 'free'
+                            ? t.brandPrimary
+                            : t.pillBorder,
+                        opacity:
+                          activeMode === 'recite' && (listening || preparing)
+                            ? 0.55
+                            : 1,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <ChevronUp
+                      size={17}
+                      strokeWidth={1.85}
+                      color={
+                        activeMode === 'recite' && reciteSubMode !== 'free'
+                          ? t.brandPrimary
+                          : t.mushafInk
+                      }
+                    />
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      masked ? 'Show words' : 'Hide words with Hifdh veil'
+                    }
+                    accessibilityState={{ selected: masked }}
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      if (activeMode === 'reveal') {
+                        if (autoReveal.revealedWordCount > 0) onHideAllPage();
+                        else onRevealAllPage();
+                        return;
+                      }
+                      onToggleBlindMode();
+                    }}
+                    style={({ pressed }) => [
+                      styles.miniCircleBtn,
+                      circleShadow,
+                      {
+                        backgroundColor: masked ? t.roseVeil : t.surfaceChrome,
+                        borderColor: masked ? t.brandPrimary : t.pillBorder,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <BlindIcon size={16} strokeWidth={1.85} color={t.brandPrimary} />
+                  </Pressable>
+                </View>
+
+                {activeMode === 'recite' && (reciteSubMode !== 'free' || mistakeCount > 0) && (
+                  <View style={styles.contextualBadges}>
+                    {reciteSubMode !== 'free' && (
+                      <Pressable
+                        disabled={listening || preparing}
+                        onPress={() => setReciteOptionsOpen((open) => !open)}
+                        style={[
+                          styles.contextRangePill,
+                          {
+                            backgroundColor: t.rangePillBg,
+                            borderColor: t.brandPrimary,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.contextRangeText, { color: t.accentText }]}
+                        >
+                          {stylePillLabel}
+                        </Text>
+                      </Pressable>
+                    )}
+
+                    {mistakeCount > 0 && (
+                      <View
+                        style={[
+                          styles.statusDotPill,
+                          {
+                            backgroundColor: t.mistakeSoft,
+                            borderColor: t.mistake,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.statusDotText, { color: t.mistakeText }]}>
+                          {mistakeCount}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {activeMode === 'reveal' && (
+                  <View style={styles.revealPills}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Hide previous ayah. Hold to hide entire page"
+                      delayLongPress={320}
+                      onPress={onStepPrevAyah}
+                      onLongPress={() => {
+                        triggerRatilHaptic('selection');
+                        onHideAllPage();
+                      }}
+                      style={({ pressed }) => [
+                        styles.stepperPill,
+                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                        pressed && { backgroundColor: t.roseVeil },
+                      ]}
+                    >
+                      <Text style={[styles.contextText, { color: t.mushafInk }]}>− Ayah</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Reveal next ayah. Hold to show entire page"
+                      delayLongPress={320}
+                      onPress={onStepNextAyah}
+                      onLongPress={() => {
+                        triggerRatilHaptic('selection');
+                        onRevealAllPage();
+                      }}
+                      style={({ pressed }) => [
+                        styles.stepperPill,
+                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                        pressed && { backgroundColor: t.roseVeil },
+                      ]}
+                    >
+                      <Text style={[styles.contextText, { color: t.mushafInk }]}>+ Ayah</Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                {!meta.available && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onSelectMode('recite')}
+                    style={[
+                      styles.contextRangePill,
+                      { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
+                    ]}
+                  >
+                    <Text numberOfLines={1} style={[styles.placeholderText, { color: t.textMuted }]}>
+                      {meta.comingPhaseLabel} · Recite
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            <ReciteFab
+              theme={theme}
+              size={56}
+              state={fabState}
+              iconKind={activeMode === 'recite' ? (listening ? 'mic' : 'play') : 'play'}
+              customIcon={fabCustomIcon}
+              busy={fabBusy}
+              subscribeAudioLevel={subscribeAudioLevel}
+              onPress={handlePrimaryTap}
+              onLongPress={handleFabLongPress}
+              accessibilityLabel={`${meta.labelEn} mode button. Tap for primary action, hold to switch mode`}
+              accessibilityHint="Double-tap and hold to open the 5-mode picker"
+            />
+          </View>
+        </View>
+      </View>
+
+      <Modal
+        visible={trayOpen}
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={closeAllTrays}
+      >
+        <View
+          style={[
+            styles.modalRoot,
+            {
+              backgroundColor: t.surfaceChrome,
+              paddingTop: Math.max(topInset, 16),
+              paddingBottom: Math.max(bottomInset, 12),
+            },
+          ]}
+        >
+          <View style={[styles.modalTopBar, { borderBottomColor: t.hairline }]}>
+            <Text style={[styles.sheetTitle, { color: t.mushafInk }]}>
+              {trayHeading}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Close ${trayHeading}`}
+              onPress={closeAllTrays}
+              style={({ pressed }) => [
+                styles.modalCloseBtn,
+                { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                pressed && { opacity: 0.75 },
+              ]}
+            >
+              <X size={18} strokeWidth={2} color={t.mushafInk} />
+            </Pressable>
+          </View>
+
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.sheetScrollContent}
           >
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: t.mushafInk }]}>
-                {activeMode === 'recite' ? 'Recitation Setup' : 'Auto-Reveal Pace'}
-              </Text>
-              <Text style={[styles.sheetSubtitle, { color: t.textMuted }]}>
-                Adjust options below, then tap the play button or downward arrow to return.
-              </Text>
-            </View>
-
             {activeMode === 'recite' ? (
               <View style={styles.sheetSection}>
                 <SegmentedControl
@@ -324,111 +835,18 @@ export function ModeActionBar({
                 </Text>
 
                 {reciteSubMode !== 'free' && (
-                  <View style={styles.sheetSection}>
-                    <SegmentedControl
-                      options={SCOPE_OPTIONS}
-                      selectedId={targetScope}
-                      theme={theme}
-                      disabled={preparing}
-                      onSelect={onChangeTargetScope}
-                    />
-
-                    {pageSurahs.length > 1 &&
-                      (targetScope === 'ayah-range' || targetScope === 'surah') && (
-                        <View style={styles.chipRow}>
-                          {pageSurahs.map((sId) => {
-                            const activeId =
-                              targetScope === 'ayah-range' ? ayahRange.surah : targetSurahId;
-                            const selected = activeId === sId;
-                            const sName = getSurahMeta(sId)?.nameSimple ?? `Surah ${sId}`;
-                            return (
-                              <Pressable
-                                key={sId}
-                                disabled={preparing}
-                                onPress={() =>
-                                  targetScope === 'ayah-range'
-                                    ? selectRangeSurah(sId)
-                                    : onChangeTargetSurah(sId)
-                                }
-                                style={[
-                                  styles.miniChip,
-                                  {
-                                    backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                                    borderColor: selected ? t.brandPrimary : t.hairline,
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.miniChipText,
-                                    { color: selected ? t.accentText : t.mushafInk },
-                                  ]}
-                                >
-                                  {sId}. {sName}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      )}
-
-                    {targetScope === 'ayah-range' && (
-                      <View
-                        style={[
-                          styles.rangeCard,
-                          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-                        ]}
-                      >
-                        <View style={styles.rangeRow}>
-                          <View style={styles.rangeGroup}>
-                            <Text style={[styles.rangeLabel, { color: t.textMuted }]}>From</Text>
-                            <Pressable
-                              accessibilityLabel="Decrease start ayah"
-                              onPress={() => nudgeFromAyah(-1)}
-                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                            >
-                              <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                            </Pressable>
-                            <Text style={[styles.rangeNum, { color: t.mushafInk }]}>
-                              {ayahRange.fromAyah}
-                            </Text>
-                            <Pressable
-                              accessibilityLabel="Increase start ayah"
-                              onPress={() => nudgeFromAyah(1)}
-                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                            >
-                              <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                            </Pressable>
-                          </View>
-
-                          <View style={styles.rangeGroup}>
-                            <Text style={[styles.rangeLabel, { color: t.textMuted }]}>To</Text>
-                            <Pressable
-                              accessibilityLabel="Decrease end ayah"
-                              onPress={() => nudgeToAyah(-1)}
-                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                            >
-                              <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                            </Pressable>
-                            <Text style={[styles.rangeNum, { color: t.mushafInk }]}>
-                              {ayahRange.toAyah}
-                            </Text>
-                            <Pressable
-                              accessibilityLabel="Increase end ayah"
-                              onPress={() => nudgeToAyah(1)}
-                              style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                            >
-                              <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                            </Pressable>
-                          </View>
-                        </View>
-                      </View>
-                    )}
-
-                    <Text style={[styles.targetSummary, { color: t.accentText }]}>
-                      Target: {activeTarget.description}
-                    </Text>
-                  </View>
+                  <TargetRangeSection
+                    theme={theme}
+                    scope={targetScope}
+                    ayahRange={ayahRange}
+                    targetSurahId={targetSurahId}
+                    pageSurahs={pageSurahs}
+                    target={activeTarget}
+                    disabled={preparing}
+                    onChangeScope={onChangeTargetScope}
+                    onChangeAyahRange={onChangeAyahRange}
+                    onChangeTargetSurah={onChangeTargetSurah}
+                  />
                 )}
 
                 {reciteSubMode === 'takrar' && (
@@ -476,7 +894,9 @@ export function ModeActionBar({
                         >
                           <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
                         </Pressable>
-                        <Text style={[styles.rangeNum, { color: t.accentText }]}>{takrarGoal}×</Text>
+                        <Text style={[styles.rangeNum, { color: t.accentText }]}>
+                          {takrarGoal}×
+                        </Text>
                         <Pressable
                           accessibilityLabel="Increase repeat goal"
                           onPress={() => onChangeTakrarGoal(Math.min(99, takrarGoal + 1))}
@@ -489,6 +909,37 @@ export function ModeActionBar({
                   </View>
                 )}
               </View>
+            ) : activeMode === 'listen' ? (
+              <ListenSetupPanel
+                theme={theme}
+                qariId={listenQari.id}
+                playbackSpeed={listenPlaybackSpeed}
+                repeatPerAyah={listenRepeatPerAyah}
+                loopRange={listenLoopRange}
+                echoPauseEnabled={listenEchoPauseEnabled}
+                scope={listenScope}
+                ayahRange={listenAyahRange}
+                targetSurahId={listenTargetSurahId}
+                pageSurahs={pageSurahs}
+                target={listenTarget}
+                activeSurahForDownload={listenActiveSurahForDownload}
+                surahDownloadStats={listenSurahDownloadStats}
+                wholeQuranDownloadStats={listenWholeQuranDownloadStats}
+                downloadProgress={listenDownloadProgress}
+                onSelectQari={onListenSelectQari}
+                onChangeSpeed={onListenChangeSpeed}
+                onChangeRepeatPerAyah={onListenChangeRepeatPerAyah}
+                onToggleLoopRange={onListenToggleLoopRange}
+                onToggleEchoPause={onListenToggleEchoPause}
+                onChangeScope={onListenChangeScope}
+                onChangeAyahRange={onListenChangeAyahRange}
+                onChangeTargetSurah={onListenChangeTargetSurah}
+                onDownloadSurah={onListenDownloadSurah}
+                onDownloadWholeQuran={onListenDownloadWholeQuran}
+                onCancelDownload={onListenCancelDownload}
+                onDeleteDownloads={onListenDeleteDownloads}
+                onRefreshStats={onListenRefreshStats}
+              />
             ) : (
               <View
                 style={[
@@ -526,7 +977,9 @@ export function ModeActionBar({
                     <Pressable
                       accessibilityLabel="Faster reveal pace"
                       onPress={() =>
-                        onChangeRevealIntervalMs(Math.max(intervalMin, currentInterval - intervalStep))
+                        onChangeRevealIntervalMs(
+                          Math.max(intervalMin, currentInterval - intervalStep)
+                        )
                       }
                       style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
                     >
@@ -538,7 +991,9 @@ export function ModeActionBar({
                     <Pressable
                       accessibilityLabel="Slower reveal pace"
                       onPress={() =>
-                        onChangeRevealIntervalMs(Math.min(intervalMax, currentInterval + intervalStep))
+                        onChangeRevealIntervalMs(
+                          Math.min(intervalMax, currentInterval + intervalStep)
+                        )
                       }
                       style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
                     >
@@ -550,270 +1005,38 @@ export function ModeActionBar({
             )}
           </ScrollView>
         </View>
-      )}
-
-      {/* Persistent Bottom Chrome */}
-      <View
-        style={[
-          styles.wrapper,
-          {
-            backgroundColor: t.mushafPaper,
-            borderTopColor: t.hairline,
-            paddingBottom: Math.max(bottomInset, 8),
-          },
-        ]}
-      >
-        {topProgress !== null && (
-          <View style={[styles.progressTrack, { backgroundColor: t.surfaceElevated }]}>
-            <View
-              style={{
-                width: `${Math.min(1, Math.max(0, topProgress)) * 100}%`,
-                height: '100%',
-                backgroundColor: t.brandPrimary,
-              }}
-            />
-          </View>
-        )}
-
-        {showModeHint && !trayOpen && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss mode switcher hint"
-            onPress={onDismissModeHint}
-            style={[styles.hintPill, { backgroundColor: t.mushafInk }]}
-          >
-            <Text style={[styles.hintText, { color: t.mushafPaper }]}>
-              Hold FAB to switch mode
-            </Text>
-          </Pressable>
-        )}
-
-        {showLiveStrip && (
-          <View
-            style={[
-              styles.liveStrip,
-              { backgroundColor: t.surfaceChrome, borderBottomColor: t.hairline },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.liveStripText,
-                { color: liveStatus ? t.accentText : t.mushafInk },
-              ]}
-            >
-              {liveStatus
-                ? liveStatus
-                : reciteSubMode === 'takrar'
-                  ? `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`
-                  : `Memorize · ${activeTarget.description}`}
-            </Text>
-            <Text style={[styles.liveStripCount, { color: t.textMuted }]}>
-              {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
-            </Text>
-          </View>
-        )}
-
-        {/* Main Reader Bottom Bar: Left 2 circular ivory buttons (chevron + Hifdh veil) | Right glowing burgundy FAB */}
-        <View style={styles.barRow}>
-          <View style={styles.leftCluster}>
-            <View style={styles.miniCircleCluster}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  activeMode === 'recite'
-                    ? 'Toggle recitation range and mode options'
-                    : activeMode === 'reveal'
-                      ? 'Toggle auto-reveal pace'
-                      : 'Open mode picker'
-                }
-                accessibilityState={{ expanded: trayOpen }}
-                disabled={listening || preparing}
-                onPress={handleToggleTray}
-                style={({ pressed }) => [
-                  styles.miniCircleBtn,
-                  circleShadow,
-                  {
-                    backgroundColor: trayOpen ? t.roseVeil : t.surfaceChrome,
-                    borderColor:
-                      trayOpen || (activeMode === 'recite' && reciteSubMode !== 'free')
-                        ? t.brandPrimary
-                        : t.pillBorder,
-                    opacity: listening || preparing ? 0.55 : 1,
-                  },
-                  pressed && { opacity: 0.78 },
-                ]}
-              >
-                {trayOpen ? (
-                  <ChevronDown size={17} strokeWidth={1.85} color={t.brandPrimary} />
-                ) : (
-                  <ChevronUp
-                    size={17}
-                    strokeWidth={1.85}
-                    color={reciteSubMode !== 'free' ? t.brandPrimary : t.mushafInk}
-                  />
-                )}
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={masked ? 'Show words' : 'Hide words with Hifdh veil'}
-                accessibilityState={{ selected: masked }}
-                onPress={() => {
-                  triggerRatilHaptic('selection');
-                  if (activeMode === 'reveal') {
-                    if (autoReveal.revealedWordCount > 0) onHideAllPage();
-                    else onRevealAllPage();
-                    return;
-                  }
-                  onToggleBlindMode();
-                }}
-                style={({ pressed }) => [
-                  styles.miniCircleBtn,
-                  circleShadow,
-                  {
-                    backgroundColor: masked ? t.roseVeil : t.surfaceChrome,
-                    borderColor: masked ? t.brandPrimary : t.pillBorder,
-                  },
-                  pressed && { opacity: 0.78 },
-                ]}
-              >
-                <BlindIcon
-                  size={16}
-                  strokeWidth={1.85}
-                  color={t.brandPrimary}
-                />
-              </Pressable>
-            </View>
-
-            {activeMode === 'recite' && (reciteSubMode !== 'free' || mistakeCount > 0) && (
-              <View style={styles.contextualBadges}>
-                {reciteSubMode !== 'free' && (
-                  <Pressable
-                    disabled={listening || preparing}
-                    onPress={() => setReciteOptionsOpen((open) => !open)}
-                    style={[
-                      styles.contextRangePill,
-                      {
-                        backgroundColor: t.rangePillBg,
-                        borderColor: t.brandPrimary,
-                      },
-                    ]}
-                  >
-                    <Text numberOfLines={1} style={[styles.contextRangeText, { color: t.accentText }]}>
-                      {stylePillLabel}
-                    </Text>
-                  </Pressable>
-                )}
-
-                {mistakeCount > 0 && (
-                  <View
-                    style={[
-                      styles.statusDotPill,
-                      {
-                        backgroundColor: t.mistakeSoft,
-                        borderColor: t.mistake,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.statusDotText, { color: t.mistakeText }]}>
-                      {mistakeCount}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            )}
-
-            {activeMode === 'reveal' && (
-              <View style={styles.revealPills}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Hide previous ayah. Hold to hide entire page"
-                  delayLongPress={320}
-                  onPress={onStepPrevAyah}
-                  onLongPress={() => {
-                    triggerRatilHaptic('selection');
-                    onHideAllPage();
-                  }}
-                  style={({ pressed }) => [
-                    styles.stepperPill,
-                    { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
-                    pressed && { backgroundColor: t.roseVeil },
-                  ]}
-                >
-                  <Text style={[styles.contextText, { color: t.mushafInk }]}>− Ayah</Text>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Reveal next ayah. Hold to show entire page"
-                  delayLongPress={320}
-                  onPress={onStepNextAyah}
-                  onLongPress={() => {
-                    triggerRatilHaptic('selection');
-                    onRevealAllPage();
-                  }}
-                  style={({ pressed }) => [
-                    styles.stepperPill,
-                    { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
-                    pressed && { backgroundColor: t.roseVeil },
-                  ]}
-                >
-                  <Text style={[styles.contextText, { color: t.mushafInk }]}>+ Ayah</Text>
-                </Pressable>
-              </View>
-            )}
-
-            {!meta.available && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => onSelectMode('recite')}
-                style={[
-                  styles.contextRangePill,
-                  { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
-                ]}
-              >
-                <Text numberOfLines={1} style={[styles.placeholderText, { color: t.textMuted }]}>
-                  {meta.comingPhaseLabel} · Recite
-                </Text>
-              </Pressable>
-            )}
-          </View>
-
-          <ReciteFab
-            theme={theme}
-            size={56}
-            state={fabState}
-            iconKind={activeMode === 'recite' ? (listening ? 'mic' : 'play') : 'play'}
-            busy={fabBusy}
-            subscribeAudioLevel={subscribeAudioLevel}
-            onPress={handlePrimaryTap}
-            onLongPress={handleFabLongPress}
-            accessibilityLabel={`${meta.labelEn} mode button. Tap for primary action, hold to switch mode`}
-            accessibilityHint="Double-tap and hold to open the 5-mode picker"
-          />
-        </View>
-      </View>
-    </View>
+      </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  overlayRoot: {
+  overlayCollapsed: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-  },
-  overlayCollapsed: {
     zIndex: 18,
   },
-  overlayExpanded: {
-    zIndex: 30,
-  },
-  overlaySheet: {
+  wrapper: {},
+  modalRoot: {
     flex: 1,
-    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  modalTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sheetScrollContent: {
     alignSelf: 'center',
@@ -821,22 +1044,14 @@ const styles = StyleSheet.create({
     maxWidth: 640,
     paddingHorizontal: 18,
     paddingTop: 18,
-    paddingBottom: 24,
+    paddingBottom: 32,
     gap: 16,
-  },
-  sheetHeader: {
-    gap: 4,
   },
   sheetTitle: {
     fontFamily: FONT_FAMILIES.displayMedium,
-    fontSize: 22,
+    fontSize: 21,
     lineHeight: 26,
     letterSpacing: -0.35,
-  },
-  sheetSubtitle: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 13,
-    lineHeight: 18,
   },
   sheetSection: {
     gap: 12,
@@ -846,9 +1061,6 @@ const styles = StyleSheet.create({
     borderRadius: RADII.card,
     padding: 14,
     gap: 10,
-  },
-  wrapper: {
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   progressTrack: {
     height: 2,
@@ -900,21 +1112,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  rangeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
   rangeGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  rangeLabel: {
-    fontFamily: FONT_FAMILIES.uiMedium,
-    fontSize: 12,
-    marginRight: 2,
   },
   rangeNum: {
     minWidth: 28,
@@ -922,10 +1123,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 13,
     fontVariant: ['tabular-nums'],
-  },
-  targetSummary: {
-    fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 12.5,
   },
   goalBar: {
     flexDirection: 'row',
@@ -990,7 +1187,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     minWidth: 0,
   },
   miniCircleCluster: {
@@ -1005,6 +1202,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  speedPill: {
+    height: 38,
+    minWidth: 44,
+    paddingHorizontal: 10,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  speedPillText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  listenQariPill: {
+    height: 38,
+    paddingHorizontal: 11,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 1,
   },
   contextualBadges: {
     flexDirection: 'row',
