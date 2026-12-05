@@ -41,8 +41,7 @@ export const APP_MODE_META: Record<AppMode, AppModeMeta> = {
     labelEn: 'Test',
     labelAr: 'الاختبار',
     subtitle: 'Audio or text prompts from your hifdh',
-    available: false,
-    comingPhaseLabel: 'Phase D',
+    available: true,
   },
   reveal: {
     id: 'reveal',

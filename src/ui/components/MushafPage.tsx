@@ -14,15 +14,28 @@ import { loadMushafPageFont } from '@/data/QcfFontManager';
 import decorations from '@/data/mushafDecoration.json';
 import { isWordVisibleInMask, type AutoRevealState } from '@/hifdh/autoRevealController';
 import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
-import { measureMushaf } from './mushafGeometry';
+import {
+  MUSHAF_PAGE_FOOTER_HEIGHT,
+  measureMushaf,
+  measureMushafVerticalHeight,
+} from './mushafGeometry';
 import { createMushafHtml, mushafAppearanceScript, mushafLayoutScript, type WordAppearance } from './mushafHtml';
 import { WordToken, type WordErrorTone } from './WordToken';
+
+export interface AlwaysVisibleUpToRef {
+  surah: number;
+  ayah: number;
+  includeAyah: boolean;
+}
 
 export interface MushafPageProps {
   pageData: MushafPageData;
   isCurrent: boolean;
   width: number;
   height: number;
+  vertical?: boolean;
+  showPageFooter?: boolean;
+  fontScale?: number;
   theme: ThemePalette;
   burgundyAyahMarks?: boolean;
   blindMode: boolean;
@@ -33,6 +46,7 @@ export interface MushafPageProps {
   activeQariTurnAyahs?: ReadonlyArray<{ surah: number; ayah: number }> | null;
   activeQariTurnWord?: WordRef | null;
   alwaysVisibleAyahKeys?: Readonly<Record<string, true>>;
+  alwaysVisibleUpToRef?: AlwaysVisibleUpToRef | null;
   micRevealedWordCount: number;
   manuallyRevealedWords?: Readonly<Record<string, true>>;
   blockedWordIds?: Readonly<Record<string, true>>;
@@ -115,6 +129,9 @@ export const MushafPage = React.memo(function MushafPage({
   isCurrent,
   width,
   height,
+  vertical = false,
+  showPageFooter = false,
+  fontScale = 1,
   theme,
   burgundyAyahMarks = true,
   blindMode,
@@ -125,6 +142,7 @@ export const MushafPage = React.memo(function MushafPage({
   activeQariTurnAyahs = null,
   activeQariTurnWord = null,
   alwaysVisibleAyahKeys,
+  alwaysVisibleUpToRef = null,
   micRevealedWordCount,
   manuallyRevealedWords,
   blockedWordIds,
@@ -136,21 +154,76 @@ export const MushafPage = React.memo(function MushafPage({
   onDoubleTapWord,
   onPressAyahMarker,
 }: MushafPageProps) {
-  const [font, setFont] = useState<string | null>(null);
+  const [font, setFont] = useState<string | Readonly<Record<number, string>> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [rendered, setRendered] = useState(false);
 
+  const uniqueFontPages = useMemo(() => {
+    const pages = new Set<number>();
+    pages.add(pageData.page);
+    for (const line of pageData.lines) {
+      if (line.type !== 'text') continue;
+      for (const tok of line.tokens) {
+        if (tok.fontPage && tok.fontPage >= 1) {
+          pages.add(tok.fontPage);
+        }
+      }
+    }
+    return Array.from(pages).sort((a, b) => a - b);
+  }, [pageData]);
+
+  const fontPagesKey = uniqueFontPages.join(',');
+
   useEffect(() => {
     let active = true;
-    void loadMushafPageFont(pageData.page).then(
-      (data) => { if (active) setFont(data); },
-      () => { if (active) { setFailed(true); onPaint(false); } }
-    );
-    return () => { active = false; };
-  }, [pageData.page, attempt, onPaint]);
+    const isSingleNativePage =
+      uniqueFontPages.length === 1 && uniqueFontPages[0] === pageData.page;
+    if (isSingleNativePage) {
+      void loadMushafPageFont(pageData.page).then(
+        (data) => {
+          if (active) setFont(data);
+        },
+        () => {
+          if (active) {
+            setFailed(true);
+            onPaint(false);
+          }
+        }
+      );
+    } else {
+      void Promise.all(
+        uniqueFontPages.map(async (p) => [p, await loadMushafPageFont(p)] as const)
+      ).then(
+        (entries) => {
+          if (!active) return;
+          const map: Record<number, string> = {};
+          for (const [p, b64] of entries) {
+            map[p] = b64;
+          }
+          setFont(map);
+        },
+        () => {
+          if (active) {
+            setFailed(true);
+            onPaint(false);
+          }
+        }
+      );
+    }
+    return () => {
+      active = false;
+    };
+  }, [pageData.page, fontPagesKey, uniqueFontPages, attempt, onPaint]);
 
-  const geometry = useMemo(() => measureMushaf(pageData, width, height), [pageData, width, height]);
+  const pageHeight = useMemo(
+    () => (vertical ? measureMushafVerticalHeight(pageData, width, showPageFooter, fontScale) : height),
+    [vertical, pageData, width, showPageFooter, fontScale, height]
+  );
+  const geometry = useMemo(
+    () => measureMushaf(pageData, width, pageHeight, vertical, fontScale),
+    [pageData, width, pageHeight, vertical, fontScale]
+  );
   const { left, top, lineWidth, rowHeight, words } = geometry;
   const wordStyles = useMemo(
     () =>
@@ -182,8 +255,16 @@ export const MushafPage = React.memo(function MushafPage({
 
   const appearances: WordAppearance[] = useMemo(() => words.map(({ token }) => {
     const ayahKey = ayahCoordKey(token.surah, token.ayah);
+    const visibleBeforeTarget = alwaysVisibleUpToRef
+      ? token.surah < alwaysVisibleUpToRef.surah ||
+        (token.surah === alwaysVisibleUpToRef.surah &&
+          (alwaysVisibleUpToRef.includeAyah
+            ? token.ayah <= alwaysVisibleUpToRef.ayah
+            : token.ayah < alwaysVisibleUpToRef.ayah))
+      : false;
     const visible =
       token.isMarkerOnly ||
+      visibleBeforeTarget ||
       Boolean(alwaysVisibleAyahKeys?.[ayahKey]) ||
       isWordVisibleInMask({
         pageWordIndex: token.pageWordIndex,
@@ -227,7 +308,7 @@ export const MushafPage = React.memo(function MushafPage({
       qariTurn: inQariTurn,
       qariActive: isQariCursor,
     };
-  }), [words, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, bookmarkedWords]);
+  }), [words, alwaysVisibleUpToRef, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, bookmarkedWords]);
 
   const appearanceScript = useMemo(
     () => mushafAppearanceScript(theme, appearances, { burgundyAyahMarks }),
@@ -235,7 +316,15 @@ export const MushafPage = React.memo(function MushafPage({
   );
 
   return (
-    <View collapsable={false} style={{ width, height, direction: 'ltr' }}>
+    <View
+      collapsable={false}
+      style={[
+        { width, height: pageHeight, direction: 'ltr', backgroundColor: theme.background },
+        vertical && showPageFooter
+          ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }
+          : null,
+      ]}
+    >
       {html && !failed && (
         <GlyphCanvas
           key={attempt}
@@ -256,10 +345,10 @@ export const MushafPage = React.memo(function MushafPage({
       {rendered && !failed ? (
         <View
           collapsable={false}
-          pointerEvents={isCurrent ? 'box-none' : 'none'}
-          aria-hidden={!isCurrent}
-          accessibilityElementsHidden={!isCurrent}
-          importantForAccessibility={isCurrent ? 'auto' : 'no-hide-descendants'}
+          pointerEvents={vertical || isCurrent ? 'box-none' : 'none'}
+          aria-hidden={!vertical && !isCurrent}
+          accessibilityElementsHidden={!vertical && !isCurrent}
+          importantForAccessibility={vertical || isCurrent ? 'auto' : 'no-hide-descendants'}
           style={StyleSheet.absoluteFill}
         >
           {pageData.lines.map((line, row) => {
@@ -330,6 +419,13 @@ export const MushafPage = React.memo(function MushafPage({
           ) : <ActivityIndicator accessibilityLabel="Loading Mushaf page" color={theme.accent} />}
         </View>
       )}
+      {vertical && showPageFooter ? (
+        <View pointerEvents="none" style={styles.pageFooter}>
+          <Text style={[styles.pageFooterText, { color: theme.textMuted }]}>
+            {pageData.page}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -340,4 +436,19 @@ const styles = StyleSheet.create({
   rule: { flex: 1, height: StyleSheet.hairlineWidth },
   status: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 10 },
   retry: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 },
+  pageFooter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: MUSHAF_PAGE_FOOTER_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pageFooterText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILIES.uiMedium,
+    fontVariant: ['tabular-nums'],
+  },
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RotateCw } from 'lucide-react-native';
@@ -14,11 +14,15 @@ import {
 } from '@/data/mushafRepository';
 import { preloadMushafFontsAround } from '@/data/QcfFontManager';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
+import { createInitialAutoRevealState } from '@/hifdh/autoRevealController';
+import { reflowContinuousQuestionPageForWidth } from '@/hifdh/testEngine';
+import { TEST_MUSHAF_FONT_SCALE } from '@/ui/components/mushafGeometry';
 import { APP_MODE_META, DEFAULT_APP_MODE, runModeTransition, type AppMode } from '@/state/appMode';
 import { useAlternateSession } from '@/state/useAlternateSession';
 import { useAutoReveal } from '@/state/useAutoReveal';
 import { useQariPlayer } from '@/state/useQariPlayer';
 import { useRecitationSession } from '@/state/useRecitationSession';
+import { useTestSession } from '@/state/useTestSession';
 import {
   DEFAULT_THEME,
   FONT_FAMILIES,
@@ -38,10 +42,12 @@ import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
 import { SearchSheet } from '@/ui/components/SearchSheet';
 import { TopBar } from '@/ui/components/TopBar';
 import type { WordErrorTone } from '@/ui/components/WordToken';
-import { HifdhTestHubScreen } from '@/ui/screens/HifdhTestHubScreen';
+import { TestActiveOverlay, TestQuizTopBar, TestScreen } from '@/ui/screens/TestScreen';
 
 const EMPTY_WORD_ERRORS: Record<string, WordErrorTone> = {};
 const EMPTY_BOOKMARKS: Record<string, true> = {};
+const NOOP_PAINT = (_ready: boolean) => {};
+const NOOP_AYAH_PRESS = () => {};
 const MODE_HINT_FILE = 'ratil-mode-hint-seen.txt';
 const BURGUNDY_MARKS_FILE = 'mushaf-burgundy-marks.txt';
 
@@ -147,6 +153,21 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     reveal,
   });
   const { stopAlternateSync } = alternate;
+  const testSession = useTestSession({
+    active: activeMode === 'test',
+    activePage,
+    activePageRef,
+    activePageData,
+    requestPage,
+    qari,
+    recitation,
+  });
+  const { stopTestSync } = testSession;
+  const isTestLiveCanvas =
+    activeMode === 'test' &&
+    (testSession.viewPhase === 'countdown' || testSession.viewPhase === 'active');
+  freezeCanvasRef.current =
+    panel !== null || modePickerOpen || testSession.setupModalOpen;
   const {
     stopAndClearReveal, enterRevealMode, pauseRevealTimer, onPageCommitted,
     getEffectiveRevealedCount, getWarmRevealMap, isAnyWordHiddenInMask, toggleAyahMask,
@@ -183,6 +204,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const stopAllActiveSessions = useCallback(() => {
     stopAlternateSync();
+    stopTestSync();
     void stopListening();
     void stopVoiceSearch();
     stopPlayback();
@@ -200,6 +222,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     stopAndClearReveal,
     stopListening,
     stopPlayback,
+    stopTestSync,
     stopVoiceSearch,
   ]);
 
@@ -257,7 +280,10 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   }, []);
 
   const warmReveal = useMemo(() => getWarmRevealMap(destination), [destination, getWarmRevealMap]);
-  const overlays = useMemo(() => recitation.getMergedOverlays(destination, reveal.masked), [destination, recitation, reveal.masked]);
+  const overlays = useMemo(
+    () => recitation.getMergedOverlays(destination, reveal.masked || isTestLiveCanvas),
+    [destination, isTestLiveCanvas, recitation, reveal.masked]
+  );
   const lockedPage = recitation.lockedWord ? getPageForWord(recitation.lockedWord) : null;
   const activeListenWordPage = qari.activeWord ? getPageForWord(qari.activeWord) : null;
   const activeListenPage = qari.activeAyah?.page ?? null;
@@ -265,6 +291,40 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     activeMode === 'alternate' && alternate.activeQariTurnWord
       ? getPageForWord(alternate.activeQariTurnWord)
       : null;
+
+  const mergedTestErrors = useMemo(() => {
+    if (!isTestLiveCanvas || !testSession.questionPages) return EMPTY_WORD_ERRORS;
+    let combined: Record<string, WordErrorTone> | null = null;
+    for (const p of testSession.questionPages) {
+      const errs = overlays.errorsByPage[p];
+      if (!errs) continue;
+      if (!combined) combined = {};
+      Object.assign(combined, errs);
+    }
+    return combined ?? EMPTY_WORD_ERRORS;
+  }, [isTestLiveCanvas, overlays.errorsByPage, testSession.questionPages]);
+
+  const mergedTestBookmarks = useMemo(() => {
+    if (!isTestLiveCanvas || !testSession.questionPages) return EMPTY_BOOKMARKS;
+    let combined: Record<string, true> | null = null;
+    for (const p of testSession.questionPages) {
+      const bms = overlays.bookmarksByPage[p];
+      if (!bms) continue;
+      if (!combined) combined = {};
+      Object.assign(combined, bms);
+    }
+    return combined ?? EMPTY_BOOKMARKS;
+  }, [isTestLiveCanvas, overlays.bookmarksByPage, testSession.questionPages]);
+
+  const reflowedTestPageData = useMemo(() => {
+    if (!isTestLiveCanvas || !testSession.continuousQuestionPageData || canvasSize.width <= 0) {
+      return null;
+    }
+    return reflowContinuousQuestionPageForWidth(
+      testSession.continuousQuestionPageData,
+      canvasSize.width
+    );
+  }, [canvasSize.width, isTestLiveCanvas, testSession.continuousQuestionPageData]);
 
   const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => {
     const pageData = getMushafPage(page);
@@ -280,6 +340,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         isCurrent={page === activePage}
         width={canvasSize.width}
         height={canvasSize.height}
+        vertical={false}
         theme={theme}
         burgundyAyahMarks={burgundyAyahMarks}
         blindMode={reveal.blindMode}
@@ -297,7 +358,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         activeQariTurnWord={
           activeQariTurnWordPage === page ? alternate.activeQariTurnWord : null
         }
-        alwaysVisibleAyahKeys={activeMode === 'alternate' ? alternate.visibleAyahKeys : undefined}
+        alwaysVisibleAyahKeys={
+          activeMode === 'alternate' ? alternate.visibleAyahKeys : undefined
+        }
         micRevealedWordCount={getEffectiveRevealedCount(page, pageData.recitableTokens.length)}
         manuallyRevealedWords={reveal.manuallyRevealedWords}
         blockedWordIds={recitation.blockedWordIds}
@@ -314,11 +377,12 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     activeListenPage, activeListenWordPage, activeMode, activePage, activeQariTurnWordPage,
     alternate.activeQariTurnAyahs, alternate.activeQariTurnWord, alternate.visibleAyahKeys,
     burgundyAyahMarks, canvasSize.height, canvasSize.width,
-    getEffectiveRevealedCount, handlePressAyahMarker, lockedPage, overlays.bookmarksByPage,
-    overlays.errorsByPage, qari.activeAyah, qari.activeWord, qari.supportsAyahTracking,
-    recitation.blockedWordIds, recitation.handleDoubleTapWord, recitation.handleTapErrorWord,
-    recitation.lockedWord, reveal.autoReveal, reveal.blindMode, reveal.manuallyRevealedWords,
-    reveal.peekWord, theme, warmReveal,
+    getEffectiveRevealedCount, handlePressAyahMarker, lockedPage,
+    overlays.bookmarksByPage, overlays.errorsByPage, qari.activeAyah, qari.activeWord,
+    qari.supportsAyahTracking, recitation.blockedWordIds, recitation.handleDoubleTapWord,
+    recitation.handleTapErrorWord, recitation.lockedWord, reveal.autoReveal,
+    reveal.blindMode, reveal.manuallyRevealedWords, reveal.peekWord,
+    theme, warmReveal,
   ]);
 
   const hideToastExpectedWord = useMemo(() => {
@@ -381,30 +445,36 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     <View style={[styles.root, { backgroundColor: theme.background, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <StatusBar barStyle={theme.tokens.isDark ? 'light-content' : 'dark-content'} />
 
-      <TopBar
-        theme={theme}
-        topInset={insets.top}
-        activeMode={activeMode}
-        activePage={activePage}
-        destination={destination}
-        surahName={activeSurah?.nameSimple ?? 'Mushaf'}
-        juz={pageMeta.juz}
-        hizb={pageMeta.hizb}
-        hasBookmarks={pageBookmarksCount > 0}
-        onRequestPage={requestPage}
-        onOpenContents={() => setPanel('contents')}
-        onOpenSearch={() => setPanel('search')}
-        onOpenSettings={openSettingsPanel}
-        onOpenMenu={() => {
-          setMenuTab('dashboard');
-          setPanel('menu');
-        }}
-      />
+      {activeMode === 'test' && testSession.viewPhase !== 'setup' ? (
+        isTestLiveCanvas ? (
+          <TestQuizTopBar theme={theme} session={testSession} />
+        ) : null
+      ) : (
+        <TopBar
+          theme={theme}
+          topInset={insets.top}
+          activeMode={activeMode}
+          activePage={activePage}
+          destination={destination}
+          surahName={activeSurah?.nameSimple ?? 'Mushaf'}
+          juz={pageMeta.juz}
+          hizb={pageMeta.hizb}
+          hasBookmarks={pageBookmarksCount > 0}
+          onRequestPage={requestPage}
+          onOpenContents={() => setPanel('contents')}
+          onOpenSearch={() => setPanel('search')}
+          onOpenSettings={openSettingsPanel}
+          onOpenMenu={() => {
+            setMenuTab('dashboard');
+            setPanel('menu');
+          }}
+        />
+      )}
 
       <View
         style={[
           styles.canvas,
-          activeMode !== 'test' && { marginBottom: collapsedBarHeight },
+          { marginBottom: collapsedBarHeight },
         ]}
         onLayout={({ nativeEvent: { layout: { width, height } } }) => {
           if (freezeCanvasRef.current) return;
@@ -413,38 +483,80 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           }
         }}
       >
-        {activeMode === 'test' ? (
-          <HifdhTestHubScreen
+        {activeMode === 'test' && !isTestLiveCanvas ? (
+          <TestScreen
             theme={theme}
-            currentRangeLabel={recitation.activeTarget.shortLabel}
             currentPage={activePage}
-            refreshSignal={recitation.heatmapRevision}
+            session={testSession}
             onOpenHistory={() => {
               setMenuTab('heatmap');
               setPanel('menu');
             }}
-            onOpenCustomRangePicker={() => {
-              setMenuTab('dashboard');
-              setPanel('menu');
-            }}
-            onOpenModePicker={() => setModePickerOpen(true)}
-            onStartTestSession={({ page, mode, blindMode, notice }) => {
-              void stopListening();
+            onOpenOnMushaf={(page) => {
               handleSelectMode('recite');
-              recitation.setReciteSubMode(mode);
-              reveal.applyBlindModeOverride(blindMode);
+              recitation.setReciteSubMode('free');
               requestPage(page);
-              if (notice) showNotice(notice);
             }}
           />
         ) : (
           canvasSize.width > 0 && canvasSize.height > 0 && (
-            <MushafPager
-              page={activePage} destination={destination} retry={retry}
-              width={canvasSize.width} height={canvasSize.height}
-              onRequestPage={requestPage} onPageChange={commitPage} onPageFailure={failPage}
-              backgroundColor={theme.background} renderPage={renderPage}
-            />
+            <>
+              {isTestLiveCanvas && reflowedTestPageData ? (
+                <ScrollView
+                  key={testSession.questionRenderKey}
+                  style={{ flex: 1, backgroundColor: theme.background }}
+                  contentContainerStyle={{ paddingBottom: 96 }}
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <MushafPage
+                    key={`${testSession.questionRenderKey}:${canvasSize.width}`}
+                    pageData={reflowedTestPageData}
+                    isCurrent
+                    width={canvasSize.width}
+                    height={canvasSize.height}
+                    vertical
+                    showPageFooter={false}
+                    fontScale={TEST_MUSHAF_FONT_SCALE}
+                    theme={theme}
+                    burgundyAyahMarks={burgundyAyahMarks}
+                    blindMode
+                    autoReveal={createInitialAutoRevealState(reflowedTestPageData)}
+                    activeLockedWord={recitation.lockedWord}
+                    activeListenWord={
+                      testSession.isPlayingAudioPrompt ? qari.activeWord : null
+                    }
+                    activeQariTurnAyahs={testSession.promptHighlightAyahs}
+                    alwaysVisibleAyahKeys={testSession.alwaysVisibleAyahKeys}
+                    alwaysVisibleUpToRef={testSession.alwaysVisibleUpToRef}
+                    micRevealedWordCount={0}
+                    manuallyRevealedWords={testSession.revealedWordIdsForPrompt}
+                    blockedWordIds={recitation.blockedWordIds}
+                    wordErrors={mergedTestErrors}
+                    bookmarkedWords={mergedTestBookmarks}
+                    onPaint={NOOP_PAINT}
+                    onPeekWord={testSession.peekWordById}
+                    onTapErrorWord={recitation.handleTapErrorWord}
+                    onDoubleTapWord={recitation.handleDoubleTapWord}
+                    onPressAyahMarker={NOOP_AYAH_PRESS}
+                  />
+                </ScrollView>
+              ) : (
+                <MushafPager
+                  page={activePage} destination={destination} retry={retry}
+                  width={canvasSize.width} height={canvasSize.height}
+                  onRequestPage={requestPage} onPageChange={commitPage} onPageFailure={failPage}
+                  backgroundColor={theme.background} renderPage={renderPage}
+                />
+              )}
+              {isTestLiveCanvas && (
+                <TestActiveOverlay
+                  theme={theme}
+                  activePage={activePage}
+                  session={testSession}
+                />
+              )}
+            </>
           )
         )}
       </View>
@@ -548,6 +660,26 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onAltChangeTurnUnit={alternate.setTurnUnit}
         onAltChangeStarter={alternate.setStarter}
         onAltToggleLoopPassage={alternate.toggleLoopPassage}
+        testViewPhase={testSession.viewPhase}
+        testScopeLabel={testSession.scopeLabel}
+        testQuestionCount={testSession.config.questionCount}
+        testPromptType={testSession.config.promptType}
+        testPromptCompletedWaitingNext={testSession.promptCompletedWaitingNext}
+        testIsLastPrompt={
+          testSession.currentPromptIndex + 1 >= testSession.prompts.length
+        }
+        onTestStartQuiz={() => void testSession.startQuiz()}
+        onTestSkipCountdown={testSession.skipIntroCountdown}
+        onTestOpenSetup={() => testSession.setSetupModalOpen(true)}
+        onTestToggleMic={() => void testSession.startRecitingCurrentPrompt()}
+        onTestHint={testSession.triggerHint}
+        onTestNextPrompt={() => void testSession.nextPrompt()}
+        onTestExitQuiz={() => void testSession.exitQuiz()}
+        onTestBackToSetup={testSession.backToSetup}
+        onTestOpenHistory={() => {
+          setMenuTab('heatmap');
+          setPanel('menu');
+        }}
         onDismissModeHint={dismissModeHint} onOpenModePicker={() => setModePickerOpen(true)}
         onSelectMode={handleSelectMode} onStartRecite={() => void recitation.startListening()}
         onStopRecite={() => void recitation.stopListening()}

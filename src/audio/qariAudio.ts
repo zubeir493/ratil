@@ -62,12 +62,13 @@ export const QARI_CATALOG: readonly QariProfile[] = [
     nameEn: 'Ahmad Talib bin Humaid',
     shortName: 'Ahmad bin Taleb',
     nameAr: 'أحمد بن طالب حميد',
-    style: 'Haramain · Measured recitation',
+    style: 'Haramain · Full-Surah',
     sourceType: 'mp3quran-chapter',
     mp3QuranBaseUrl: 'https://cdn.mp3quran.net/audio/ahmad-humaid/r1',
     mp3QuranReadId: 137,
     availableSurahs: AHMAD_TALEB_SURAHS,
-    supportsAyahTiming: true,
+    // Upstream MP3Quran read=137 ayat_timing JSON no longer matches cdn.mp3quran.net/audio/ahmad-humaid/r1 MP3 durations.
+    supportsAyahTiming: false,
   },
   {
     id: 'shuraim',
@@ -927,17 +928,30 @@ export class QariAudioCache {
     const reciter = getQariById(reciterId);
 
     if (reciter.sourceType === 'mp3quran-chapter') {
-      const [audio, timings] = await Promise.all([
-        this.ensureSurahChapterCached(reciter.id, surah),
-        reciter.supportsAyahTiming
-          ? this.ensureChapterTimingsCached(reciter.id, surah)
-          : Promise.resolve(null),
-      ]);
+      if (!isSurahSupportedByQari(reciter, surah)) {
+        const surahName = getSurahMeta(surah)?.nameSimple ?? `Surah ${surah}`;
+        throw new OfflineAudioUnavailableError(
+          `${reciter.shortName} does not include ${surahName} (${surah}). Choose another reciter for this surah.`
+        );
+      }
+
+      const cachedUri = this.getCachedSurahUri(reciter.id, surah);
+      const timings = reciter.supportsAyahTiming
+        ? await this.ensureChapterTimingsCached(reciter.id, surah)
+        : null;
       const entry = timings?.find((t) => t.ayah === ayah) ?? null;
+
+      if (!cachedUri && reciter.supportsAyahTiming && !timings) {
+        throw new OfflineAudioUnavailableError(
+          `Unable to load ${reciter.shortName} Surah ${surah} timings. Check connection or download Surah for offline use.`
+        );
+      }
+
+      const uri = cachedUri ?? buildMp3QuranChapterUrl(reciter, surah);
       return {
         kind: 'chapter-file',
-        uri: audio.uri,
-        fromCache: audio.fromCache,
+        uri,
+        fromCache: cachedUri !== null,
         ayahStartMs: entry?.startMs ?? null,
         ayahEndMs: entry?.endMs ?? null,
         supportsAyahTiming: Boolean(reciter.supportsAyahTiming && entry),
@@ -965,16 +979,12 @@ export class QariAudioCache {
   ): Promise<void> {
     const reciter = getQariById(reciterId);
     if (reciter.sourceType === 'mp3quran-chapter') {
+      if (!reciter.supportsAyahTiming) return;
       const surahs = [...new Set(ayahs.map((a) => a.surah))];
       for (const s of surahs) {
         if (!isSurahSupportedByQari(reciter, s)) continue;
         try {
-          await Promise.all([
-            this.ensureSurahChapterCached(reciter.id, s),
-            reciter.supportsAyahTiming
-              ? this.ensureChapterTimingsCached(reciter.id, s)
-              : Promise.resolve(null),
-          ]);
+          await this.ensureChapterTimingsCached(reciter.id, s);
         } catch {
           // Prefetch is best-effort
         }

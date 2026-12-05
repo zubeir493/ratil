@@ -40,6 +40,7 @@ export interface AlternateSetupPanelProps {
   blindMode: boolean;
   previewTurns: readonly AlternateTurn[];
   effectiveQari: QariProfile;
+  requestedQari?: QariProfile;
   fellBackFromUnsupportedQari: boolean;
   playbackSpeed: PlaybackSpeedOption;
   disabled?: boolean;
@@ -78,6 +79,7 @@ export function AlternateSetupPanel({
   blindMode,
   previewTurns,
   effectiveQari,
+  requestedQari,
   fellBackFromUnsupportedQari,
   playbackSpeed,
   disabled = false,
@@ -311,7 +313,10 @@ export function AlternateSetupPanel({
 
           {fellBackFromUnsupportedQari ? (
             <Text style={[styles.fallbackNote, { color: t.textMuted }]}>
-              Al-Luhaidan uses continuous full-surah audio; Alternate uses {effectiveQari.shortName} for ayah-by-ayah turns.
+              {requestedQari
+                ? `${requestedQari.shortName} uses`
+                : 'Full-surah reciters use'}{' '}
+              continuous full-surah audio; Alternate uses {effectiveQari.shortName} for ayah-by-ayah turns.
             </Text>
           ) : null}
 

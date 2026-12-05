@@ -10,13 +10,14 @@ import {
 } from 'react-native';
 import { Mic, Search, Square, X } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
-import { BUNDLED_FONTS } from '@/data/QcfFontManager';
+import { getQpcTokensForAyah } from '@/data/mushafRepository';
 import {
   resolveVoiceSearchResults,
   searchQuranAyahs,
   type QuranSearchResult,
 } from '@/state/quranSearch';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
+import { QpcGlyphText } from './QpcGlyphText';
 import { ReaderSheet } from './ReaderSheet';
 
 export interface SearchSheetProps {
@@ -262,20 +263,17 @@ export function SearchSheet({
                   </View>
                 </View>
               </View>
-              {item.text ? (
-                <Text
-                  style={[
-                    styles.arabicAyah,
-                    {
-                      color: theme.textPrimary,
-                      fontFamily: BUNDLED_FONTS.UthmanicHafs,
-                    },
-                  ]}
-                  numberOfLines={3}
-                >
-                  {item.text}
-                </Text>
-              ) : null}
+              <QpcGlyphText
+                items={getQpcTokensForAyah(item.surah, item.ayah, {
+                  includeMarker: true,
+                  pageHint: item.page,
+                })}
+                theme={theme}
+                fontSize={21}
+                lineHeight={36}
+                maxLines={3}
+                align="right"
+              />
             </Pressable>
           )}
         />
@@ -395,11 +393,5 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 11,
     fontVariant: ['tabular-nums'],
-  },
-  arabicAyah: {
-    fontSize: 19,
-    lineHeight: 33,
-    textAlign: 'right',
-    writingDirection: 'rtl',
   },
 });

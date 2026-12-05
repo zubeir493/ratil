@@ -2,10 +2,10 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AlertCircle, ArrowRightLeft, X } from 'lucide-react-native';
 import type { CheckerEvent } from '@tilawa/core';
-import { BUNDLED_FONTS } from '@/data/QcfFontManager';
-import { getArabicTextForLocation } from '@/data/mushafRepository';
+import { getArabicTextForLocation, getQpcTokenForWord } from '@/data/mushafRepository';
 import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
 import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
+import { QpcGlyphText } from './QpcGlyphText';
 
 export interface MistakeToastProps {
   theme: ThemePalette;
@@ -41,6 +41,7 @@ export function MistakeToast({
     ? `Mutashabihat (${mutashabihatSlip.sibling.surah}:${mutashabihatSlip.sibling.ayah})`
     : ERROR_LABELS[mistake.errorClass] ?? 'Correction';
   const lookup = getArabicTextForLocation(mistake.location);
+  const qpcToken = hideExpectedWord ? null : getQpcTokenForWord(mistake.location);
   const coordLabel = `${lookup?.surahName ?? `Surah ${mistake.location.surah}`} ${mistake.location.ayah}:${mistake.location.word}`;
   const locLabel = hideExpectedWord
     ? `${coordLabel} · Recite or tap to reveal`
@@ -97,19 +98,16 @@ export function MistakeToast({
           </Text>
         </View>
 
-        {!hideExpectedWord && lookup?.arabic ? (
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.arabicWord,
-              {
-                fontFamily: BUNDLED_FONTS.UthmanicHafs,
-                color: theme.textPrimary,
-              },
-            ]}
-          >
-            {lookup.arabic}
-          </Text>
+        {!hideExpectedWord && qpcToken ? (
+          <QpcGlyphText
+            items={[qpcToken]}
+            theme={theme}
+            fontSize={21}
+            lineHeight={30}
+            singleLine
+            maxSingleLineWidth={136}
+            align="center"
+          />
         ) : null}
 
         <Pressable
@@ -168,12 +166,6 @@ const styles = StyleSheet.create({
   locText: {
     fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 11,
-  },
-  arabicWord: {
-    fontSize: 21,
-    lineHeight: 30,
-    paddingHorizontal: 6,
-    includeFontPadding: false,
   },
   dismissBtn: {
     padding: 4,

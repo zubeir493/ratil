@@ -1,12 +1,10 @@
 import React, { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ArrowRightLeft, ExternalLink } from 'lucide-react-native';
-import { BUNDLED_FONTS } from '@/data/QcfFontManager';
-import {
-  buildMutashabihatComparison,
-  type MutashabihatSlip,
-} from '@/hifdh/mutashabihatDetector';
+import { getQpcTokensForAyah } from '@/data/mushafRepository';
+import { type MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
+import { QpcGlyphText, type QpcGlyphItem } from './QpcGlyphText';
 import { ReaderSheet } from './ReaderSheet';
 
 interface MutashabihatModalProps {
@@ -24,15 +22,60 @@ export function MutashabihatModal({
   onClose,
   onJumpToPage,
 }: MutashabihatModalProps) {
-  const comparison = useMemo(() => {
+  const qpcData = useMemo(() => {
     if (!slip) return null;
-    return buildMutashabihatComparison({
-      expected: slip.expected,
-      sibling: slip.sibling,
+    const expectedRaw = getQpcTokensForAyah(slip.expected.surah, slip.expected.ayah, {
+      includeMarker: true,
+      pageHint: slip.expected.page,
     });
-  }, [slip]);
+    const siblingRaw = getQpcTokensForAyah(slip.sibling.surah, slip.sibling.ayah, {
+      includeMarker: true,
+      pageHint: slip.sibling.page,
+    });
+    let focusIdx = -1;
+    const expectedItems: QpcGlyphItem[] = expectedRaw.map((entry, idx) => {
+      const tok = entry.token;
+      const isFocus =
+        !tok.isMarkerOnly &&
+        (tok.word === slip.expected.word ||
+          (tok.wordEnd !== undefined &&
+            slip.expected.word >= tok.word &&
+            slip.expected.word <= tok.wordEnd));
+      if (isFocus && focusIdx === -1) focusIdx = idx;
+      return isFocus
+        ? { ...entry, highlightBg: theme.errorConfirmedSoft, highlightColor: theme.errorConfirmed }
+        : entry;
+    });
+    const siblingItems: QpcGlyphItem[] = siblingRaw.map((entry) => {
+      const tok = entry.token;
+      const isFocus =
+        !tok.isMarkerOnly &&
+        (tok.word === slip.sibling.word ||
+          (tok.wordEnd !== undefined &&
+            slip.sibling.word >= tok.word &&
+            slip.sibling.word <= tok.wordEnd));
+      return isFocus
+        ? { ...entry, highlightBg: theme.hesitationSoft, highlightColor: theme.errorResolved }
+        : entry;
+    });
 
-  if (!slip || !comparison) {
+    const ctxWordsCount = Math.max(1, slip.sharedContext.trim().split(/\s+/).filter(Boolean).length);
+    const nonMarkerExpected = expectedRaw.filter((e) => !e.token.isMarkerOnly);
+    const focusNonMarkerIdx = nonMarkerExpected.findIndex(
+      (e) =>
+        e.token.word === slip.expected.word ||
+        (e.token.wordEnd !== undefined &&
+          slip.expected.word >= e.token.word &&
+          slip.expected.word <= e.token.wordEnd)
+    );
+    const sliceEnd = focusNonMarkerIdx > 0 ? focusNonMarkerIdx : Math.min(ctxWordsCount, nonMarkerExpected.length);
+    const sliceStart = Math.max(0, sliceEnd - ctxWordsCount);
+    const sharedContextItems = nonMarkerExpected.slice(sliceStart, sliceEnd);
+
+    return { expectedItems, siblingItems, sharedContextItems };
+  }, [slip, theme.errorConfirmed, theme.errorConfirmedSoft, theme.errorResolved, theme.hesitationSoft]);
+
+  if (!slip || !qpcData) {
     return null;
   }
 
@@ -53,14 +96,15 @@ export function MutashabihatModal({
             <Text style={[styles.contextLabel, { color: t.accentText }]}>
               Shared phrase context
             </Text>
-            <Text
-              style={[
-                styles.arabicSnippet,
-                { fontFamily: BUNDLED_FONTS.UthmanicHafs, color: theme.textPrimary },
-              ]}
-            >
-              {slip.sharedContext}
-            </Text>
+            {qpcData.sharedContextItems.length > 0 ? (
+              <QpcGlyphText
+                items={qpcData.sharedContextItems}
+                theme={theme}
+                fontSize={19}
+                lineHeight={32}
+                align="right"
+              />
+            ) : null}
           </View>
         </View>
 
@@ -78,31 +122,13 @@ export function MutashabihatModal({
               Page {slip.expected.page}
             </Text>
           </View>
-          <Text style={[styles.verseLine, { color: theme.textPrimary }]}>
-            {comparison.expectedTokens.map((tok, i) => {
-              const isFocus =
-                tok.word === slip.expected.word ||
-                (tok.wordEnd !== undefined &&
-                  slip.expected.word >= tok.word &&
-                  slip.expected.word <= tok.wordEnd);
-              return (
-                <Text
-                  key={`${tok.id}:${i}`}
-                  style={[
-                    styles.arabicWord,
-                    { fontFamily: BUNDLED_FONTS.UthmanicHafs },
-                    isFocus && {
-                      backgroundColor: theme.errorConfirmedSoft,
-                      color: theme.errorConfirmed,
-                    },
-                  ]}
-                >
-                  {tok.text.replace(/^۞\s*/, '')}
-                  {' '}
-                </Text>
-              );
-            })}
-          </Text>
+          <QpcGlyphText
+            items={qpcData.expectedItems}
+            theme={theme}
+            fontSize={22}
+            lineHeight={38}
+            align="right"
+          />
         </View>
 
         <View
@@ -119,31 +145,13 @@ export function MutashabihatModal({
               Page {slip.sibling.page}
             </Text>
           </View>
-          <Text style={[styles.verseLine, { color: theme.textPrimary }]}>
-            {comparison.siblingTokens.map((tok, i) => {
-              const isFocus =
-                tok.word === slip.sibling.word ||
-                (tok.wordEnd !== undefined &&
-                  slip.sibling.word >= tok.word &&
-                  slip.sibling.word <= tok.wordEnd);
-              return (
-                <Text
-                  key={`${tok.id}:${i}`}
-                  style={[
-                    styles.arabicWord,
-                    { fontFamily: BUNDLED_FONTS.UthmanicHafs },
-                    isFocus && {
-                      backgroundColor: theme.hesitationSoft,
-                      color: theme.errorResolved,
-                    },
-                  ]}
-                >
-                  {tok.text.replace(/^۞\s*/, '')}
-                  {' '}
-                </Text>
-              );
-            })}
-          </Text>
+          <QpcGlyphText
+            items={qpcData.siblingItems}
+            theme={theme}
+            fontSize={22}
+            lineHeight={38}
+            align="right"
+          />
           {onJumpToPage && (
             <Pressable
               accessibilityRole="button"
@@ -180,12 +188,6 @@ const styles = StyleSheet.create({
   },
   contextCol: { flex: 1, gap: 3 },
   contextLabel: { fontFamily: FONT_FAMILIES.uiBold, fontSize: 11, letterSpacing: 0.25 },
-  arabicSnippet: {
-    fontSize: 18,
-    lineHeight: 28,
-    writingDirection: 'rtl',
-    textAlign: 'right',
-  },
   card: {
     borderWidth: 1,
     borderRadius: 16,
@@ -203,14 +205,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 12,
     fontVariant: ['tabular-nums'],
-  },
-  verseLine: {
-    writingDirection: 'rtl',
-    textAlign: 'right',
-    lineHeight: 36,
-  },
-  arabicWord: {
-    fontSize: 21,
   },
   jumpBtn: {
     flexDirection: 'row',

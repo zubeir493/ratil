@@ -612,6 +612,7 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
   private activeThreads = DEFAULT_INTRA_OP_THREADS;
   private activeSessions = new Set<TilawaSessionWrapper>();
   private ortTracker?: OrtRunTracker;
+  private initEpoch = 0;
 
   constructor(deps?: NativeOrtLoaderDeps) {
     this.loadOrtModule = deps?.loadOrtModule ?? defaultLoadOrtModule;
@@ -639,8 +640,12 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
 
   async initialize(config: EngineInitConfig): Promise<TilawaModelInfo> {
     await this.dispose();
+    const myEpoch = ++this.initEpoch;
 
     const ort = await this.loadOrtModule();
+    if (this.initEpoch !== myEpoch) {
+      throw new Error('Initialization superseded');
+    }
     const providerCandidates = config.providers
       ? [config.providers, ['cpu']]
       : defaultProviderCandidatesForPlatform();
@@ -658,20 +663,39 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
       enableMemPattern: true,
     };
 
+    const chosenReference =
+      this.overrideReference ?? referenceAssetForInventory(config.descriptor.manifest.inventory);
+    activeReferenceAsset = chosenReference;
+    const needReferenceBuild = !this.overrideReference && !referenceIndexCache.has(chosenReference);
+
     let lastError: unknown = null;
-    for (const candidate of providerCandidates) {
-      try {
-        backend = await ortBackend(ort, config.modelPath, 'onnxruntime-react-native', {
-          ...ortSessionExtras,
-          executionProviders: candidate,
-        } as Record<string, unknown>);
-        resolvedProviders = candidate;
-        break;
-      } catch (err) {
-        lastError = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        fallbacks.push(`${candidate.join('+')}: ${msg}`);
+    const backendPromise = (async () => {
+      for (const candidate of providerCandidates) {
+        try {
+          const candidateBackend = await ortBackend(ort, config.modelPath, 'onnxruntime-react-native', {
+            ...ortSessionExtras,
+            executionProviders: candidate,
+          } as Record<string, unknown>);
+          resolvedProviders = candidate;
+          return candidateBackend;
+        } catch (err) {
+          lastError = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          fallbacks.push(`${candidate.join('+')}: ${msg}`);
+        }
       }
+      return null;
+    })();
+
+    // Overlap native C++ InferenceSession compilation with building the 8.5 MB ReferenceIndex on JS.
+    if (needReferenceBuild) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    const referenceIndex = getOrLoadReferenceIndex(chosenReference);
+    backend = await backendPromise;
+    if (this.initEpoch !== myEpoch) {
+      await backend?.release().catch(() => {});
+      throw new Error('Initialization superseded');
     }
 
     if (!backend) {
@@ -704,11 +728,6 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
       supported: config.descriptor.supported,
     };
 
-    const chosenReference =
-      this.overrideReference ?? referenceAssetForInventory(config.descriptor.manifest.inventory);
-    activeReferenceAsset = chosenReference;
-    const referenceIndex = getOrLoadReferenceIndex(chosenReference);
-
     const engine = createEngine({
       reference: referenceIndex,
       phrases: this.rawPhrases,
@@ -737,6 +756,11 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
       );
       warmupSession.dispose();
       warmupMs = Math.max(0, this.nowMs() - tWarm);
+    }
+
+    if (this.initEpoch !== myEpoch) {
+      await rawBackend.release().catch(() => {});
+      throw new Error('Initialization superseded');
     }
 
     this.loadedModel = loadedModel;
@@ -793,6 +817,7 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
   }
 
   async dispose(): Promise<void> {
+    this.initEpoch += 1;
     for (const session of this.activeSessions) {
       session.dispose();
     }

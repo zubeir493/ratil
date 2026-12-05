@@ -20,9 +20,9 @@ import {
 } from '@/data/db';
 import {
   getArabicTextForLocation,
+  getQpcTokenForWord,
   getSurahMeta,
 } from '@/data/mushafRepository';
-import { BUNDLED_FONTS } from '@/data/QcfFontManager';
 import {
   getMutashabihatByPairId,
   type MutashabihatSlip,
@@ -30,6 +30,7 @@ import {
 import type { PersistedWordEventType } from '@/hifdh/sessionReducer';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
+import { QpcGlyphText } from '@/ui/components/QpcGlyphText';
 import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
 
 interface HeatmapScreenProps {
@@ -444,6 +445,11 @@ export function HeatmapScreen({
                 ayah: entry.ayah,
                 word: entry.word,
               });
+              const qpcToken = getQpcTokenForWord({
+                surah: entry.surah,
+                ayah: entry.ayah,
+                word: Math.max(1, entry.word),
+              });
               const accentColor =
                 entry.eventType === 'confirmed'
                   ? t.mistakeText
@@ -480,18 +486,16 @@ export function HeatmapScreen({
                         {entry.word} · Page {entry.pageNumber}
                       </Text>
                     </View>
-                    {wordLookup?.arabic ? (
-                      <Text
-                        style={[
-                          styles.arabicWord,
-                          {
-                            fontFamily: BUNDLED_FONTS.UthmanicHafs,
-                            color: t.mushafInk,
-                          },
-                        ]}
-                      >
-                        {wordLookup.arabic}
-                      </Text>
+                    {qpcToken ? (
+                      <QpcGlyphText
+                        items={[qpcToken]}
+                        theme={theme}
+                        fontSize={22}
+                        lineHeight={32}
+                        singleLine
+                        maxSingleLineWidth={145}
+                        align="center"
+                      />
                     ) : null}
                   </View>
 
@@ -652,7 +656,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontVariant: ['tabular-nums'],
   },
-  arabicWord: { fontSize: 22, lineHeight: 32 },
   logActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   logBtn: {
     flexDirection: 'row',

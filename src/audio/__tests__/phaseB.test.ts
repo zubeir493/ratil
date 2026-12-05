@@ -119,6 +119,7 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
     expect(buildMp3QuranChapterUrl(ahmad, 18)).toBe(
       'https://cdn.mp3quran.net/audio/ahmad-humaid/r1/018.mp3'
     );
+    expect(ahmad.supportsAyahTiming).toBe(false);
     expect(isSurahSupportedByQari(ahmad, 9)).toBe(false);
     expect(isSurahSupportedByQari(ahmad, 18)).toBe(true);
 

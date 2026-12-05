@@ -336,16 +336,20 @@ describe('Phase C: Alternate Mode Turn Planner & Audio-Safety State Machine', ()
     });
   });
 
-  it('filters ayah-timed reciters, falls back from Al-Luhaidan, and prefetches upcoming Qari turns', () => {
+  it('filters ayah-timed reciters, falls back from untimed full-surah reciters, and prefetches upcoming Qari turns', () => {
     expect(isQariSupportedForAlternate(getQariById('luhaidan'))).toBe(false);
-    expect(isQariSupportedForAlternate(getQariById('ahmad_taleb'))).toBe(true);
+    expect(isQariSupportedForAlternate(getQariById('ahmad_taleb'))).toBe(false);
     expect(isQariSupportedForAlternate(getQariById('husary'))).toBe(true);
 
     const catalog = getAlternateQariCatalog();
     expect(catalog.some((q) => q.id === 'luhaidan')).toBe(false);
-    expect(catalog.some((q) => q.id === 'ahmad_taleb')).toBe(true);
+    expect(catalog.some((q) => q.id === 'ahmad_taleb')).toBe(false);
 
     expect(resolveAlternateQariId('luhaidan')).toEqual({
+      qariId: DEFAULT_QARI_ID,
+      fellBackFromUnsupported: true,
+    });
+    expect(resolveAlternateQariId('ahmad_taleb')).toEqual({
       qariId: DEFAULT_QARI_ID,
       fellBackFromUnsupported: true,
     });

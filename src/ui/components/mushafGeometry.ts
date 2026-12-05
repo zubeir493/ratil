@@ -1,7 +1,18 @@
 ﻿import type { MushafPageData, MushafWordToken } from '@/data/mushafRepository';
 
-const MIN_WORD_GAP_EM = 0.14;
-const MAX_JUSTIFIED_GAP_EM = 0.78;
+export const MIN_WORD_GAP_EM = 0.14;
+export const MAX_JUSTIFIED_GAP_EM = 0.78;
+
+export const MUSHAF_PAGE_TOP_PADDING = 12;
+export const MUSHAF_PAGE_FOOTER_HEIGHT = 28;
+export const TEST_MUSHAF_FONT_SCALE = 1.25;
+// Classic 15-line Madani Mushaf fits ~17.8em per full line; anchor scaled test text to that baseline.
+const BASE_MUSHAF_LINE_EM = 17.8;
+
+function scaledRowHeight(lineWidth: number, fontScale: number): number {
+  const baseFontSize = (Math.max(1, lineWidth) - 2) / BASE_MUSHAF_LINE_EM;
+  return Math.max(24, Math.round(baseFontSize * fontScale * 1.48));
+}
 
 export interface PositionedWord {
   token: MushafWordToken;
@@ -10,17 +21,79 @@ export interface PositionedWord {
   width: number;
 }
 
-export function measureMushaf(page: MushafPageData, width: number, height: number) {
+export function computeTestFlowMetrics(width: number): {
+  lineWidth: number;
+  fontSize: number;
+  rowHeight: number;
+  maxLineEm: number;
+} {
+  const safeWidth = Math.max(1, width);
+  const margin = Math.min(18, Math.max(10, safeWidth * 0.032));
+  const lineWidth = Math.max(1, Math.min(640, safeWidth - margin * 2));
+  const rowHeight = scaledRowHeight(lineWidth, TEST_MUSHAF_FONT_SCALE);
+  const fontSize = rowHeight / 1.48;
+  const maxLineEm = Math.max(4, (lineWidth - 4) / Math.max(1, fontSize));
+  return { lineWidth, fontSize, rowHeight, maxLineEm };
+}
+
+function resolvePageMetrics(
+  page: MushafPageData,
+  width: number,
+  height: number,
+  vertical: boolean,
+  fontScale = 1
+) {
+  const safeWidth = Math.max(1, width);
   const opening = page.page <= 2;
-  const margin = Math.min(opening ? 26 : 24, Math.max(10, width * (opening ? 0.06 : 0.035)));
-  const lineWidth = Math.max(1, Math.min(630, width - margin * 2));
-  const left = (width - lineWidth) / 2;
+  if (vertical) {
+    const margin = Math.min(18, Math.max(10, safeWidth * 0.032));
+    const lineWidth = Math.max(1, Math.min(640, safeWidth - margin * 2));
+    const left = (safeWidth - lineWidth) / 2;
+    const rowHeight =
+      fontScale === 1
+        ? Math.max(24, lineWidth / (opening ? 8.15 : 8.55))
+        : scaledRowHeight(lineWidth, fontScale);
+    const top = MUSHAF_PAGE_TOP_PADDING;
+    return { left, top, lineWidth, rowHeight };
+  }
+  const margin = Math.min(opening ? 26 : 24, Math.max(10, safeWidth * (opening ? 0.06 : 0.035)));
+  const lineWidth = Math.max(1, Math.min(630, safeWidth - margin * 2));
+  const left = (safeWidth - lineWidth) / 2;
   const rowHeight = Math.min(Math.max(1, height - 10) / page.lines.length, lineWidth / (opening ? 8.2 : 8.7));
   const extraHeight = height - page.lines.length * rowHeight;
   const top = extraHeight * (opening ? 0.43 : 0.5);
+  return { left, top, lineWidth, rowHeight };
+}
+
+export function measureMushafVerticalHeight(
+  page: MushafPageData,
+  width: number,
+  includeFooter = false,
+  fontScale = 1
+): number {
+  const { rowHeight } = resolvePageMetrics(page, width, 0, true, fontScale);
+  const footerHeight = includeFooter ? MUSHAF_PAGE_FOOTER_HEIGHT : 10;
+  return Math.round(MUSHAF_PAGE_TOP_PADDING + page.lines.length * rowHeight + footerHeight);
+}
+
+export function measureMushaf(
+  page: MushafPageData,
+  width: number,
+  height: number,
+  vertical = false,
+  fontScale = 1
+) {
+  const { left, top, lineWidth, rowHeight } = resolvePageMetrics(
+    page,
+    width,
+    height,
+    vertical,
+    fontScale
+  );
 
   const widestLine = Math.max(
     1,
+    page.referenceWidestLineEm ?? 0,
     ...page.lines.map((line) =>
       line.type === 'text'
         ? line.tokens.reduce((sum, token) => sum + token.advance / 1000, 0) +

@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
+  Check,
   ChevronUp,
   Eye,
   EyeOff,
+  History,
   Minus,
   Pause,
   Play,
   Plus,
+  RotateCcw,
   SkipBack,
   SkipForward,
   Square,
@@ -46,6 +49,7 @@ import type {
   ReciteTargetScope,
   ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
+import type { TestPromptType, TestViewPhase } from '@/hifdh/testEngine';
 import {
   APP_MODE_META,
   type AppMode,
@@ -148,6 +152,22 @@ export interface ModeActionBarProps {
   onAltChangeTurnUnit: (unit: AlternateTurnUnit) => void;
   onAltChangeStarter: (starter: AlternateStarter) => void;
   onAltToggleLoopPassage: () => void;
+  // Test mode state & callbacks
+  testViewPhase: TestViewPhase;
+  testScopeLabel: string;
+  testQuestionCount: number;
+  testPromptType: TestPromptType;
+  testPromptCompletedWaitingNext: boolean;
+  testIsLastPrompt: boolean;
+  onTestStartQuiz: () => void;
+  onTestSkipCountdown?: () => void;
+  onTestOpenSetup: () => void;
+  onTestToggleMic: () => void;
+  onTestHint: () => void;
+  onTestNextPrompt: () => void;
+  onTestExitQuiz: () => void;
+  onTestBackToSetup: () => void;
+  onTestOpenHistory: () => void;
   // Shared / Recite / Reveal callbacks
   onDismissModeHint: () => void;
   onOpenModePicker: () => void;
@@ -266,6 +286,21 @@ export function ModeActionBar({
   onAltChangeTurnUnit,
   onAltChangeStarter,
   onAltToggleLoopPassage,
+  testViewPhase,
+  testScopeLabel,
+  testQuestionCount,
+  testPromptType,
+  testPromptCompletedWaitingNext,
+  testIsLastPrompt,
+  onTestStartQuiz,
+  onTestSkipCountdown,
+  onTestOpenSetup,
+  onTestToggleMic,
+  onTestHint,
+  onTestNextPrompt,
+  onTestExitQuiz,
+  onTestBackToSetup,
+  onTestOpenHistory,
   onDismissModeHint,
   onOpenModePicker,
   onSelectMode,
@@ -307,10 +342,6 @@ export function ModeActionBar({
     if (altIsSessionActive) setAlternateOptionsOpen(false);
   }, [altIsSessionActive]);
 
-  if (activeMode === 'test') {
-    return null;
-  }
-
   const closeAllTrays = () => {
     setRevealPaceOpen(false);
     setReciteOptionsOpen(false);
@@ -319,6 +350,16 @@ export function ModeActionBar({
   };
 
   const handlePrimaryTap = () => {
+    if (activeMode === 'test') {
+      if (testViewPhase === 'countdown') {
+        onTestSkipCountdown?.();
+      } else if (testViewPhase === 'active') {
+        onTestToggleMic();
+      } else {
+        onTestStartQuiz();
+      }
+      return;
+    }
     if (activeMode === 'recite') {
       setReciteOptionsOpen(false);
       if (listening) onStopRecite();
@@ -403,7 +444,8 @@ export function ModeActionBar({
     activeMode === 'listen' && (listenStatus === 'playing' || listenStatus === 'echo_pause');
   const altRunning = activeMode === 'alternate' && altIsSessionActive && altPhase !== 'paused';
   const fabBusy =
-    (activeMode === 'recite' && preparing) ||
+    ((activeMode === 'recite' || (activeMode === 'test' && testViewPhase === 'active')) &&
+      preparing) ||
     (activeMode === 'listen' && listenStatus === 'loading') ||
     (activeMode === 'alternate' &&
       (altPhase === 'qari_loading' || altPhase === 'user_starting' || preparing));
@@ -411,6 +453,7 @@ export function ModeActionBar({
   // Keep Recite, Listen & Alternate FABs solid filled burgundy (never outline when paused)
   const fabState =
     (activeMode === 'recite' && listening) ||
+    (activeMode === 'test' && testViewPhase === 'active' && listening) ||
     listenActive ||
     (activeMode === 'alternate' && altIsUserMicActive) ||
     (activeMode === 'reveal' && autoReveal.playing)
@@ -909,6 +952,202 @@ export function ModeActionBar({
                   </>
                 )}
               </View>
+            ) : activeMode === 'test' ? (
+              <View style={styles.leftCluster}>
+                {testViewPhase === 'countdown' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel test countdown"
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      onTestExitQuiz();
+                    }}
+                    style={({ pressed }) => [
+                      styles.miniCircleBtn,
+                      circleShadow,
+                      {
+                        backgroundColor: t.surfaceChrome,
+                        borderColor: t.pillBorder,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Square
+                      size={13}
+                      strokeWidth={2}
+                      color={t.brandPrimary}
+                      fill={t.brandPrimary}
+                    />
+                  </Pressable>
+                ) : testViewPhase === 'active' ? (
+                  <View style={styles.miniCircleCluster}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Exit test"
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestExitQuiz();
+                      }}
+                      style={({ pressed }) => [
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        {
+                          backgroundColor: t.surfaceChrome,
+                          borderColor: t.pillBorder,
+                        },
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <Square
+                        size={13}
+                        strokeWidth={2}
+                        color={t.brandPrimary}
+                        fill={t.brandPrimary}
+                      />
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Reveal next word hint"
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestHint();
+                      }}
+                      style={({ pressed }) => [
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        {
+                          backgroundColor: pressed ? t.goldTintBg : t.surfaceChrome,
+                          borderColor: t.goldTintBorder,
+                        },
+                      ]}
+                    >
+                      <Eye size={16} strokeWidth={1.9} color={t.brandGoldText} />
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={testIsLastPrompt ? 'Finish exam' : 'Next question'}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestNextPrompt();
+                      }}
+                      style={({ pressed }) => [
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        {
+                          backgroundColor: testPromptCompletedWaitingNext
+                            ? t.correctSoft
+                            : t.surfaceChrome,
+                          borderColor: testPromptCompletedWaitingNext
+                            ? t.correctBorder
+                            : t.pillBorder,
+                        },
+                        pressed && { opacity: 0.8 },
+                      ]}
+                    >
+                      {testIsLastPrompt ? (
+                        <Check
+                          size={16}
+                          strokeWidth={2.2}
+                          color={
+                            testPromptCompletedWaitingNext ? t.correctText : t.brandPrimary
+                          }
+                        />
+                      ) : (
+                        <SkipForward
+                          size={15}
+                          strokeWidth={2}
+                          color={
+                            testPromptCompletedWaitingNext ? t.correctText : t.brandPrimary
+                          }
+                        />
+                      )}
+                    </Pressable>
+                  </View>
+                ) : testViewPhase === 'summary' ? (
+                  <View style={styles.miniCircleCluster}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Return to test setup"
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestBackToSetup();
+                      }}
+                      style={({ pressed }) => [
+                        styles.speedPill,
+                        circleShadow,
+                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                        pressed && { backgroundColor: t.roseVeil },
+                      ]}
+                    >
+                      <Text style={[styles.contextRangeText, { color: t.mushafInk }]}>
+                        Setup
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Retake test"
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestStartQuiz();
+                      }}
+                      style={({ pressed }) => [
+                        styles.listenQariPill,
+                        circleShadow,
+                        { backgroundColor: t.roseVeil, borderColor: t.brandPrimary, flexDirection: 'row', gap: 6 },
+                        pressed && { opacity: 0.85 },
+                      ]}
+                    >
+                      <RotateCcw size={13} strokeWidth={2} color={t.accentText} />
+                      <Text style={[styles.contextText, { color: t.accentText }]}>Retake</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.miniCircleCluster}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Current exam ${testScopeLabel}. Tap to change surah`}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestOpenSetup();
+                      }}
+                      style={({ pressed }) => [
+                        styles.listenQariPill,
+                        circleShadow,
+                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                        pressed && { backgroundColor: t.roseVeil },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.contextRangeText, { color: t.mushafInk }]}
+                      >
+                        {testScopeLabel} · {testQuestionCount}Q ·{' '}
+                        {testPromptType === 'audio' ? 'Audio' : 'Text'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open test history and stability heatmap"
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onTestOpenHistory();
+                      }}
+                      style={({ pressed }) => [
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
+                        pressed && { backgroundColor: t.roseVeil },
+                      ]}
+                    >
+                      <History size={16} strokeWidth={1.85} color={t.mushafInk} />
+                    </Pressable>
+                  </View>
+                )}
+              </View>
             ) : (
               <View style={styles.leftCluster}>
                 <View style={styles.miniCircleCluster}>
@@ -1083,7 +1322,15 @@ export function ModeActionBar({
               theme={theme}
               size={56}
               state={fabState}
-              iconKind={activeMode === 'recite' ? (listening ? 'mic' : 'play') : 'play'}
+              iconKind={
+                activeMode === 'test' && testViewPhase === 'active'
+                  ? 'mic'
+                  : activeMode === 'recite'
+                    ? listening
+                      ? 'mic'
+                      : 'play'
+                    : 'play'
+              }
               customIcon={fabCustomIcon}
               busy={fabBusy}
               subscribeAudioLevel={subscribeAudioLevel}
@@ -1270,6 +1517,7 @@ export function ModeActionBar({
                 blindMode={masked}
                 previewTurns={altPreviewTurns}
                 effectiveQari={altEffectiveQari}
+                requestedQari={listenQari}
                 fellBackFromUnsupportedQari={altFellBackQari}
                 playbackSpeed={listenPlaybackSpeed}
                 disabled={altIsSessionActive || preparing}

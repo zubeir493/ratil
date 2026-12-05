@@ -500,7 +500,7 @@ export function useQariPlayer({
         const currentMs = (Number.isFinite(st.currentTime) ? st.currentTime : 0) * 1000;
 
         if (timing.awaitingSeekSettled) {
-          if (currentMs >= timing.startMs - 250 && currentMs < timing.endMs - 60) {
+          if (currentMs >= timing.startMs - 600 && currentMs < timing.endMs - 80) {
             timing.awaitingSeekSettled = false;
           } else {
             return;
@@ -604,12 +604,43 @@ export function useQariPlayer({
   }, [advanceAfterCurrentAyah, clearEchoTimer, commitActiveWord, disposePlayer, startEchoPause, stopPlayback, updateStatus]);
 
   const waitForPlayerLoaded = useCallback(
-    async (player: AudioPlayer, gen: number, timeoutMs = 1500): Promise<void> => {
-      if (player.isLoaded) return;
-      const deadline = Date.now() + timeoutMs;
-      while (!player.isLoaded && Date.now() < deadline) {
+    async (
+      player: AudioPlayer,
+      gen: number,
+      timeoutMs = 12000,
+      waitFreshReplace = false
+    ): Promise<void> => {
+      if (waitFreshReplace) {
+        await new Promise((r) => setTimeout(r, 40));
         if (unmountedRef.current || generationRef.current !== gen) return;
-        await new Promise((r) => setTimeout(r, 20));
+      }
+      const deadline = Date.now() + timeoutMs;
+      while (
+        (!player.isLoaded || !Number.isFinite(player.duration) || player.duration <= 0) &&
+        Date.now() < deadline
+      ) {
+        if (unmountedRef.current || generationRef.current !== gen) return;
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    },
+    []
+  );
+
+  const waitForSeekSettled = useCallback(
+    async (
+      player: AudioPlayer,
+      gen: number,
+      targetMs: number,
+      timeoutMs = 1800
+    ): Promise<void> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (unmountedRef.current || generationRef.current !== gen) return;
+        const posMs = (Number.isFinite(player.currentTime) ? player.currentTime : 0) * 1000;
+        if (posMs >= Math.max(0, targetMs - 1400) && posMs <= targetMs + 2500) {
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 30));
       }
     },
     []
@@ -692,18 +723,21 @@ export function useQariPlayer({
           ) {
             activeModeKindRef.current = 'chapter-timed';
             const sameUri = loadedSourceUriRef.current === resolved.uri && player.isLoaded;
+            const preRollMs = 180;
+            const seekStartMs = Math.max(0, resolved.ayahStartMs - preRollMs);
+            const seekEndMs = resolved.ayahEndMs + 120;
             const currentPosMs = (player.currentTime ?? 0) * 1000;
             const seamlessAlreadyHere =
               continuousChapterHandoff &&
               sameUri &&
               player.playing &&
-              Math.abs(resolved.ayahStartMs - currentPosMs) <= 350;
+              Math.abs(resolved.ayahStartMs - currentPosMs) <= 400;
 
             chapterTimingRef.current = {
               surah: item.surah,
               ayah: item.ayah,
-              startMs: resolved.ayahStartMs,
-              endMs: resolved.ayahEndMs,
+              startMs: seekStartMs,
+              endMs: seekEndMs,
               awaitingSeekSettled: !seamlessAlreadyHere,
             };
 
@@ -716,11 +750,20 @@ export function useQariPlayer({
               }
               player.replace({ uri: resolved.uri });
               loadedSourceUriRef.current = resolved.uri;
-              await waitForPlayerLoaded(player, gen);
+              await waitForPlayerLoaded(player, gen, 12000, true);
               if (unmountedRef.current || generationRef.current !== gen) return;
             }
             if (!seamlessAlreadyHere) {
-              await player.seekTo(resolved.ayahStartMs / 1000);
+              if (player.playing) {
+                try {
+                  player.pause();
+                } catch {
+                  // Ignore pause before seek
+                }
+              }
+              await player.seekTo(seekStartMs / 1000);
+              if (unmountedRef.current || generationRef.current !== gen) return;
+              await waitForSeekSettled(player, gen, seekStartMs, 1800);
               if (unmountedRef.current || generationRef.current !== gen) return;
             }
             player.shouldCorrectPitch = true;
@@ -832,6 +875,7 @@ export function useQariPlayer({
       stopPlayback,
       updateStatus,
       waitForPlayerLoaded,
+      waitForSeekSettled,
     ]
   );
   playQueueEntryRef.current = playQueueEntry;

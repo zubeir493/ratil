@@ -65,46 +65,87 @@ export function mushafLayoutScript({ fontSize, rowHeight, words }: ReturnType<ty
   return `window.layoutMushaf(${fontSize}, ${rowHeight}, ${JSON.stringify(positions)}); true;`;
 }
 
-export function createMushafHtml(font: string, tokens: readonly MushafWordToken[]) {
+function buildFontAndPaletteCss(family: string, suffix: string, fontData: string): string {
+  return `@font-face {font-family:${family};src:url(data:font/woff2;base64,${fontData}) format('woff2');}
+@font-palette-values --ratil-ivory${suffix} {
+  font-family:${family};base-palette:3;
+  override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
+    6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #6B1D2F,11 #6B1D2F,12 #FAF8F4,
+    13 #6B1D2F,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
+}
+@font-palette-values --ratil-ivory-neutral${suffix} {
+  font-family:${family};base-palette:3;
+  override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
+    6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #3A3336,11 #595054,12 #FAF8F4,
+    13 #1A1718,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
+}
+@font-palette-values --ratil-night${suffix} {
+  font-family:${family};base-palette:5;
+  override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
+    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C96A7E,11 #C96A7E,12 #121011,
+    13 #C96A7E,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
+}
+@font-palette-values --ratil-night-neutral${suffix} {
+  font-family:${family};base-palette:5;
+  override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
+    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C7BCBF,11 #EDE8E6,12 #121011,
+    13 #EDE8E6,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
+}`;
+}
+
+export function createMushafHtml(
+  font: string | Readonly<Record<number, string>>,
+  tokens: readonly MushafWordToken[]
+) {
+  const isMultiFont = typeof font !== 'string';
+  const pageKeys = isMultiFont
+    ? Object.keys(font).map(Number).filter((p) => p >= 1).sort((a, b) => a - b)
+    : [];
+  const defaultPage = pageKeys[0] ?? 1;
+
   const wordHtml = tokens
     .map((token) => {
       // The V4 glyph stream is visual right-to-left, including attached stand-alone marks.
       const glyphs = Array.from(token.glyphs, (char) => `&#${char.codePointAt(0)};`).join('');
       const marker = token.isMarkerOnly ? ' data-marker' : '';
-      return `<div class="word"${marker}><bdo dir="rtl">${glyphs}</bdo></div>`;
+      const pageAttr = isMultiFont ? ` data-p="${token.fontPage ?? defaultPage}"` : '';
+      return `<div class="word"${marker}${pageAttr}><bdo dir="rtl">${glyphs}</bdo></div>`;
     })
     .join('');
+
+  const fontsCss = isMultiFont
+    ? pageKeys.map((p) => buildFontAndPaletteCss(`Mushaf${p}`, `-p${p}`, font[p]!)).join('\n')
+    : buildFontAndPaletteCss('Mushaf', '', font);
+
+  const paletteSelectors = isMultiFont
+    ? pageKeys
+        .map(
+          (p) => `.ivory .word[data-p="${p}"], .p3 .word[data-p="${p}"], .sepia .word[data-p="${p}"] {font-family:Mushaf${p};font-palette:--ratil-ivory-p${p}}
+.ivory.neutral-markers [data-marker][data-p="${p}"], .p3.neutral-markers [data-marker][data-p="${p}"], .sepia.neutral-markers [data-marker][data-p="${p}"] {font-palette:--ratil-ivory-neutral-p${p}}
+.night .word[data-p="${p}"], .black .word[data-p="${p}"] {font-family:Mushaf${p};font-palette:--ratil-night-p${p}}
+.night.neutral-markers [data-marker][data-p="${p}"], .black.neutral-markers [data-marker][data-p="${p}"] {font-palette:--ratil-night-neutral-p${p}}`
+        )
+        .join('\n')
+    : `.ivory .word, .p3 .word, .sepia .word {font-palette:--ratil-ivory}
+.ivory.neutral-markers [data-marker], .p3.neutral-markers [data-marker], .sepia.neutral-markers [data-marker] {font-palette:--ratil-ivory-neutral}
+.night .word, .black .word {font-palette:--ratil-night}
+.night.neutral-markers [data-marker], .black.neutral-markers [data-marker] {font-palette:--ratil-night-neutral}`;
+
+  const fontsLoadJs = isMultiFont
+    ? `Promise.all([${pageKeys.map((p) => `document.fonts.load('24px Mushaf${p}', '\\uFC41')`).join(',')}]).then((groups) => {
+  const ok = groups.every((fonts) => fonts[0]?.status === 'loaded');
+  window.ReactNativeWebView.postMessage(ok ? 'ready' : 'error');
+}, () => window.ReactNativeWebView.postMessage('error'));`
+    : `document.fonts.load('24px Mushaf', '\\uFC41').then((fonts) => {
+  window.ReactNativeWebView.postMessage(fonts[0]?.status === 'loaded' ? 'ready' : 'error');
+}, () => window.ReactNativeWebView.postMessage('error'));`;
 
   return `<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'">
 <style>
-@font-face {font-family:Mushaf;src:url(data:font/woff2;base64,${font}) format('woff2');}
-@font-palette-values --ratil-ivory {
-  font-family:Mushaf;base-palette:3;
-  override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
-    6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #6B1D2F,11 #6B1D2F,12 #FAF8F4,
-    13 #6B1D2F,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
-}
-@font-palette-values --ratil-ivory-neutral {
-  font-family:Mushaf;base-palette:3;
-  override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
-    6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #3A3336,11 #595054,12 #FAF8F4,
-    13 #1A1718,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
-}
-@font-palette-values --ratil-night {
-  font-family:Mushaf;base-palette:5;
-  override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
-    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C96A7E,11 #C96A7E,12 #121011,
-    13 #C96A7E,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
-}
-@font-palette-values --ratil-night-neutral {
-  font-family:Mushaf;base-palette:5;
-  override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
-    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C7BCBF,11 #EDE8E6,12 #121011,
-    13 #EDE8E6,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
-}
+${fontsCss}
 html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparent;-webkit-text-size-adjust:none}
 #words {visibility:hidden}
 #highlights {position:fixed;inset:0;pointer-events:none;z-index:-2}
@@ -123,14 +164,11 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
 }
 .word {
   position:absolute; height:var(--row-height); line-height:var(--row-height);
-  font-family:Mushaf; font-size:var(--font-size); color:var(--ink);
+  font-family:${isMultiFont ? `Mushaf${defaultPage}` : 'Mushaf'}; font-size:var(--font-size); color:var(--ink);
   font-kerning:normal;
   text-align:right; direction:rtl; white-space:nowrap; isolation:isolate;
 }
-.ivory .word, .p3 .word, .sepia .word {font-palette:--ratil-ivory}
-.ivory.neutral-markers [data-marker], .p3.neutral-markers [data-marker], .sepia.neutral-markers [data-marker] {font-palette:--ratil-ivory-neutral}
-.night .word, .black .word {font-palette:--ratil-night}
-.night.neutral-markers [data-marker], .black.neutral-markers [data-marker] {font-palette:--ratil-night-neutral}
+${paletteSelectors}
 .word bdo {
   display:inline-block;
   opacity:1;
@@ -378,8 +416,6 @@ window.paintMushaf = (palette, colors, classes, activeIndex = -1) => {
     }));
   }
 };
-document.fonts.load('24px Mushaf', '\\uFC41').then((fonts) => {
-  window.ReactNativeWebView.postMessage(fonts[0]?.status === 'loaded' ? 'ready' : 'error');
-}, () => window.ReactNativeWebView.postMessage('error'));
+${fontsLoadJs}
 </script></body></html>`;
 }

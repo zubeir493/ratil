@@ -45,6 +45,8 @@ export interface MushafWordToken {
   /** Advance in thousandths of an em in this page's V4 font. */
   advance: number;
   isMarkerOnly?: boolean;
+  /** Optional Mushaf page font number when combining tokens across a page boundary. */
+  fontPage?: number;
   /** 0-based order of recitable words within the page (-1 for marker-only tokens). */
   pageWordIndex: number;
 }
@@ -82,6 +84,7 @@ export interface MushafPageData {
   ayahKeys: string[];
   ayahWordBounds: { ayahKey: string; startWordIdx: number; endWordIdx: number }[];
   primaryPassage: { surah: number; fromAyah: number; toAyah: number } | null;
+  referenceWidestLineEm?: number;
 }
 
 interface CompactToken {
@@ -179,6 +182,73 @@ export function getPageForAyah(surah: number, ayah: number): number {
 
 export function getPageForWord(ref: WordRef): number {
   return getPageForAyah(ref.surah, ref.ayah);
+}
+
+export interface QpcPageWordToken {
+  token: MushafWordToken;
+  page: number;
+}
+
+/**
+ * Resolves the exact QPC V4 glyph token(s) and page font for a single WordRef.
+ */
+export function getQpcTokenForWord(ref: WordRef): QpcPageWordToken | null {
+  const page = getPageForWord(ref);
+  const pageData = getMushafPage(page);
+  const matched = pageData.recitableTokens.find((tok) => matchesWordRef(tok, ref));
+  if (matched) {
+    return { token: matched, page };
+  }
+  const surahMeta = getSurahMeta(ref.surah);
+  if (surahMeta) {
+    for (let p = surahMeta.startPage; p <= surahMeta.endPage; p++) {
+      const candidatePage = getMushafPage(p);
+      const hit = candidatePage.recitableTokens.find((tok) => matchesWordRef(tok, ref));
+      if (hit) {
+        return { token: hit, page: p };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves all QPC V4 tokens (and their page fonts) for an ayah, optionally including
+ * the ornate ayah-end medallion token.
+ */
+export function getQpcTokensForAyah(
+  surah: number,
+  ayah: number,
+  options?: { includeMarker?: boolean; pageHint?: number }
+): QpcPageWordToken[] {
+  const includeMarker = options?.includeMarker ?? true;
+  const meta = getSurahMeta(surah);
+  const startPage = options?.pageHint ?? getPageForAyah(surah, ayah);
+  const endPage = meta?.endPage ?? startPage;
+  const result: QpcPageWordToken[] = [];
+
+  for (let p = startPage; p <= Math.min(endPage, startPage + 2); p++) {
+    const pageData = getMushafPage(p);
+    let sawAyah = false;
+    let endedOnLaterAyah = false;
+    for (const line of pageData.lines) {
+      if (line.type !== 'text') continue;
+      for (const tok of line.tokens) {
+        if (tok.surah === surah && tok.ayah === ayah) {
+          sawAyah = true;
+          if (includeMarker || !tok.isMarkerOnly) {
+            result.push({ token: tok, page: p });
+          }
+        } else if (sawAyah) {
+          endedOnLaterAyah = true;
+        }
+      }
+    }
+    if (result.length > 0 && endedOnLaterAyah) {
+      break;
+    }
+  }
+  return result;
 }
 
 /**
