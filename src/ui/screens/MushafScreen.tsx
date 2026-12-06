@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { File, Paths } from 'expo-file-system';
+import { AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RotateCw } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
@@ -28,7 +27,6 @@ import { reflowContinuousQuestionPageForWidth } from '@/hifdh/testEngine';
 import { TEST_MUSHAF_FONT_SCALE } from '@/ui/components/mushafGeometry';
 import {
   APP_MODE_META,
-  parsePersistedAppMode,
   runModeTransition,
   type AppMode,
   type ReciteSubMode,
@@ -38,6 +36,13 @@ import { useAutoReveal } from '@/state/useAutoReveal';
 import { useQariPlayer } from '@/state/useQariPlayer';
 import { useRecitationSession } from '@/state/useRecitationSession';
 import { useTestSession } from '@/state/useTestSession';
+import {
+  flushUxStateSync,
+  loadUxStateSync,
+  patchUxState,
+  recordRecentSearch,
+  resolveRestoredPassageSelection,
+} from '@/state/uxPersistence';
 import {
   DEFAULT_THEME,
   FONT_FAMILIES,
@@ -63,40 +68,81 @@ const EMPTY_WORD_ERRORS: Record<string, WordErrorTone> = {};
 const EMPTY_BOOKMARKS: Record<string, true> = {};
 const NOOP_PAINT = (_ready: boolean) => {};
 const NOOP_AYAH_PRESS = () => {};
-const MODE_HINT_FILE = 'ratil-mode-hint-seen.txt';
-const BURGUNDY_MARKS_FILE = 'mushaf-burgundy-marks.txt';
-const LAST_APP_MODE_FILE = 'ratil-last-app-mode.txt';
 
 export interface MushafScreenProps {
   onOpenPhase1Diagnostics?: () => void;
 }
 
-function readDocText(filename: string): string | null {
-  try {
-    return new File(Paths.document, filename).textSync();
-  } catch {
-    return null;
-  }
-}
-
 export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const insets = useSafeAreaInsets();
-  const [themeId, setThemeId] = useState<MushafThemeId>(() =>
-    normalizeThemeId(readDocText('mushaf-palette.txt'))
-  );
+  const [initialUx] = useState(() => loadUxStateSync());
+  const [initialBlindSetup] = useState(() => {
+    if (initialUx.activeMode === 'reveal') {
+      return { revealActive: true, blindFloor: null };
+    }
+    if (!initialUx.blindMode) {
+      return { revealActive: false, blindFloor: null };
+    }
+    const pageData = getMushafPage(initialUx.activePage);
+    if (initialUx.activeMode === 'alternate') {
+      const sel = resolveRestoredPassageSelection(
+        initialUx.activePage,
+        initialUx.altAyahRange,
+        initialUx.altSurahId
+      );
+      const target = resolveReciteTarget({
+        scope: initialUx.altScope,
+        pageData,
+        ayahRange: sel.ayahRange,
+        surahId: sel.surahId,
+      });
+      return {
+        revealActive: false,
+        blindFloor: computePageStartFrontier(
+          target.startPage,
+          resolvePassageStartWordIndex(target.startPage, target.primaryPassage)
+        ),
+      };
+    }
+    if (initialUx.reciteSubMode === 'free') {
+      return {
+        revealActive: false,
+        blindFloor: computePageStartFrontier(initialUx.activePage, 0),
+      };
+    }
+    const sel = resolveRestoredPassageSelection(
+      initialUx.activePage,
+      initialUx.reciteAyahRange,
+      initialUx.reciteSurahId
+    );
+    const target = resolveReciteTarget({
+      scope: initialUx.targetScope,
+      pageData,
+      ayahRange: sel.ayahRange,
+      surahId: sel.surahId,
+    });
+    return {
+      revealActive: false,
+      blindFloor: computePageStartFrontier(
+        target.startPage,
+        resolvePassageStartWordIndex(target.startPage, target.primaryPassage)
+      ),
+    };
+  });
+
+  const [themeId, setThemeId] = useState<MushafThemeId>(initialUx.themeId);
   const theme = THEMES[themeId] ?? DEFAULT_THEME;
 
   const [burgundyAyahMarks, setBurgundyAyahMarks] = useState<boolean>(
-    () => readDocText(BURGUNDY_MARKS_FILE) !== '0'
+    initialUx.burgundyAyahMarks
   );
-  const [showModeHint, setShowModeHint] = useState<boolean>(() => readDocText(MODE_HINT_FILE) !== '1');
+  const [showModeHint, setShowModeHint] = useState<boolean>(!initialUx.hasSeenModeHint);
+  const [recentSearches, setRecentSearches] = useState<string[]>(initialUx.recentSearches);
 
-  const [activeMode, setActiveMode] = useState<AppMode>(() =>
-    parsePersistedAppMode(readDocText(LAST_APP_MODE_FILE))
-  );
+  const [activeMode, setActiveMode] = useState<AppMode>(initialUx.activeMode);
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [placeholderNotice, setPlaceholderNotice] = useState<string | null>(null);
-  const [activePage, setActivePage] = useState(1);
+  const [activePage, setActivePage] = useState(initialUx.activePage);
   const activePageRef = useRef(activePage);
   const activePageData = useMemo(() => getMushafPage(activePage), [activePage]);
 
@@ -111,8 +157,17 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   freezeCanvasRef.current = panel !== null || modePickerOpen;
   const collapsedBarHeight = getCollapsedModeBarHeight(insets.bottom);
 
-  useEffect(() => () => {
-    if (placeholderTimerRef.current) clearTimeout(placeholderTimerRef.current);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        flushUxStateSync();
+      }
+    });
+    return () => {
+      sub.remove();
+      flushUxStateSync();
+      if (placeholderTimerRef.current) clearTimeout(placeholderTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -138,7 +193,12 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     setPanel('menu');
   }, []);
 
-  const reveal = useAutoReveal({ activePage, activePageData });
+  const reveal = useAutoReveal({
+    activePage,
+    activePageData,
+    initialBlindFloor: initialBlindSetup.blindFloor,
+    initialRevealActive: initialBlindSetup.revealActive,
+  });
   const recitation = useRecitationSession({
     activePage,
     activePageRef,
@@ -195,14 +255,15 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   useEffect(() => {
     if (initialRevealAppliedRef.current) return;
     initialRevealAppliedRef.current = true;
-    if (activeMode === 'reveal') {
+    if (activeMode === 'reveal' && !reveal.autoReveal.active) {
       enterRevealMode(activePageData);
     }
-  }, [activeMode, activePageData, enterRevealMode]);
+  }, [activeMode, activePageData, enterRevealMode, reveal.autoReveal.active]);
 
   const commitPage = useCallback((page: number) => {
     activePageRef.current = page;
     setActivePage(page);
+    patchUxState({ activePage: page });
     setDestination((pending) => (pending === page ? null : pending));
     onPageCommitted(getMushafPage(page));
   }, [onPageCommitted]);
@@ -257,15 +318,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     const transition = runModeTransition(activeMode, nextMode, stopAllActiveSessions);
     if (!transition.changed) return;
     setActiveMode(nextMode);
-    try {
-      const file = new File(Paths.document, LAST_APP_MODE_FILE);
-      if (!file.exists) {
-        file.create({ intermediates: true, overwrite: true });
-      }
-      file.write(nextMode);
-    } catch {
-      // Ignore persistence failure
-    }
+    patchUxState({ activeMode: nextMode });
     if (nextMode === 'reveal') enterRevealMode(activePageData);
   }, [activeMode, activePageData, enterRevealMode, stopAllActiveSessions]);
 
@@ -284,7 +337,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const dismissModeHint = useCallback(() => {
     if (!showModeHint) return;
     setShowModeHint(false);
-    try { new File(Paths.document, MODE_HINT_FILE).write('1'); } catch { /* ignore */ }
+    patchUxState({ hasSeenModeHint: true });
   }, [showModeHint]);
 
   const handleStartVoiceSearch = useCallback(
@@ -308,19 +361,25 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       reveal.toggleBlindMode(micActive);
       return;
     }
-    const anchorFrontier = recitation.lockedWord
+    const lockedOnActivePage =
+      recitation.lockedWord !== null &&
+      getPageForWord(recitation.lockedWord) === activePage;
+    const anchorFrontier = lockedOnActivePage
       ? recitation.syncBlindRevealAnchor(recitation.lockedWord)
-      : activeMode === 'alternate'
-        ? computePageStartFrontier(
-            alternate.altTarget.startPage,
-            resolvePassageStartWordIndex(
-              alternate.altTarget.startPage,
-              alternate.altTarget.primaryPassage
-            )
-          )
-        : recitation.getTargetStartFrontier();
+      : (() => {
+          recitation.syncBlindRevealAnchor(null);
+          return activeMode === 'alternate'
+            ? computePageStartFrontier(
+                alternate.altTarget.startPage,
+                resolvePassageStartWordIndex(
+                  alternate.altTarget.startPage,
+                  alternate.altTarget.primaryPassage
+                )
+              )
+            : recitation.getTargetStartFrontier();
+        })();
     reveal.toggleBlindMode(micActive, anchorFrontier);
-  }, [activeMode, alternate.altTarget, alternate.isSessionActive, recitation, reveal]);
+  }, [activeMode, activePage, alternate.altTarget, alternate.isSessionActive, recitation, reveal]);
 
   const syncIdleTargetFloor = useCallback(
     (next: {
@@ -351,12 +410,16 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const selectPalette = useCallback((id: MushafThemeId) => {
     const normalized = normalizeThemeId(id);
     setThemeId(normalized);
-    try { new File(Paths.document, 'mushaf-palette.txt').write(normalized); } catch { /* ignore */ }
+    patchUxState({ themeId: normalized });
   }, []);
 
   const toggleBurgundyAyahMarks = useCallback((enabled: boolean) => {
     setBurgundyAyahMarks(enabled);
-    try { new File(Paths.document, BURGUNDY_MARKS_FILE).write(enabled ? '1' : '0'); } catch { /* ignore */ }
+    patchUxState({ burgundyAyahMarks: enabled });
+  }, []);
+
+  const handleRecordSearchQuery = useCallback((rawQuery: string) => {
+    setRecentSearches(recordRecentSearch(rawQuery));
   }, []);
 
   const warmReveal = useMemo(() => getWarmRevealMap(destination), [destination, getWarmRevealMap]);
@@ -795,6 +858,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       <SearchSheet
         visible={panel === 'search'} theme={theme}
         isVoiceSearching={recitation.isVoiceSearching} isPreparingModel={recitation.isPreparingModel}
+        recentSearches={recentSearches} onRecordSearch={handleRecordSearchQuery}
         onClose={closePanel} onJumpToPage={jumpFromSheet}
         onStartVoiceSearch={handleStartVoiceSearch} onStopVoiceSearch={stopVoiceSearch}
       />

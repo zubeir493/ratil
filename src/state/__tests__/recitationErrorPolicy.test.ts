@@ -3,22 +3,33 @@ import { createEngine, loadReferenceIndex, type CheckerEvent } from '@tilawa/cor
 import refV3 from '../../../node_modules/@tilawa/core/assets/ref-v3.json';
 import { getMushafPage, getPageAyahRanges, getPageForAyah, getPageForWord } from '@/data/mushafRepository';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
-import { activateErrorGate } from '@/hifdh/errorGate';
+import {
+  activateErrorGate,
+  clampFrontierForGate,
+  clampMicProgressForGate,
+  stepErrorGateOnPosition,
+} from '@/hifdh/errorGate';
 import {
   computePageStartFrontier,
   getEffectiveMicRevealedCount,
   resolvePassageStartWordIndex,
 } from '@/hifdh/autoRevealController';
 import {
+  ERROR_GATE_REPEAT_HAPTIC_MS,
+  INITIAL_ACQUIRE_WATCHDOG_MS,
   MAX_SKIP_HIGHLIGHT_WORDS,
+  OFF_TRACK_WATCHDOG_MS,
   SUSPECTED_SILENCE_FALLBACK_MS,
   clampBlindRevealProgress,
   computeContiguousBlindRevealUpdate,
   createBlindRevealAnchorState,
   evaluateCheckerEventForUi,
+  findNextExpectedWordForWatchdog,
   flushRecitationSessionOnStop,
   shouldAcceptPositionLock,
   shouldPromoteSuspectedEventOnSilence,
+  shouldResetSessionForManualPageSwipe,
+  stepOffTrackWatchdog,
 } from '@/state/recitationErrorPolicy';
 
 function makeEvidenceFromPhones(ref: ReturnType<typeof loadReferenceIndex>, chars: string[], startFrame = 0) {
@@ -48,29 +59,38 @@ function getRef() {
 }
 
 describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
-  it('allows fast within-surah recitation & 2-4 ayah skips while blocking cross-surah teleports', () => {
+  it('blocks >1-ayah forward skips & cross-surah teleports while allowing sequential flow', () => {
     // Page 3 spans 2:6..2:16; Page 4 begins at 2:17
     expect(getPageForAyah(2, 8)).toBe(3);
     expect(getPageForAyah(2, 16)).toBe(3);
     expect(getPageForAyah(2, 17)).toBe(4);
 
-    // Fast within-surah cross-page flow (2:8 -> 2:17 on Page 4): ACCEPT so approvedWord never freezes!
-    const fastCrossPage = shouldAcceptPositionLock({
+    // Normal sequential ayah transition across page boundary (2:16 -> 2:17 on Page 4): ACCEPT
+    const sequentialCrossPage = shouldAcceptPositionLock({
+      approvedWord: { surah: 2, ayah: 16, word: 11 },
+      nextWord: { surah: 2, ayah: 17, word: 1 },
+      spanStart: { surah: 2, ayah: 17, word: 1 },
+      activePage: 3,
+    });
+    expect(sequentialCrossPage.accept).toBe(true);
+
+    // >1-ayah forward skip (2:8 -> 2:17): REJECT under strict Tarteel guardrails
+    const skippedCrossPage = shouldAcceptPositionLock({
       approvedWord: { surah: 2, ayah: 8, word: 4 },
       nextWord: { surah: 2, ayah: 17, word: 2 },
       spanStart: { surah: 2, ayah: 17, word: 1 },
       activePage: 3,
     });
-    expect(fastCrossPage.accept).toBe(true);
+    expect(skippedCrossPage).toEqual({ accept: false, reason: 'forward_ayah_skip' });
 
-    // 3-4 ayah skip within active surah: ACCEPT!
+    // >1-ayah forward skip within active surah (2:7 -> 2:11): REJECT!
     const shortSkipInSurah = shouldAcceptPositionLock({
       approvedWord: { surah: 2, ayah: 7, word: 4 },
       nextWord: { surah: 2, ayah: 11, word: 3 },
       spanStart: { surah: 2, ayah: 11, word: 1 },
       activePage: 3,
     });
-    expect(shortSkipInSurah.accept).toBe(true);
+    expect(shortSkipInSurah).toEqual({ accept: false, reason: 'forward_ayah_skip' });
 
     // Cross-surah mutashabih teleport without continuation: REJECT!
     const crossSurahTeleport = shouldAcceptPositionLock({
@@ -399,8 +419,17 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
       })
     ).toEqual({ accept: true });
 
-    // Once locked on Page 4 (2:18), cross-surah mutashabih teleports onto Surah 18 are rejected,
-    // while same-surah skips remain allowed so approvedWord never freezes mid-surah.
+    // Once locked on Page 4 (2:18), cross-surah mutashabih teleports onto Surah 18 and >1-ayah skips
+    // are both rejected under strict Tarteel guardrails, while consecutive ayah advance succeeds.
+    expect(
+      shouldAcceptPositionLock({
+        approvedWord: { surah: 2, ayah: 18, word: 2 },
+        nextWord: { surah: 2, ayah: 19, word: 1 },
+        spanStart: { surah: 2, ayah: 19, word: 1 },
+        activePage: 4,
+      })
+    ).toEqual({ accept: true });
+
     expect(
       shouldAcceptPositionLock({
         approvedWord: { surah: 2, ayah: 18, word: 2 },
@@ -408,7 +437,7 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
         spanStart: { surah: 2, ayah: 21, word: 1 },
         activePage: 4,
       })
-    ).toEqual({ accept: true });
+    ).toEqual({ accept: false, reason: 'forward_ayah_skip' });
 
     expect(
       shouldAcceptPositionLock({
@@ -798,5 +827,521 @@ describe('Contiguous Blind Reveal Policy', () => {
     expect(pageTurn.completedPreviousPage).toEqual({ page: 4, count: 50 });
     expect(pageTurn.revealUpToPage).toBe(5);
     expect(pageTurn.revealCount).toBe(2);
+  });
+});
+
+describe('Strict Tarteel Guardrails (Mutashabihat, Watchdog, Ayah Restart, Blind Gate)', () => {
+  it('(a) keeps Mutashabihat drift to another surah locked and triggers repeat error haptic', () => {
+    const blockedWord = { surah: 2, ayah: 19, word: 2 };
+    const gate = activateErrorGate(null, 'err-drift-1', [blockedWord]);
+    if (!gate) throw new Error('Expected active gate');
+
+    // Cross-surah mutashabih drift (Surah 2 -> Surah 18) is blocked at policy level & by error gate
+    expect(
+      shouldAcceptPositionLock({
+        approvedWord: { surah: 2, ayah: 19, word: 1 },
+        nextWord: { surah: 18, ayah: 1, word: 1 },
+        spanStart: { surah: 18, ayah: 1, word: 1 },
+        activePage: 4,
+      })
+    ).toEqual({ accept: false, reason: 'cross_surah_teleport' });
+
+    const gatedCrossSurah = stepErrorGateOnPosition({
+      gate,
+      word: { surah: 18, ayah: 1, word: 1 },
+      spanStart: { surah: 18, ayah: 1, word: 1 },
+      prevRawWord: { surah: 2, ayah: 19, word: 1 },
+      prevRawSpanStart: null,
+    });
+    expect(gatedCrossSurah.allowTrackingUpdate).toBe(false);
+    expect(gatedCrossSurah.cleared).toBe(false);
+    expect(gatedCrossSurah.gate?.eventId).toBe('err-drift-1');
+
+    // While locked and speaking off-track, haptic repeats at most once every 2000ms
+    const state0 = { continuousSpeechMs: 0, lastErrorHapticAtMs: 1000 };
+    const s1 = stepOffTrackWatchdog({
+      state: state0,
+      deltaMs: 240,
+      isListening: true,
+      isSpeaking: true,
+      hasActiveGate: true,
+      nowMs: 1500,
+    });
+    expect(s1.repeatErrorHaptic).toBe(false);
+    expect(s1.triggerWatchdogGate).toBe(false);
+
+    const s2 = stepOffTrackWatchdog({
+      state: s1.nextState,
+      deltaMs: 240,
+      isListening: true,
+      isSpeaking: true,
+      hasActiveGate: true,
+      nowMs: 1000 + ERROR_GATE_REPEAT_HAPTIC_MS,
+    });
+    expect(s2.repeatErrorHaptic).toBe(true);
+    expect(s2.nextState.lastErrorHapticAtMs).toBe(3000);
+  });
+
+  it('(b) triggers the Off-Track Speech Watchdog gate after > 1800ms continuous off-track speech', () => {
+    expect(OFF_TRACK_WATCHDOG_MS).toBe(1800);
+
+    // Silence resets continuous speech timer and never triggers the watchdog
+    let state = { continuousSpeechMs: 1200, lastErrorHapticAtMs: null as number | null };
+    const silenceStep = stepOffTrackWatchdog({
+      state,
+      deltaMs: 240,
+      isListening: true,
+      isSpeaking: false,
+      hasActiveGate: false,
+      nowMs: 2000,
+    });
+    expect(silenceStep.triggerWatchdogGate).toBe(false);
+    expect(silenceStep.nextState.continuousSpeechMs).toBe(0);
+
+    // Continuous speech accumulates across 240ms chunks until > 1800ms
+    state = silenceStep.nextState;
+    let triggered = false;
+    for (let chunkIdx = 1; chunkIdx <= 8; chunkIdx += 1) {
+      const step = stepOffTrackWatchdog({
+        state,
+        deltaMs: 240,
+        isListening: true,
+        isSpeaking: true,
+        hasActiveGate: false,
+        nowMs: 2000 + chunkIdx * 240,
+      });
+      state = step.nextState;
+      if (chunkIdx <= 7) {
+        // 7 * 240 = 1680ms <= 1800ms
+        expect(step.triggerWatchdogGate).toBe(false);
+      } else {
+        // 8 * 240 = 1920ms > 1800ms
+        triggered = step.triggerWatchdogGate;
+      }
+    }
+    expect(triggered).toBe(true);
+    expect(state.continuousSpeechMs).toBe(0);
+
+    // Watchdog locks onto the next expected word immediately after approvedWord
+    const expectedNext = findNextExpectedWordForWatchdog({
+      approvedWord: { surah: 2, ayah: 19, word: 1 },
+      fallbackPage: 4,
+    });
+    expect(expectedNext).toEqual({ surah: 2, ayah: 19, word: 2 });
+
+    // Confirmed checker wrong_word blocks progress when pauseOnMistake is enabled
+    const blocked = evaluateCheckerEventForUi({
+      event: {
+        type: 'checker',
+        v: 1,
+        id: 'watchdog-1',
+        timeMs: 3920,
+        state: 'confirmed',
+        errorClass: 'wrong_word',
+        location: expectedNext!,
+        confidence: 1,
+      },
+      rawWords: [expectedNext!],
+      activeGate: null,
+      approvedWord: { surah: 2, ayah: 19, word: 1 },
+      activePage: 4,
+      pauseOnMistake: true,
+    });
+    expect(blocked.action).toBe('confirm');
+    if (blocked.action === 'confirm') {
+      expect(blocked.blocksProgress).toBe(true);
+    }
+  });
+
+  it('(c) allows restarting current ayah from word 1 and unlocks naturally on the corrected word', () => {
+    const blockedWord = { surah: 2, ayah: 19, word: 4 };
+    const gate = activateErrorGate(null, 'err-ayah-19', [blockedWord]);
+    if (!gate) throw new Error('Expected active gate');
+
+    // Unrelated earlier ayah (2:17) remains blocked while gated on 2:19:4
+    const earlierAyah = stepErrorGateOnPosition({
+      gate,
+      word: { surah: 2, ayah: 17, word: 1 },
+      spanStart: { surah: 2, ayah: 17, word: 1 },
+      prevRawWord: { surah: 2, ayah: 19, word: 3 },
+      prevRawSpanStart: null,
+    });
+    expect(earlierAyah.allowTrackingUpdate).toBe(false);
+    expect(earlierAyah.cleared).toBe(false);
+
+    // Restarting current ayah (2:19:1) is permitted so cursor/tracking follows retry
+    const restartW1 = stepErrorGateOnPosition({
+      gate,
+      word: { surah: 2, ayah: 19, word: 1 },
+      spanStart: { surah: 2, ayah: 19, word: 1 },
+      prevRawWord: { surah: 2, ayah: 19, word: 3 },
+      prevRawSpanStart: null,
+    });
+    expect(restartW1.allowTrackingUpdate).toBe(true);
+    expect(restartW1.cleared).toBe(false);
+    expect(restartW1.gate?.eventId).toBe('err-ayah-19');
+
+    // Advancing cleanly through 2:19:2 and 2:19:3 stays gated until blocked word 2:19:4
+    const restartW2 = stepErrorGateOnPosition({
+      gate: restartW1.gate!,
+      word: { surah: 2, ayah: 19, word: 2 },
+      spanStart: null,
+      prevRawWord: { surah: 2, ayah: 19, word: 1 },
+      prevRawSpanStart: null,
+    });
+    expect(restartW2.allowTrackingUpdate).toBe(true);
+    expect(restartW2.cleared).toBe(false);
+
+    // Reciting the blocked word (2:19:4) cleanly unlocks the gate
+    const corrected = stepErrorGateOnPosition({
+      gate: restartW2.gate!,
+      word: blockedWord,
+      spanStart: null,
+      prevRawWord: { surah: 2, ayah: 19, word: 3 },
+      prevRawSpanStart: null,
+    });
+    expect(corrected.allowTrackingUpdate).toBe(true);
+    expect(corrected.cleared).toBe(true);
+    expect(corrected.gate).toBeNull();
+  });
+
+  it('(d) Blind Mode never reveals past a blocked word even across ayah restarts', () => {
+    const blockedWord = { surah: 2, ayah: 19, word: 3 };
+    const gate = activateErrorGate(null, 'blind-lock-1', [blockedWord]);
+    expect(gate).not.toBeNull();
+
+    const blockedPage = gate!.gatePage;
+    const blockedCount = gate!.preErrorRevealCount;
+
+    // Clamping reveal progress truncates any pre-gate reveal ahead of blockedWord
+    const clampedPrefix = clampBlindRevealProgress(
+      createBlindRevealAnchorState(blockedPage, blockedCount + 4),
+      blockedPage,
+      blockedCount
+    );
+    expect(clampedPrefix?.prefix?.maxLockedIndex).toBe(blockedCount - 1);
+
+    // Even if user restarts earlier in the same ayah, frontier & micProgress clamp strictly below blockedCount
+    const uncappedFrontier = computePageStartFrontier(blockedPage, blockedCount + 6);
+    const cappedFrontier = clampFrontierForGate(uncappedFrontier, blockedPage, blockedCount);
+    expect(cappedFrontier).toEqual({ page: blockedPage, wordCount: blockedCount });
+
+    const cappedMic = clampMicProgressForGate(
+      { [blockedPage]: blockedCount + 6, [blockedPage + 1]: 10 },
+      blockedPage,
+      blockedCount
+    );
+    expect(cappedMic[blockedPage]).toBe(blockedCount);
+    expect(cappedMic[blockedPage + 1]).toBeUndefined();
+
+    // Effective hidden word count on blockedPage never reaches or crosses blockedCount
+    const pageTotal = getMushafPage(blockedPage).recitableTokens.length;
+    expect(
+      getEffectiveMicRevealedCount({
+        page: blockedPage,
+        pageTotalWords: pageTotal,
+        frontier: cappedFrontier,
+        micProgress: cappedMic,
+      })
+    ).toBe(blockedCount);
+  });
+
+  it('(e) allows starting from the middle of the active page without false skipped-verse errors', () => {
+    const startWord = { surah: 2, ayah: 20, word: 1 };
+    const preStartSkip: CheckerEvent = {
+      type: 'checker',
+      v: 1,
+      id: 'pre-start-skip',
+      timeMs: 1200,
+      state: 'confirmed',
+      errorClass: 'skipped_passage',
+      location: { surah: 2, ayah: 17, word: 1 },
+      confidence: 0.95,
+    };
+    const preStartRaw = [
+      { surah: 2, ayah: 17, word: 1 },
+      { surah: 2, ayah: 19, word: 12 },
+    ];
+
+    expect(
+      evaluateCheckerEventForUi({
+        event: preStartSkip,
+        rawWords: preStartRaw,
+        activeGate: null,
+        approvedWord: startWord,
+        activePage: 4,
+        pauseOnMistake: true,
+        sessionStartWord: startWord,
+        allowMidPassageStart: true,
+      })
+    ).toEqual({ action: 'ignore' });
+
+    expect(
+      shouldPromoteSuspectedEventOnSilence(
+        { ...preStartSkip, state: 'suspected' },
+        {
+          approvedWord: startWord,
+          minConfidence: 0.54,
+          sessionStartWord: startWord,
+          allowMidPassageStart: true,
+          lastEventWord: preStartRaw[1],
+        }
+      )
+    ).toBeNull();
+
+    // Actual skips at or after sessionStartWord still trigger and block normally
+    const realSkipAfterStart: CheckerEvent = {
+      type: 'checker',
+      v: 1,
+      id: 'post-start-skip',
+      timeMs: 3200,
+      state: 'confirmed',
+      errorClass: 'omitted_word',
+      location: { surah: 2, ayah: 20, word: 5 },
+      confidence: 0.92,
+    };
+    const decision = evaluateCheckerEventForUi({
+      event: realSkipAfterStart,
+      rawWords: [{ surah: 2, ayah: 20, word: 5 }],
+      activeGate: null,
+      approvedWord: { surah: 2, ayah: 20, word: 4 },
+      activePage: 4,
+      pauseOnMistake: true,
+      sessionStartWord: startWord,
+      allowMidPassageStart: true,
+    });
+    expect(decision.action).toBe('confirm');
+    if (decision.action === 'confirm') {
+      expect(decision.blocksProgress).toBe(true);
+    }
+  });
+
+  it('(f) clears 2+ consecutive blocked words smoothly when recited back cleanly in sequence or span', () => {
+    const blocked = [
+      { surah: 2, ayah: 19, word: 2 },
+      { surah: 2, ayah: 19, word: 3 },
+      { surah: 2, ayah: 19, word: 4 },
+    ];
+    const gate = activateErrorGate(null, 'multi-err-1', blocked);
+    if (!gate) throw new Error('Expected active gate');
+
+    // Reciting blocked word 1 (2:19:2) advances gate to remaining [2:19:3, 2:19:4]
+    const fixFirst = stepErrorGateOnPosition({
+      gate,
+      word: { surah: 2, ayah: 19, word: 2 },
+      spanStart: { surah: 2, ayah: 19, word: 2 },
+      prevRawWord: { surah: 2, ayah: 19, word: 1 },
+      prevRawSpanStart: null,
+    });
+    expect(fixFirst.allowTrackingUpdate).toBe(true);
+    expect(fixFirst.cleared).toBe(false);
+    expect(fixFirst.gate?.blockedWords).toEqual([
+      { surah: 2, ayah: 19, word: 3 },
+      { surah: 2, ayah: 19, word: 4 },
+    ]);
+
+    // Reciting 2:19:3 + 2:19:4 in one engine step (spanStart=2:19:2, word=2:19:4) clears ALL remaining words
+    const fixRest = stepErrorGateOnPosition({
+      gate: fixFirst.gate!,
+      word: { surah: 2, ayah: 19, word: 4 },
+      spanStart: { surah: 2, ayah: 19, word: 2 },
+      prevRawWord: { surah: 2, ayah: 19, word: 2 },
+      prevRawSpanStart: { surah: 2, ayah: 19, word: 2 },
+    });
+    expect(fixRest.allowTrackingUpdate).toBe(true);
+    expect(fixRest.cleared).toBe(true);
+    expect(fixRest.gate).toBeNull();
+  });
+
+  it('(g) grants pre-lock initial acquisition grace so Istiadha/Tajweed openings or other-page acquire never trigger 1.8s false error', () => {
+    expect(INITIAL_ACQUIRE_WATCHDOG_MS).toBeGreaterThan(OFF_TRACK_WATCHDOG_MS);
+
+    // During initial 3.6s of Isti'adha + Basmala + slow opening (15 * 240ms = 3600ms),
+    // using INITIAL_ACQUIRE_WATCHDOG_MS keeps the session unlocked before first lock.
+    let state = { continuousSpeechMs: 0, lastErrorHapticAtMs: null as number | null };
+    let triggeredEarly = false;
+    for (let i = 1; i <= 15; i += 1) {
+      const res = stepOffTrackWatchdog({
+        state,
+        deltaMs: 240,
+        isListening: true,
+        isSpeaking: true,
+        hasActiveGate: false,
+        nowMs: 1000 + i * 240,
+        watchdogThresholdMs: INITIAL_ACQUIRE_WATCHDOG_MS,
+      });
+      state = res.nextState;
+      if (res.triggerWatchdogGate) triggeredEarly = true;
+    }
+    expect(triggeredEarly).toBe(false);
+    expect(state.continuousSpeechMs).toBe(3600);
+
+    // Still triggers if speech drags > 4500ms continuously with zero recognition (20 * 240 = 4800ms)
+    let triggeredTimeout = false;
+    for (let i = 16; i <= 20; i += 1) {
+      const res = stepOffTrackWatchdog({
+        state,
+        deltaMs: 240,
+        isListening: true,
+        isSpeaking: true,
+        hasActiveGate: false,
+        nowMs: 1000 + i * 240,
+        watchdogThresholdMs: INITIAL_ACQUIRE_WATCHDOG_MS,
+      });
+      state = res.nextState;
+      if (res.triggerWatchdogGate) triggeredTimeout = true;
+    }
+    expect(triggeredTimeout).toBe(true);
+  });
+
+  it('(h) resets Follow mode on manual swipe once locked to another page, while preserving pre-lock global listening and active gates', () => {
+    // Before first lock, Follow mode is already globally unbiased across all 604 pages
+    expect(
+      shouldResetSessionForManualPageSwipe({
+        isListening: true,
+        isFreeFollowMode: true,
+        isScopedTurn: false,
+        hasActiveGate: false,
+        activePage: 50,
+        engineRequestedPage: null,
+        lockedWordPage: null,
+        lastManagedPage: 4,
+      })
+    ).toBe(false);
+
+    // Manual swipe from locked page 4 to page 50 in ungated Follow mode re-scopes session
+    expect(
+      shouldResetSessionForManualPageSwipe({
+        isListening: true,
+        isFreeFollowMode: true,
+        isScopedTurn: false,
+        hasActiveGate: false,
+        activePage: 50,
+        engineRequestedPage: null,
+        lockedWordPage: 4,
+        lastManagedPage: 4,
+      })
+    ).toBe(true);
+
+    // Engine-initiated page turns do not reset the session
+    expect(
+      shouldResetSessionForManualPageSwipe({
+        isListening: true,
+        isFreeFollowMode: true,
+        isScopedTurn: false,
+        hasActiveGate: false,
+        activePage: 5,
+        engineRequestedPage: 5,
+        lockedWordPage: 5,
+        lastManagedPage: 4,
+      })
+    ).toBe(false);
+
+    // Swiping while blocked on an active Error Gate never clears or bypasses the gate
+    expect(
+      shouldResetSessionForManualPageSwipe({
+        isListening: true,
+        isFreeFollowMode: true,
+        isScopedTurn: false,
+        hasActiveGate: true,
+        activePage: 5,
+        engineRequestedPage: null,
+        lockedWordPage: 4,
+        lastManagedPage: 4,
+      })
+    ).toBe(false);
+
+    // Memorize / Takrar and scoped turns stay locked to their target passages
+    expect(
+      shouldResetSessionForManualPageSwipe({
+        isListening: true,
+        isFreeFollowMode: false,
+        isScopedTurn: false,
+        hasActiveGate: false,
+        activePage: 5,
+        engineRequestedPage: null,
+        lockedWordPage: 4,
+        lastManagedPage: 4,
+      })
+    ).toBe(false);
+    expect(
+      shouldResetSessionForManualPageSwipe({
+        isListening: true,
+        isFreeFollowMode: true,
+        isScopedTurn: true,
+        hasActiveGate: false,
+        activePage: 5,
+        engineRequestedPage: null,
+        lockedWordPage: 4,
+        lastManagedPage: 4,
+      })
+    ).toBe(false);
+  });
+
+  it('(i) Tarteel-style unbiased Follow mode ignores active-page similarity ("إِنَّ الَّذِينَ") until certain, then locks to the recited surah cleanly', () => {
+    const ref = getRef();
+    const model = {
+      manifest: {
+        id: 'mock',
+        version: '1',
+        inventory: ref.inventoryId,
+        sampleRate: 16000,
+        frameMs: 40,
+        window: 1,
+        shift: 1,
+        fbank: { mels: 80 },
+        tokens: [...ref.tokens],
+        states: [],
+      },
+      supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
+      backend: { run: async () => ({}), release: async () => {} },
+    };
+    const engine = createEngine({ reference: ref, model: model as never });
+
+    // Even when viewing Page 3 (Al-Baqarah 2:6 "إِنَّ الَّذِينَ كَفَرُوا سَوَاءٌ..."),
+    // unbiased Follow mode (priorRange: undefined) waits until sure and locks onto Al-Bayyinah 98:6 cleanly.
+    const unbiased = engine.startFreeRecitation({
+      confirm: { after: 'next-word' },
+      minConfidence: 0.54,
+      lockSessionSurah: true,
+      maxAyahJump: 4,
+      evidenceMs: 320,
+      acquireMs: 640,
+    });
+
+    const lockedWords: Array<{ surah: number; ayah: number; word: number }> = [];
+    const confirmedErrors: CheckerEvent[] = [];
+    unbiased.subscribe((ev) => {
+      if (ev.type === 'position' && ev.state === 'locked' && ev.observed[0]) {
+        lockedWords.push(ev.observed[0].word);
+      } else if (ev.type === 'checker' && ev.state === 'confirmed') {
+        confirmedErrors.push(ev);
+      }
+    });
+
+    const pushSurahAyahs = (surah: number, fromAyah: number, toAyah: number, sfStart: number) => {
+      let sf = sfStart;
+      const words = ref.words.filter(
+        (w) => w.surah === surah && w.ayah >= fromAyah && w.ayah <= toAyah && w.end > w.start
+      );
+      for (const w of words) {
+        const ev = makeEvidenceFromPhones(ref, [...ref.phonemes.slice(w.start, w.end)], sf);
+        sf = ev.nextFrame;
+        unbiased.pushEvidence(ev as never);
+      }
+      return sf;
+    };
+
+    let sf = 0;
+    // Al-Bayyinah 98:6-7 (shares first 3 words "إِنَّ الَّذِينَ كَفَرُوا" with Page 3's Al-Baqarah 2:6!)
+    sf = pushSurahAyahs(98, 6, 7, sf);
+    // Mid-session mutashabih/drift back into Surah 2 (Al-Baqarah 2:6) stays blocked once locked to Surah 98
+    pushSurahAyahs(2, 6, 6, sf);
+    unbiased.endEvidence();
+
+    expect(lockedWords.some((w) => w.surah === 98 && w.ayah === 6)).toBe(true);
+    expect(lockedWords.some((w) => w.surah === 2)).toBe(false);
+    expect(confirmedErrors.filter((e) => e.location.surah === 2)).toHaveLength(0);
+    expect(confirmedErrors.filter((e) => e.location.surah === 98)).toHaveLength(0);
   });
 });

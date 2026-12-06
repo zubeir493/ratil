@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { File, Paths } from 'expo-file-system';
 import {
   createAudioPlayer,
   setAudioModeAsync,
@@ -9,7 +8,6 @@ import {
 } from 'expo-audio';
 import type { WordRef } from '@tilawa/core';
 import {
-  DEFAULT_QARI_ID,
   QariAudioCache,
   buildAyahPlaybackQueue,
   getQariById,
@@ -38,31 +36,11 @@ import {
   type ReciteTargetScope,
   type ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
-
-const QARI_PREF_FILE = 'ratil-qari-id.txt';
-const SPEED_PREF_FILE = 'ratil-listen-speed.txt';
-
-function readPrefText(filename: string): string | null {
-  try {
-    return new File(Paths.document, filename).textSync();
-  } catch {
-    return null;
-  }
-}
-
-function writePrefText(filename: string, value: string): void {
-  try {
-    new File(Paths.document, filename).write(value);
-  } catch {
-    // Non-fatal preference write
-  }
-}
-
-function parseSavedSpeed(raw: string | null): PlaybackSpeedOption {
-  const n = Number(raw);
-  if (n === 0.75 || n === 1 || n === 1.25 || n === 1.5) return n;
-  return 1;
-}
+import {
+  loadUxStateSync,
+  patchUxState,
+  resolveRestoredPassageSelection,
+} from '@/state/uxPersistence';
 
 export type QariPlaybackStatus =
   | 'idle'
@@ -100,22 +78,32 @@ export function useQariPlayer({
   requestPage,
   onWillStartPlayback,
 }: UseQariPlayerOptions) {
-  const [qariId, setQariIdState] = useState<string>(
-    () => getQariById(readPrefText(QARI_PREF_FILE)?.trim() ?? DEFAULT_QARI_ID).id
+  const [initialUx] = useState(() => loadUxStateSync());
+  const [initialListenSelection] = useState(() =>
+    resolveRestoredPassageSelection(
+      activePage,
+      initialUx.listenAyahRange,
+      initialUx.listenSurahId
+    )
   );
+  const [qariId, setQariIdState] = useState<string>(initialUx.reciterId);
   const [playbackSpeed, setPlaybackSpeedState] = useState<PlaybackSpeedOption>(
-    () => parseSavedSpeed(readPrefText(SPEED_PREF_FILE))
+    initialUx.playbackSpeed
   );
-  const [repeatPerAyah, setRepeatPerAyahState] = useState<AyahRepeatOption>(1);
-  const [loopRange, setLoopRangeState] = useState(false);
-  const [echoPauseEnabled, setEchoPauseEnabledState] = useState(false);
+  const [repeatPerAyah, setRepeatPerAyahState] = useState<AyahRepeatOption>(
+    initialUx.repeatCount
+  );
+  const [loopRange, setLoopRangeState] = useState(initialUx.listenLoopRange);
+  const [echoPauseEnabled, setEchoPauseEnabledState] = useState(initialUx.echoPause);
 
-  const [listenScope, setListenScope] = useState<ReciteTargetScope>('page');
-  const [listenAyahRange, setListenAyahRangeState] = useState<AyahRangeSelection>(() =>
-    defaultAyahRangeForPage(activePageData)
+  const [listenScope, setListenScopeState] = useState<ReciteTargetScope>(
+    initialUx.listenScope
   );
-  const [listenSurahId, setListenSurahId] = useState<number>(
-    () => activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1
+  const [listenAyahRange, setListenAyahRangeState] = useState<AyahRangeSelection>(
+    initialListenSelection.ayahRange
+  );
+  const [listenSurahId, setListenSurahIdState] = useState<number>(
+    initialListenSelection.surahId
   );
 
   const [status, setStatus] = useState<QariPlaybackStatus>('idle');
@@ -174,18 +162,37 @@ export function useQariPlayer({
     setWholeQuranDownloadStats(cache.getWholeQuranDownloadStats(qariIdRef.current));
   }, [activeSurahForStats]);
 
+  const setListenScope = useCallback((next: ReciteTargetScope) => {
+    setListenScopeState(next);
+    patchUxState({ listenScope: next });
+  }, []);
+
+  const setListenSurahId = useCallback((next: number) => {
+    setListenSurahIdState(next);
+    patchUxState({ listenSurahId: next });
+  }, []);
+
   const setListenAyahRange = useCallback((next: AyahRangeSelection) => {
-    setListenAyahRangeState(normalizeAyahRange(next));
+    const normalized = normalizeAyahRange(next);
+    setListenAyahRangeState(normalized);
+    patchUxState({ listenAyahRange: normalized });
   }, []);
 
   // Keep page/range aligned when user turns pages while Listen is idle
+  const prevSyncedPageRef = useRef(activePage);
   useEffect(() => {
     if (status !== 'idle') return;
+    if (prevSyncedPageRef.current === activePage) return;
+    prevSyncedPageRef.current = activePage;
     if (!activePageData.surahs.includes(listenSurahId)) {
-      setListenSurahId(activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1);
+      const nextSurah = activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1;
+      setListenSurahIdState(nextSurah);
+      patchUxState({ listenSurahId: nextSurah });
     }
     if (!isPageWithinTarget(activePage, [listenAyahRange])) {
-      setListenAyahRangeState(defaultAyahRangeForPage(activePageData));
+      const nextRange = defaultAyahRangeForPage(activePageData);
+      setListenAyahRangeState(nextRange);
+      patchUxState({ listenAyahRange: nextRange });
     }
   }, [activePage, activePageData, listenAyahRange, listenSurahId, status]);
 
@@ -1080,7 +1087,7 @@ export function useQariPlayer({
       if (next === qariIdRef.current) return;
       setQariIdState(next);
       qariIdRef.current = next;
-      writePrefText(QARI_PREF_FILE, next);
+      patchUxState({ reciterId: next });
       loadedSourceUriRef.current = null;
       chapterTimingRef.current = null;
       activeWordSegmentsRef.current = undefined;
@@ -1100,7 +1107,7 @@ export function useQariPlayer({
   const changePlaybackSpeed = useCallback((speed: PlaybackSpeedOption) => {
     setPlaybackSpeedState(speed);
     speedRef.current = speed;
-    writePrefText(SPEED_PREF_FILE, String(speed));
+    patchUxState({ playbackSpeed: speed });
     try {
       playerRef.current?.setPlaybackRate(speed);
     } catch {
@@ -1111,26 +1118,25 @@ export function useQariPlayer({
   const changeRepeatPerAyah = useCallback((rep: AyahRepeatOption) => {
     setRepeatPerAyahState(rep);
     repeatRef.current = rep;
+    patchUxState({ repeatCount: rep });
   }, []);
 
   const toggleLoopRange = useCallback(() => {
-    setLoopRangeState((prev) => {
-      const next = !prev;
-      loopRangeRef.current = next;
-      return next;
-    });
+    const next = !loopRangeRef.current;
+    loopRangeRef.current = next;
+    setLoopRangeState(next);
+    patchUxState({ listenLoopRange: next });
   }, []);
 
   const toggleEchoPause = useCallback(() => {
-    setEchoPauseEnabledState((prev) => {
-      const next = !prev;
-      echoEnabledRef.current = next;
-      if (!next && statusRef.current === 'echo_pause' && activePlayTokenRef.current) {
-        clearEchoTimer();
-        advanceAfterCurrentAyah(activePlayTokenRef.current);
-      }
-      return next;
-    });
+    const next = !echoEnabledRef.current;
+    echoEnabledRef.current = next;
+    setEchoPauseEnabledState(next);
+    patchUxState({ echoPause: next });
+    if (!next && statusRef.current === 'echo_pause' && activePlayTokenRef.current) {
+      clearEchoTimer();
+      advanceAfterCurrentAyah(activePlayTokenRef.current);
+    }
   }, [advanceAfterCurrentAyah, clearEchoTimer]);
 
   const clearPlaybackError = useCallback(() => {

@@ -11,13 +11,25 @@ import {
 } from './autoRevealController';
 
 /**
- * Only skipped words/ayahs halt forward recitation progress and block auto page turns.
- * Substituted (`wrong_word`) or extra (`added_word`) words highlight red and let the reciter continue.
+ * Skip/omission error classes recognized by legacy checks.
  */
 export function isBlockingSkipErrorClass(
   errorClass: CheckerEvent['errorClass']
 ): boolean {
   return errorClass === 'omitted_word' || errorClass === 'skipped_passage';
+}
+
+/**
+ * Any mistake class that freezes forward cursor & Blind Mode reveal under strict Stop-and-Vibrate mode.
+ */
+export function isBlockingErrorClass(
+  errorClass: CheckerEvent['errorClass']
+): boolean {
+  return (
+    errorClass === 'wrong_word' ||
+    errorClass === 'omitted_word' ||
+    errorClass === 'skipped_passage'
+  );
 }
 
 export interface RecitationErrorGate {
@@ -190,7 +202,16 @@ export function stepErrorGateOnPosition(options: {
 
   const cmpToTarget = compareWordRef(word, target);
   if (cmpToTarget < 0) {
-    // Reciter stepped back earlier (e.g. re-reading from start of ayah before reaching the missed word).
+    const inCurrentAyah =
+      word.surah === target.surah && word.ayah === target.ayah;
+    const isImmediateAnchor =
+      gate.anchorTokenBeforeError !== null &&
+      compareWordRef(word, gate.anchorTokenBeforeError) === 0;
+    if (!inCurrentAyah && !isImmediateAnchor) {
+      // Do not drift backward to an unrelated earlier ayah while blocked on the current error.
+      return { gate, allowTrackingUpdate: false, cleared: false };
+    }
+    // Reciter stepped back within the blocked ayah (e.g. restarting from word 1 before reaching the missed word).
     return { gate, allowTrackingUpdate: true, cleared: false };
   }
 
@@ -198,16 +219,22 @@ export function stepErrorGateOnPosition(options: {
   const landedDirectly =
     cmpToTarget === 0 || (tokenOfTarget !== undefined && matchesWordRef(tokenOfTarget, word));
 
+  const coveredThroughTargetWindow =
+    isWithinOneContiguousWord(target, word) ||
+    (word.surah === target.surah &&
+      (compareWordRef(word, gate.lastBlockedWord) <= 0 ||
+        isWithinOneContiguousWord(gate.lastBlockedWord, word)));
+
   const steppedThroughFromBefore =
     prevRawWord !== null &&
     compareWordRef(prevRawWord, target) < 0 &&
-    isWithinOneContiguousWord(target, word);
+    coveredThroughTargetWindow;
 
   const spanChangedToBeforeOrAtTarget =
     spanStart !== null &&
     compareWordRef(spanStart, target) <= 0 &&
     (prevRawSpanStart === null || compareWordRef(prevRawSpanStart, spanStart) !== 0) &&
-    isWithinOneContiguousWord(target, word);
+    coveredThroughTargetWindow;
 
   if (!landedDirectly && !steppedThroughFromBefore && !spanChangedToBeforeOrAtTarget) {
     // Still reciting past the error without going back to fix the missed/wrong word.

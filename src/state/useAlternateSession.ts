@@ -41,6 +41,11 @@ import {
 import type { useAutoReveal } from '@/state/useAutoReveal';
 import type { useQariPlayer } from '@/state/useQariPlayer';
 import type { useRecitationSession } from '@/state/useRecitationSession';
+import {
+  loadUxStateSync,
+  patchUxState,
+  resolveRestoredPassageSelection,
+} from '@/state/uxPersistence';
 
 const QARI_TO_USER_DECAY_MS = 280;
 const USER_TO_QARI_TEARDOWN_MS = 120;
@@ -66,16 +71,22 @@ export function useAlternateSession({
   recitation,
   reveal,
 }: UseAlternateSessionOptions) {
-  const [altScope, setAltScope] = useState<ReciteTargetScope>('page');
-  const [altAyahRange, setAltAyahRangeState] = useState<AyahRangeSelection>(() =>
-    defaultAyahRangeForPage(activePageData)
+  const [initialUx] = useState(() => loadUxStateSync());
+  const [initialAltSelection] = useState(() =>
+    resolveRestoredPassageSelection(
+      activePage,
+      initialUx.altAyahRange,
+      initialUx.altSurahId
+    )
   );
-  const [altSurahId, setAltSurahId] = useState<number>(
-    () => activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1
+  const [altScope, setAltScopeState] = useState<ReciteTargetScope>(initialUx.altScope);
+  const [altAyahRange, setAltAyahRangeState] = useState<AyahRangeSelection>(
+    initialAltSelection.ayahRange
   );
-  const [turnUnit, setTurnUnit] = useState<AlternateTurnUnit>(1);
-  const [starter, setStarter] = useState<AlternateStarter>('qari');
-  const [loopPassage, setLoopPassage] = useState(false);
+  const [altSurahId, setAltSurahIdState] = useState<number>(initialAltSelection.surahId);
+  const [turnUnit, setTurnUnitState] = useState<AlternateTurnUnit>(initialUx.turnSize);
+  const [starter, setStarterState] = useState<AlternateStarter>(initialUx.starter);
+  const [loopPassage, setLoopPassageState] = useState(initialUx.altLoopPassage);
 
   const [machine, setMachine] = useState<AlternateMachineState>(createInitialAlternateState);
   const [activeQariTurnWord, setActiveQariTurnWord] = useState<WordRef | null>(null);
@@ -92,9 +103,31 @@ export function useAlternateSession({
   const tailSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopPassageRef = useRef(loopPassage);
   loopPassageRef.current = loopPassage;
+  const turnUnitRef = useRef(turnUnit);
+  turnUnitRef.current = turnUnit;
+  const starterRef = useRef(starter);
+  starterRef.current = starter;
+
+  const setAltScope = useCallback((next: ReciteTargetScope) => {
+    setAltScopeState(next);
+    patchUxState({ altScope: next });
+  }, []);
+
+  const setAltSurahId = useCallback((next: number) => {
+    setAltSurahIdState(next);
+    patchUxState({ altSurahId: next });
+  }, []);
 
   const setAltAyahRange = useCallback((next: AyahRangeSelection) => {
-    setAltAyahRangeState(normalizeAyahRange(next));
+    const normalized = normalizeAyahRange(next);
+    setAltAyahRangeState(normalized);
+    patchUxState({ altAyahRange: normalized });
+  }, []);
+
+  const setStarter = useCallback((next: AlternateStarter) => {
+    starterRef.current = next;
+    setStarterState(next);
+    patchUxState({ starter: next });
   }, []);
 
   const altTarget: ResolvedReciteTarget = useMemo(
@@ -149,14 +182,21 @@ export function useAlternateSession({
   const playbackSpeedRef = useRef<PlaybackSpeedOption>(qari.playbackSpeed);
   playbackSpeedRef.current = qari.playbackSpeed;
 
-  // Keep page/range synced while Alternate session is idle/completed/error
+  // Keep page/range synced when Alternate session is idle/completed/error
+  const prevSyncedPageRef = useRef(activePage);
   useEffect(() => {
     if (isAlternateSessionActivePhase(machine.phase)) return;
+    if (prevSyncedPageRef.current === activePage) return;
+    prevSyncedPageRef.current = activePage;
     if (!activePageData.surahs.includes(altSurahId)) {
-      setAltSurahId(activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1);
+      const nextSurah = activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1;
+      setAltSurahIdState(nextSurah);
+      patchUxState({ altSurahId: nextSurah });
     }
     if (!isPageWithinTarget(activePage, [altAyahRange])) {
-      setAltAyahRangeState(defaultAyahRangeForPage(activePageData));
+      const nextRange = defaultAyahRangeForPage(activePageData);
+      setAltAyahRangeState(nextRange);
+      patchUxState({ altAyahRange: nextRange });
     }
   }, [activePage, activePageData, altAyahRange, altSurahId, machine.phase]);
 
@@ -633,39 +673,58 @@ export function useAlternateSession({
           );
           const fromAyah = firstSeg?.fromAyah ?? 1;
           const toAyah = secondSeg?.toAyah ?? targetSurahMeta.versesCount;
-          setAltScope('ayah-range');
-          setAltAyahRangeState(
-            normalizeAyahRange({ surah: surahId, fromAyah, toAyah })
-          );
+          setAltScopeState('ayah-range');
+          const nextRange = normalizeAyahRange({ surah: surahId, fromAyah, toAyah });
+          setAltAyahRangeState(nextRange);
+          setTurnUnitState('page');
+          turnUnitRef.current = 'page';
+          patchUxState({
+            altScope: 'ayah-range',
+            altAyahRange: nextRange,
+            turnSize: 'page',
+          });
+          return;
         }
-        setTurnUnit('page');
+        setTurnUnitState('page');
+        turnUnitRef.current = 'page';
+        patchUxState({ turnSize: 'page' });
         return;
       }
       if (unit === 'half-page') {
-        setTurnUnit('half-page');
+        setTurnUnitState('half-page');
+        turnUnitRef.current = 'half-page';
+        patchUxState({ turnSize: 'half-page' });
         return;
       }
-      setTurnUnit(clampCustomAyahTurnUnit(unit));
+      const clamped = clampCustomAyahTurnUnit(unit);
+      setTurnUnitState(clamped);
+      turnUnitRef.current = clamped;
+      patchUxState({ turnSize: clamped });
     },
     [activePageRef, allowPageUnit, targetSurahMeta]
   );
 
   const cycleTurnUnit = useCallback(() => {
     if (isAlternateSessionActivePhase(machineRef.current.phase)) return;
-    setTurnUnit((prev) => nextTurnUnit(prev, allowPageUnit));
+    const next = nextTurnUnit(turnUnitRef.current, allowPageUnit);
+    turnUnitRef.current = next;
+    setTurnUnitState(next);
+    patchUxState({ turnSize: next });
   }, [allowPageUnit]);
 
   const toggleStarter = useCallback(() => {
     if (isAlternateSessionActivePhase(machineRef.current.phase)) return;
-    setStarter((prev) => (prev === 'qari' ? 'user' : 'qari'));
+    const next: AlternateStarter = starterRef.current === 'qari' ? 'user' : 'qari';
+    starterRef.current = next;
+    setStarterState(next);
+    patchUxState({ starter: next });
   }, []);
 
   const toggleLoopPassage = useCallback(() => {
-    setLoopPassage((prev) => {
-      const next = !prev;
-      loopPassageRef.current = next;
-      return next;
-    });
+    const next = !loopPassageRef.current;
+    loopPassageRef.current = next;
+    setLoopPassageState(next);
+    patchUxState({ altLoopPassage: next });
   }, []);
 
   const clearStatusMessage = useCallback(() => {

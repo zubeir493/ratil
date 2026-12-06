@@ -490,29 +490,32 @@ describe('Phase 3: SQLite persistence & heatmap repository', () => {
 });
 
 describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
-  it('suppresses initial silence so noise does not hallucinate, while passing speech & 3s pauses', () => {
+  it('tracks read-only isSpeaking across speech & 3s pauses without clipping PCM frames', () => {
     const gate = new SpeechGate({ marginDb: 11, hangMs: 4800, preRollMs: 300 });
     const silentChunk = new Float32Array(3200); // zero amplitude = silence
-    expect(gate.push(silentChunk).length).toBe(0);
+    expect(gate.push(silentChunk).length).toBe(3200);
+    expect(gate.isSpeaking).toBe(false);
 
-    // Inject loud speech (~0.15 amplitude ~ -16.5 dBFS)
-    const loudChunk = new Float32Array(3200).fill(0.15);
+    // Inject loud speech (~0.20 peak / -17 dBFS RMS modulated wave)
+    const loudChunk = new Float32Array(3200);
+    for (let i = 0; i < loudChunk.length; i++) {
+      loudChunk[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / 16000);
+    }
     const out = gate.push(loudChunk);
-    expect(out.length).toBeGreaterThanOrEqual(3200);
+    expect(out.length).toBe(3200);
     expect(gate.isSpeaking).toBe(true);
 
-    // 3000ms pause (well within 4800ms hangover) continues passing silence so hesitation timer stays exact
+    // 3000ms pause (well within 4800ms hangover) continues passing silence & keeping speech active
     for (let i = 0; i < 15; i++) {
       expect(gate.push(silentChunk).length).toBe(3200);
     }
     expect(gate.isSpeaking).toBe(true);
 
-    // Past 4800ms hangover closes cleanly to save ONNX cycles
+    // Past 4800ms hangover clears read-only isSpeaking cleanly while still not clipping frames
     for (let i = 0; i < 12; i++) {
-      gate.push(silentChunk);
+      expect(gate.push(silentChunk).length).toBe(3200);
     }
     expect(gate.isSpeaking).toBe(false);
-    expect(gate.push(silentChunk).length).toBe(0);
   });
 
   it('coalesces overlapping chunks while inference is in flight so queue never spirals', async () => {
@@ -581,7 +584,7 @@ describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
     pump.dispose();
   });
 
-  it('defaults reader settings (vibrateOnMistake ON, pauseOnMistake OFF, next-word, heatmap OFF) and supports persistence + reset', async () => {
+  it('defaults reader settings (vibrateOnMistake ON, pauseOnMistake ON, next-word, heatmap OFF) and supports persistence + reset', async () => {
     const mockSqlite = new MockSQLiteDatabase();
     const db = wrapExpoDatabase(mockSqlite as never);
     const ratilDb = new RatilDatabase(db);
@@ -589,18 +592,18 @@ describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
     expect(settings.confirmAfter).toBe('next-word');
     expect(settings.minConfidence).toBe(0.54);
     expect(settings.vibrateOnMistake).toBe(true);
-    expect(settings.pauseOnMistake).toBe(false);
+    expect(settings.pauseOnMistake).toBe(true);
     expect(settings.showStabilityHeatmap).toBe(false);
 
     await ratilDb.saveReaderSettings({
       showStabilityHeatmap: true,
       vibrateOnMistake: false,
-      pauseOnMistake: true,
+      pauseOnMistake: false,
     });
     const updated = await ratilDb.getReaderSettings();
     expect(updated.showStabilityHeatmap).toBe(true);
     expect(updated.vibrateOnMistake).toBe(false);
-    expect(updated.pauseOnMistake).toBe(true);
+    expect(updated.pauseOnMistake).toBe(false);
 
     await ratilDb.toggleManualWeakMark({ surah: 2, ayah: 255, word: 1, page: 42 });
     const beforeReset = await ratilDb.getPageHeatmapOverlay(42);

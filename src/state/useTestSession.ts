@@ -40,6 +40,7 @@ import {
 } from '@/hifdh/testEngine';
 import type { useQariPlayer } from '@/state/useQariPlayer';
 import type { useRecitationSession } from '@/state/useRecitationSession';
+import { loadUxStateSync, patchUxState } from '@/state/uxPersistence';
 import type { AlwaysVisibleUpToRef } from '@/ui/components/MushafPage';
 
 const INTRO_BEAT_MS = 580;
@@ -79,15 +80,16 @@ export function useTestSession({
     [qari.qariId]
   );
 
+  const [initialUx] = useState(() => loadUxStateSync());
   const [config, setConfig] = useState<TestQuizConfig>(() => ({
-    scope: 'surah',
-    surahId: activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1,
-    juzNumber: activePageData.juz,
-    fromPage: activePage,
-    toPage: Math.min(TOTAL_MUSHAF_PAGES, activePage + 2),
-    questionCount: 5,
-    continuationLength: 3,
-    promptType: 'text',
+    scope: initialUx.testScope,
+    surahId: initialUx.testSurahId,
+    juzNumber: initialUx.testJuzNumber,
+    fromPage: initialUx.testFromPage,
+    toPage: initialUx.testToPage,
+    questionCount: initialUx.testQuestionCount,
+    continuationLength: initialUx.testContinuationLength,
+    promptType: initialUx.testPromptType,
     qariId: qariResolution.qariId,
   }));
 
@@ -194,8 +196,16 @@ export function useTestSession({
     }
   }, [active, recitation.heatmapRevision, refreshWeakData]);
 
+  const prevSyncedPageRef = useRef(activePage);
   useEffect(() => {
     if (viewPhase !== 'setup') return;
+    if (prevSyncedPageRef.current === activePage) {
+      if (!configRef.current.qariId && qariResolution.qariId) {
+        setConfig((prev) => ({ ...prev, qariId: qariResolution.qariId }));
+      }
+      return;
+    }
+    prevSyncedPageRef.current = activePage;
     setConfig((prev) => ({
       ...prev,
       surahId: activePageData.surahs.includes(prev.surahId)
@@ -203,7 +213,7 @@ export function useTestSession({
         : (activePageData.primaryPassage?.surah ?? activePageData.surahs[0] ?? 1),
       qariId: prev.qariId || qariResolution.qariId,
     }));
-  }, [activePageData, qariResolution.qariId, viewPhase]);
+  }, [activePage, activePageData, qariResolution.qariId, viewPhase]);
 
   const effectiveQariCatalog = useMemo(() => getAlternateQariCatalog(), []);
   const effectiveQariProfile: QariProfile = useMemo(() => {
@@ -1037,79 +1047,115 @@ export function useTestSession({
     };
   }, [currentAttempt, viewPhase]);
 
-  const updateScope = useCallback((scope: TestScopeType) => {
-    setConfig((prev) => ({ ...prev, scope }));
-  }, []);
+  const updateAndPersistConfig = useCallback(
+    (updater: (prev: TestQuizConfig) => TestQuizConfig) => {
+      const next = updater(configRef.current);
+      configRef.current = next;
+      setConfig(next);
+      patchUxState({
+        testScope: next.scope,
+        testSurahId: next.surahId,
+        testJuzNumber: next.juzNumber,
+        testFromPage: next.fromPage,
+        testToPage: next.toPage,
+        testQuestionCount: next.questionCount,
+        testContinuationLength: next.continuationLength,
+        testPromptType: next.promptType,
+      });
+    },
+    []
+  );
 
-  const updateSurahId = useCallback((surahId: number) => {
-    setConfig((prev) => ({
-      ...prev,
-      surahId: Math.max(1, Math.min(114, Math.trunc(surahId))),
-    }));
-  }, []);
+  const updateScope = useCallback(
+    (scope: TestScopeType) => updateAndPersistConfig((prev) => ({ ...prev, scope })),
+    [updateAndPersistConfig]
+  );
 
-  const updateJuzNumber = useCallback((juzNumber: number) => {
-    setConfig((prev) => ({
-      ...prev,
-      juzNumber: Math.max(1, Math.min(30, Math.trunc(juzNumber))),
-    }));
-  }, []);
+  const updateSurahId = useCallback(
+    (surahId: number) =>
+      updateAndPersistConfig((prev) => ({
+        ...prev,
+        surahId: Math.max(1, Math.min(114, Math.trunc(surahId))),
+      })),
+    [updateAndPersistConfig]
+  );
 
-  const updatePageBounds = useCallback((fromPage: number, toPage: number) => {
-    const low = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(fromPage)));
-    const high = Math.max(low, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(toPage)));
-    setConfig((prev) => ({ ...prev, fromPage: low, toPage: high }));
-  }, []);
+  const updateJuzNumber = useCallback(
+    (juzNumber: number) =>
+      updateAndPersistConfig((prev) => ({
+        ...prev,
+        juzNumber: Math.max(1, Math.min(30, Math.trunc(juzNumber))),
+      })),
+    [updateAndPersistConfig]
+  );
 
-  const updateQuestionCount = useCallback((questionCount: TestLengthOption) => {
-    setConfig((prev) => ({ ...prev, questionCount }));
-  }, []);
+  const updatePageBounds = useCallback(
+    (fromPage: number, toPage: number) => {
+      const low = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(fromPage)));
+      const high = Math.max(low, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(toPage)));
+      updateAndPersistConfig((prev) => ({ ...prev, fromPage: low, toPage: high }));
+    },
+    [updateAndPersistConfig]
+  );
 
-  const updateContinuationLength = useCallback((continuationLength: ContinuationAyahsOption) => {
-    setConfig((prev) => ({ ...prev, continuationLength }));
-  }, []);
+  const updateQuestionCount = useCallback(
+    (questionCount: TestLengthOption) =>
+      updateAndPersistConfig((prev) => ({ ...prev, questionCount })),
+    [updateAndPersistConfig]
+  );
 
-  const updatePromptType = useCallback((promptType: TestPromptType) => {
-    setConfig((prev) => ({ ...prev, promptType }));
-  }, []);
+  const updateContinuationLength = useCallback(
+    (continuationLength: ContinuationAyahsOption) =>
+      updateAndPersistConfig((prev) => ({ ...prev, continuationLength })),
+    [updateAndPersistConfig]
+  );
+
+  const updatePromptType = useCallback(
+    (promptType: TestPromptType) =>
+      updateAndPersistConfig((prev) => ({ ...prev, promptType })),
+    [updateAndPersistConfig]
+  );
 
   const cycleQuestionCount = useCallback(() => {
-    setConfig((prev) => {
+    updateAndPersistConfig((prev) => {
       const idx = [5, 10, 20].indexOf(prev.questionCount);
       const next = ([5, 10, 20] as const)[(idx + 1) % 3]!;
       return { ...prev, questionCount: next };
     });
-  }, []);
+  }, [updateAndPersistConfig]);
 
   const cycleContinuationLength = useCallback(() => {
-    setConfig((prev) => {
+    updateAndPersistConfig((prev) => {
       const idx = [3, 5, 7].indexOf(prev.continuationLength);
       const next = ([3, 5, 7] as const)[(idx + 1) % 3]!;
       return { ...prev, continuationLength: next };
     });
-  }, []);
+  }, [updateAndPersistConfig]);
 
   const togglePromptType = useCallback(() => {
-    setConfig((prev) => ({
+    updateAndPersistConfig((prev) => ({
       ...prev,
       promptType: prev.promptType === 'text' ? 'audio' : 'text',
     }));
-  }, []);
+  }, [updateAndPersistConfig]);
 
   const updateQariId = useCallback((qariId: string) => {
     setConfig((prev) => ({ ...prev, qariId }));
   }, []);
 
-  const applySetupPresetRange = useCallback((fromPage: number, toPage: number) => {
-    const low = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(fromPage)));
-    const high = Math.max(low, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(toPage)));
-    setConfig((prev) => ({
-      ...prev,
-      scope: 'page-range',
-      fromPage: low,
-      toPage: high,
-    }));
-  }, []);
+  const applySetupPresetRange = useCallback(
+    (fromPage: number, toPage: number) => {
+      const low = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(fromPage)));
+      const high = Math.max(low, Math.min(TOTAL_MUSHAF_PAGES, Math.trunc(toPage)));
+      updateAndPersistConfig((prev) => ({
+        ...prev,
+        scope: 'page-range',
+        fromPage: low,
+        toPage: high,
+      }));
+    },
+    [updateAndPersistConfig]
+  );
 
   const getCurrentPageSeedSurah = useCallback((): number => {
     const pageData = getMushafPage(activePage);

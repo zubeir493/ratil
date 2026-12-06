@@ -133,7 +133,7 @@ export interface ReaderSettingsPersisted {
 
 const DEFAULT_READER_SETTINGS: ReaderSettingsPersisted = {
   vibrateOnMistake: true,
-  pauseOnMistake: false,
+  pauseOnMistake: true,
   showStabilityHeatmap: false,
   hesitationThresholdMs: 2500,
   confirmAfter: 'next-word',

@@ -109,25 +109,35 @@ export const DEFAULT_EVIDENCE_MS = 320;
 export const DEFAULT_ACQUIRE_MS = 640;
 
 /**
- * Lightweight adaptive noise-floor gate (16 kHz / 20 ms frames) with 4.8 s hangover.
- * Stops ambient room hum / breathing before speech or long silences from triggering
- * hallucinated CTC phonemes, while preserving pauses up to 4.8 s for hesitation timing.
+ * Lightweight adaptive noise-floor voice-activity detector (16 kHz / 20 ms frames).
+ * Subtracts per-frame DC offset, continuously calibrates to room/mic noise without
+ * freezing below real phone ambient levels, and requires sustained speech onset so
+ * ambient noise/DC bias/clicks never trigger the Off-Track Speech Watchdog.
+ * Never clips or drops raw audio chunks before Tilawa inference.
  */
 export class SpeechGate {
-  private floorDb = -60;
+  private floorDb = Infinity;
   private speaking = false;
+  private loudMs = 0;
   private silentMs = 0;
-  private pre: Float32Array[] = [];
   private rest = new Float32Array(0);
   private readonly marginDb: number;
+  private readonly minSpeechDb: number;
   private readonly hangMs: number;
-  private readonly preRollMs: number;
+  private readonly onsetMs: number;
   private readonly frameSamples = 320;
 
-  constructor(options?: { marginDb?: number; hangMs?: number; preRollMs?: number }) {
-    this.marginDb = options?.marginDb ?? 11;
-    this.hangMs = options?.hangMs ?? 4800;
-    this.preRollMs = options?.preRollMs ?? 300;
+  constructor(options?: {
+    marginDb?: number;
+    minSpeechDb?: number;
+    hangMs?: number;
+    onsetMs?: number;
+    preRollMs?: number;
+  }) {
+    this.marginDb = options?.marginDb ?? 12;
+    this.minSpeechDb = options?.minSpeechDb ?? -28;
+    this.hangMs = options?.hangMs ?? 320;
+    this.onsetMs = options?.onsetMs ?? 80;
   }
 
   get isSpeaking(): boolean {
@@ -135,69 +145,90 @@ export class SpeechGate {
   }
 
   reset(): void {
-    this.floorDb = -60;
+    this.floorDb = Infinity;
     this.speaking = false;
+    this.loudMs = 0;
     this.silentMs = 0;
-    this.pre = [];
     this.rest = new Float32Array(0);
   }
 
-  push(samples: Float32Array): Float32Array {
-    if (samples.length === 0) return samples;
-    const buf = new Float32Array(this.rest.length + samples.length);
-    buf.set(this.rest);
-    buf.set(samples, this.rest.length);
+  /**
+   * Evaluates speech activity across 20 ms windows without modifying or clipping PCM samples.
+   */
+  observe(samples: Float32Array, sampleRate = 16000): boolean {
+    if (samples.length === 0) return this.speaking;
+    const frameSamples =
+      sampleRate === 16000
+        ? this.frameSamples
+        : Math.max(1, Math.round(sampleRate * 0.02));
+    const frameMs = (frameSamples / sampleRate) * 1000;
+    const buf =
+      this.rest.length === 0
+        ? samples
+        : (() => {
+            const merged = new Float32Array(this.rest.length + samples.length);
+            merged.set(this.rest);
+            merged.set(samples, this.rest.length);
+            return merged;
+          })();
 
-    const out: Float32Array[] = [];
     let off = 0;
-    for (; off + this.frameSamples <= buf.length; off += this.frameSamples) {
-      const f = buf.subarray(off, off + this.frameSamples);
+    for (; off + frameSamples <= buf.length; off += frameSamples) {
+      const f = buf.subarray(off, off + frameSamples);
+      // Remove per-frame DC bias so Measurement-mode ADC offsets never trigger false speech.
+      let mean = 0;
+      for (let i = 0; i < f.length; i++) {
+        mean += f[i]!;
+      }
+      mean /= f.length;
+
       let e = 0;
       for (let i = 0; i < f.length; i++) {
-        const s = f[i]!;
+        const s = f[i]! - mean;
         e += s * s;
       }
       const db = 10 * Math.log10(e / f.length + 1e-12);
-      const loud = db > this.floorDb + this.marginDb;
-      if (!loud) {
-        this.floorDb += (db - this.floorDb) * (db < this.floorDb ? 0.2 : 0.015);
+      if (!Number.isFinite(this.floorDb)) {
+        // Calibrate directly from initial room noise while capping against frame-0 speech bursts.
+        this.floorDb = Math.max(-65, Math.min(db, -34));
       }
-      if (loud) {
-        if (!this.speaking) {
-          for (const p of this.pre) out.push(p);
-          this.pre = [];
-        }
-        this.speaking = true;
-        this.silentMs = 0;
-      } else if (this.speaking) {
-        this.silentMs += 20;
-        if (this.silentMs > this.hangMs) {
-          this.speaking = false;
-        }
+      const thresholdDb = Math.max(this.floorDb + this.marginDb, this.minSpeechDb);
+      const loud = db > thresholdDb;
+
+      // Adapt continuously (SnrEstimator-style) so steady room/fan noise never locks speaking=true.
+      if (db < this.floorDb) {
+        this.floorDb = Math.max(-65, this.floorDb + (db - this.floorDb) * 0.25);
+      } else {
+        const maxRiseDb = this.speaking ? 0.015 : 0.08;
+        this.floorDb = Math.min(db, this.floorDb + maxRiseDb);
       }
 
-      if (this.speaking) {
-        out.push(f.slice());
+      if (loud) {
+        this.loudMs += frameMs;
+        this.silentMs = 0;
+        if (this.loudMs >= this.onsetMs) {
+          this.speaking = true;
+        }
       } else {
-        this.pre.push(f.slice());
-        if (this.pre.length * 20 > this.preRollMs) {
-          this.pre.shift();
+        this.loudMs = 0;
+        if (this.speaking) {
+          this.silentMs += frameMs;
+          if (this.silentMs > this.hangMs) {
+            this.speaking = false;
+          }
         }
       }
     }
     this.rest = buf.slice(off);
+    return this.speaking;
+  }
 
-    if (out.length === 0) return new Float32Array(0);
-    if (out.length === 1) return out[0]!;
-    let total = 0;
-    for (const chunk of out) total += chunk.length;
-    const merged = new Float32Array(total);
-    let pos = 0;
-    for (const chunk of out) {
-      merged.set(chunk, pos);
-      pos += chunk.length;
-    }
-    return merged;
+  /**
+   * Updates `isSpeaking` and streams the untouched raw PCM chunk through without dropping frames.
+   */
+  push(samples: Float32Array): Float32Array {
+    this.observe(samples);
+    return samples;
   }
 }
 

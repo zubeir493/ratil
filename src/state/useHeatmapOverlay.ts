@@ -9,6 +9,7 @@ import {
   getPageForAyah,
   type MushafWordToken,
 } from '@/data/mushafRepository';
+import { patchUxState } from '@/state/uxPersistence';
 import type { WordErrorTone } from '@/ui/components/WordToken';
 
 function pageFromCoordKey(key: string): number {
@@ -48,6 +49,7 @@ export interface UseHeatmapOverlayOptions {
   activePage: number;
   activePageRef: MutableRefObject<number>;
   isSuspendedForMic: boolean;
+  initialShowStabilityHeatmap?: boolean;
   dbRef: MutableRefObject<RatilDatabase | null>;
   unmountedRef: MutableRefObject<boolean>;
 }
@@ -56,10 +58,11 @@ export function useHeatmapOverlay({
   activePage,
   activePageRef,
   isSuspendedForMic,
+  initialShowStabilityHeatmap = false,
   dbRef,
   unmountedRef,
 }: UseHeatmapOverlayOptions) {
-  const [showStabilityHeatmap, setShowStabilityHeatmap] = useState(false);
+  const [showStabilityHeatmap, setShowStabilityHeatmap] = useState(initialShowStabilityHeatmap);
   const [heatmapOverlays, setHeatmapOverlays] = useState<
     Record<number, PageHeatmapOverlay>
   >({});
@@ -110,6 +113,7 @@ export function useHeatmapOverlay({
   const toggleStabilityHeatmap = useCallback(
     (enabled: boolean) => {
       setShowStabilityHeatmap(enabled);
+      patchUxState({ showStabilityHeatmap: enabled });
       void dbRef.current?.saveReaderSettings({ showStabilityHeatmap: enabled });
     },
     [dbRef]

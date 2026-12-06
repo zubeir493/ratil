@@ -8,7 +8,8 @@ import {
   preloadMushafFontsAround,
 } from '@/data/QcfFontManager';
 import { RatilOpeningScreen } from '@/components/ui/RatilOpeningScreen';
-import { DEFAULT_THEME, FONT_FAMILIES } from '@/theme/tokens';
+import { loadUxStateSync } from '@/state/uxPersistence';
+import { DEFAULT_THEME, FONT_FAMILIES, THEMES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
 
 const DevPhase1DebugScreen = __DEV__
@@ -24,6 +25,8 @@ export default function App() {
 }
 
 function ReaderApp() {
+  const [initialUx] = useState(() => loadUxStateSync());
+  const initialTheme = THEMES[initialUx.themeId] ?? DEFAULT_THEME;
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
@@ -34,7 +37,7 @@ function ReaderApp() {
     let active = true;
     void Promise.all([
       loadBundledMushafFonts(),
-      loadMushafPageFont(1).catch(() => undefined),
+      loadMushafPageFont(initialUx.activePage).catch(() => undefined),
     ])
       .then(() => {
         if (active) setFontsLoaded(true);
@@ -48,41 +51,41 @@ function ReaderApp() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialUx.activePage]);
 
   useEffect(() => {
     if (!splashDone) return;
     const timer = setTimeout(() => {
-      void preloadMushafFontsAround(1, 2);
+      void preloadMushafFontsAround(initialUx.activePage, 2);
     }, 150);
     return () => clearTimeout(timer);
-  }, [splashDone]);
+  }, [initialUx.activePage, splashDone]);
 
   if (__DEV__ && showDiagnostics && DevPhase1DebugScreen) {
     return (
-      <View style={[styles.root, { backgroundColor: DEFAULT_THEME.background }]}>
+      <View style={[styles.root, { backgroundColor: initialTheme.background }]}>
         <DevPhase1DebugScreen />
         <Pressable
           onPress={() => setShowDiagnostics(false)}
           style={[
             styles.backButton,
             {
-              backgroundColor: DEFAULT_THEME.surface,
-              borderColor: DEFAULT_THEME.border,
+              backgroundColor: initialTheme.surface,
+              borderColor: initialTheme.border,
             },
           ]}
         >
-          <Text style={[styles.backText, { color: DEFAULT_THEME.accentText }]}>
+          <Text style={[styles.backText, { color: initialTheme.accentText }]}>
             ← Back to Mushaf Reader
           </Text>
         </Pressable>
-        <StatusBar style={DEFAULT_THEME.tokens.isDark ? 'light' : 'dark'} />
+        <StatusBar style={initialTheme.tokens.isDark ? 'light' : 'dark'} />
       </View>
     );
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: DEFAULT_THEME.background }]}>
+    <View style={[styles.root, { backgroundColor: initialTheme.background }]}>
       {fontsLoaded ? (
         <>
           {fontError ? (

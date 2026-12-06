@@ -1,8 +1,15 @@
 import type { CheckerEvent, EngineEvent, WordRef } from '@tilawa/core';
-import { getPageForWord, type PageAyahRange } from '@/data/mushafRepository';
+import {
+  TOTAL_MUSHAF_PAGES,
+  getMushafPage,
+  getPageForAyah,
+  getPageForWord,
+  matchesWordRef,
+  type PageAyahRange,
+} from '@/data/mushafRepository';
 import {
   compareWordRef,
-  isBlockingSkipErrorClass,
+  isBlockingErrorClass,
   type RecitationErrorGate,
 } from '@/hifdh/errorGate';
 import { isWordInTargetSegments } from '@/hifdh/reciteTarget';
@@ -10,6 +17,9 @@ import { isWordInTargetSegments } from '@/hifdh/reciteTarget';
 export const MAX_SKIP_HIGHLIGHT_WORDS = 6;
 export const MAX_SKIP_HIGHLIGHT_AYAHS = 2;
 export const SUSPECTED_SILENCE_FALLBACK_MS = 1800;
+export const OFF_TRACK_WATCHDOG_MS = 1800;
+export const INITIAL_ACQUIRE_WATCHDOG_MS = 4500;
+export const ERROR_GATE_REPEAT_HAPTIC_MS = 2000;
 
 export interface PositionJumpDecision {
   accept: boolean;
@@ -17,8 +27,10 @@ export interface PositionJumpDecision {
 }
 
 /**
- * Protects against cross-surah mutashabih teleports and out-of-scope target jumps
- * while allowing fast within-surah/passage flow, 2-4 ayah skips, and natural page turns.
+ * Enforces Tarteel-style strict cursor & passage integrity:
+ * - Blocks out-of-target locks and mid-surah cross-surah teleports (unless valid surah-end continuation)
+ * - Blocks any >1-ayah forward skip inside the surah so the error gate freezes on skipped verses
+ *   instead of jumping ahead or exposing Blind Mode text past the gap
  */
 export function shouldAcceptPositionLock(options: {
   approvedWord: WordRef | null;
@@ -48,6 +60,13 @@ export function shouldAcceptPositionLock(options: {
     !allowSurahContinuation
   ) {
     return { accept: false, reason: 'cross_surah_teleport' };
+  }
+
+  if (
+    nextWord.surah === approvedWord.surah &&
+    nextWord.ayah - approvedWord.ayah > 1
+  ) {
+    return { accept: false, reason: 'forward_ayah_skip' };
   }
 
   return { accept: true };
@@ -87,6 +106,8 @@ export function evaluateCheckerEventForUi(options: {
   activePage: number;
   targetSegments?: readonly PageAyahRange[];
   pauseOnMistake?: boolean;
+  sessionStartWord?: WordRef | null;
+  allowMidPassageStart?: boolean;
 }): UiCheckerDecision {
   const {
     event,
@@ -95,6 +116,8 @@ export function evaluateCheckerEventForUi(options: {
     approvedWord,
     targetSegments,
     pauseOnMistake = false,
+    sessionStartWord,
+    allowMidPassageStart = false,
   } = options;
 
   if (event.state === 'suspected') {
@@ -108,6 +131,16 @@ export function evaluateCheckerEventForUi(options: {
   }
   if (event.state !== 'confirmed') {
     return { action: 'ignore' };
+  }
+
+  if (
+    allowMidPassageStart &&
+    (event.errorClass === 'skipped_passage' || event.errorClass === 'omitted_word')
+  ) {
+    const lastEventWord = rawWords[rawWords.length - 1] ?? event.location;
+    if (!sessionStartWord || compareWordRef(lastEventWord, sessionStartWord) < 0) {
+      return { action: 'ignore' };
+    }
   }
 
   if (
@@ -182,8 +215,161 @@ export function evaluateCheckerEventForUi(options: {
   return {
     action: 'confirm',
     words: bounded,
-    blocksProgress: pauseOnMistake && isBlockingSkipErrorClass(event.errorClass),
+    blocksProgress: pauseOnMistake && isBlockingErrorClass(event.errorClass),
   };
+}
+
+export interface OffTrackWatchdogState {
+  /** Accumulated continuous speaking duration (ms) since last word advance or watchdog trigger. */
+  continuousSpeechMs: number;
+  /** Wall timestamp (ms) of the last error haptic vibration while a gate is active. */
+  lastErrorHapticAtMs: number | null;
+}
+
+/**
+ * Evaluates continuous voice activity for the Off-Track Speech Watchdog (>1.8s without word advance)
+ * and repeats gate error vibration at most once every 2000 ms while speaking off-track.
+ */
+export function stepOffTrackWatchdog(options: {
+  state: OffTrackWatchdogState;
+  deltaMs: number;
+  isListening: boolean;
+  isSpeaking: boolean;
+  hasActiveGate: boolean;
+  nowMs: number;
+  watchdogThresholdMs?: number;
+  repeatHapticIntervalMs?: number;
+}): {
+  nextState: OffTrackWatchdogState;
+  triggerWatchdogGate: boolean;
+  repeatErrorHaptic: boolean;
+} {
+  const {
+    state,
+    deltaMs,
+    isListening,
+    isSpeaking,
+    hasActiveGate,
+    nowMs,
+    watchdogThresholdMs = OFF_TRACK_WATCHDOG_MS,
+    repeatHapticIntervalMs = ERROR_GATE_REPEAT_HAPTIC_MS,
+  } = options;
+
+  if (!isListening) {
+    return {
+      nextState: { continuousSpeechMs: 0, lastErrorHapticAtMs: null },
+      triggerWatchdogGate: false,
+      repeatErrorHaptic: false,
+    };
+  }
+
+  if (!isSpeaking) {
+    return {
+      nextState: {
+        continuousSpeechMs: 0,
+        lastErrorHapticAtMs: hasActiveGate ? state.lastErrorHapticAtMs : null,
+      },
+      triggerWatchdogGate: false,
+      repeatErrorHaptic: false,
+    };
+  }
+
+  if (hasActiveGate) {
+    const canRepeat =
+      state.lastErrorHapticAtMs === null ||
+      nowMs - state.lastErrorHapticAtMs >= repeatHapticIntervalMs;
+    return {
+      nextState: {
+        continuousSpeechMs: 0,
+        lastErrorHapticAtMs: canRepeat ? nowMs : state.lastErrorHapticAtMs,
+      },
+      triggerWatchdogGate: false,
+      repeatErrorHaptic: canRepeat,
+    };
+  }
+
+  const accumulated = state.continuousSpeechMs + Math.max(0, deltaMs);
+  if (accumulated > watchdogThresholdMs) {
+    return {
+      nextState: { continuousSpeechMs: 0, lastErrorHapticAtMs: nowMs },
+      triggerWatchdogGate: true,
+      repeatErrorHaptic: false,
+    };
+  }
+
+  return {
+    nextState: {
+      continuousSpeechMs: accumulated,
+      lastErrorHapticAtMs: state.lastErrorHapticAtMs,
+    },
+    triggerWatchdogGate: false,
+    repeatErrorHaptic: false,
+  };
+}
+
+/**
+ * Resolves the next expected word after `approvedWord` (or the passage/page start before locking)
+ * so the Off-Track Speech Watchdog or a >1-ayah forward skip pins the Error Gate precisely.
+ */
+export function findNextExpectedWordForWatchdog(options: {
+  approvedWord: WordRef | null;
+  fallbackPage: number;
+  targetSegments?: readonly PageAyahRange[];
+}): WordRef | null {
+  const { approvedWord, fallbackPage, targetSegments } = options;
+
+  if (approvedWord) {
+    const page = getPageForWord(approvedWord);
+    const tokens = getMushafPage(page).recitableTokens;
+    const idx = tokens.findIndex((tok) => matchesWordRef(tok, approvedWord));
+    if (idx >= 0 && idx + 1 < tokens.length) {
+      const nextTok = tokens[idx + 1]!;
+      const nextRef: WordRef = {
+        surah: nextTok.surah,
+        ayah: nextTok.ayah,
+        word: nextTok.word,
+      };
+      if (!targetSegments || targetSegments.length === 0 || isWordInTargetSegments(nextRef, targetSegments)) {
+        return nextRef;
+      }
+      return { ...approvedWord };
+    }
+    if (page < TOTAL_MUSHAF_PAGES) {
+      const nextPageTok = getMushafPage(page + 1).recitableTokens[0];
+      if (nextPageTok) {
+        const nextRef: WordRef = {
+          surah: nextPageTok.surah,
+          ayah: nextPageTok.ayah,
+          word: nextPageTok.word,
+        };
+        if (
+          targetSegments && targetSegments.length > 0
+            ? isWordInTargetSegments(nextRef, targetSegments)
+            : nextRef.surah === approvedWord.surah
+        ) {
+          return nextRef;
+        }
+      }
+    }
+    return { ...approvedWord };
+  }
+
+  const firstSeg = targetSegments?.[0];
+  if (firstSeg) {
+    const startPage = getPageForAyah(firstSeg.surah, firstSeg.fromAyah);
+    const tok = getMushafPage(startPage).recitableTokens.find(
+      (t) => t.surah === firstSeg.surah && t.ayah === firstSeg.fromAyah
+    );
+    if (tok) {
+      return { surah: tok.surah, ayah: tok.ayah, word: tok.word };
+    }
+    return { surah: firstSeg.surah, ayah: firstSeg.fromAyah, word: 1 };
+  }
+
+  const fallbackTok = getMushafPage(fallbackPage).recitableTokens[0];
+  return fallbackTok
+    ? { surah: fallbackTok.surah, ayah: fallbackTok.ayah, word: fallbackTok.word }
+    : null;
 }
 
 /**
@@ -196,10 +382,22 @@ export function shouldPromoteSuspectedEventOnSilence(
     targetSegments?: readonly PageAyahRange[];
     approvedWord: WordRef | null;
     minConfidence: number;
+    sessionStartWord?: WordRef | null;
+    allowMidPassageStart?: boolean;
+    lastEventWord?: WordRef | null;
   }
 ): CheckerEvent | null {
   if (event.state !== 'suspected') {
     return null;
+  }
+  if (
+    options.allowMidPassageStart &&
+    (event.errorClass === 'skipped_passage' || event.errorClass === 'omitted_word')
+  ) {
+    const tail = options.lastEventWord ?? event.location;
+    if (!options.sessionStartWord || compareWordRef(tail, options.sessionStartWord) < 0) {
+      return null;
+    }
   }
   const confidence = event.confidence ?? 0;
   if (confidence < options.minConfidence) {
@@ -299,7 +497,7 @@ export function clampBlindRevealProgress(
   };
   return {
     prefix: clampAnchor(prev.prefix),
-    segment: dropIfPastGate(prev.segment),
+    segment: clampAnchor(prev.segment),
     pendingJump: dropIfPastGate(prev.pendingJump),
   };
 }
@@ -599,4 +797,45 @@ export function computeContiguousBlindRevealUpdate(options: {
     manualRevealTokens: [],
     cursorAccepted: false,
   };
+}
+
+/**
+ * Returns true when an already-locked Follow-mode (`free`) listener manually swipes to a
+ * different page while ungated so the session unlocks from the old surah/passage and listens
+ * unbiased for whichever ayah the user recites next. Before first lock (`lockedWordPage === null`),
+ * Follow mode is already globally unbiased across all 604 pages so no session reset is needed.
+ */
+export function shouldResetSessionForManualPageSwipe(options: {
+  isListening: boolean;
+  isFreeFollowMode: boolean;
+  isScopedTurn: boolean;
+  hasActiveGate: boolean;
+  activePage: number;
+  engineRequestedPage: number | null;
+  lockedWordPage: number | null;
+  lastManagedPage: number | null;
+}): boolean {
+  const {
+    isListening,
+    isFreeFollowMode,
+    isScopedTurn,
+    hasActiveGate,
+    activePage,
+    engineRequestedPage,
+    lockedWordPage,
+    lastManagedPage,
+  } = options;
+  if (!isListening || !isFreeFollowMode || isScopedTurn || hasActiveGate) {
+    return false;
+  }
+  if (lockedWordPage === null) {
+    return false;
+  }
+  if (engineRequestedPage !== null && activePage === engineRequestedPage) {
+    return false;
+  }
+  if (activePage === lockedWordPage) {
+    return false;
+  }
+  return activePage !== lastManagedPage;
 }

@@ -25,6 +25,8 @@ export interface SearchSheetProps {
   theme: ThemePalette;
   isVoiceSearching: boolean;
   isPreparingModel: boolean;
+  recentSearches?: readonly string[];
+  onRecordSearch?: (query: string) => void;
   onClose: () => void;
   onJumpToPage: (page: number) => void;
   onStartVoiceSearch: (
@@ -41,6 +43,8 @@ export function SearchSheet({
   theme,
   isVoiceSearching,
   isPreparingModel,
+  recentSearches = [],
+  onRecordSearch,
   onClose,
   onJumpToPage,
   onStartVoiceSearch,
@@ -101,6 +105,10 @@ export function SearchSheet({
   };
 
   const handleSelectResult = (item: QuranSearchResult) => {
+    const trimmed = query.trim();
+    if (trimmed) {
+      onRecordSearch?.(trimmed);
+    }
     if (isVoiceSearching || startingVoice) {
       void onStopVoiceSearch();
     }
@@ -137,6 +145,12 @@ export function SearchSheet({
             placeholderTextColor={theme.textMuted}
             autoCorrect={false}
             returnKeyType="search"
+            onSubmitEditing={() => {
+              const trimmed = query.trim();
+              if (trimmed && textResults.length > 0) {
+                onRecordSearch?.(trimmed);
+              }
+            }}
             style={[styles.input, { color: theme.textPrimary }]}
           />
           {query.length > 0 && (
@@ -219,6 +233,27 @@ export function SearchSheet({
               </Pressable>
             ))}
           </View>
+          {recentSearches.length > 0 && (
+            <View style={styles.recentSection}>
+              <Text style={[styles.recentLabel, { color: theme.textMuted }]}>Recent</Text>
+              <View style={styles.quickRow}>
+                {recentSearches.map((recent) => (
+                  <Pressable
+                    key={recent}
+                    onPress={() => setQuery(recent)}
+                    style={[
+                      styles.quickChip,
+                      { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+                    ]}
+                  >
+                    <Text style={[styles.recentChipText, { color: theme.textPrimary }]}>
+                      {recent}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
         </View>
       ) : (
         <FlatList
@@ -351,6 +386,20 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 12.5,
     fontVariant: ['tabular-nums'],
+  },
+  recentSection: {
+    paddingTop: 8,
+    gap: 6,
+  },
+  recentLabel: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 11.5,
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
+  },
+  recentChipText: {
+    fontFamily: FONT_FAMILIES.uiMedium,
+    fontSize: 12.5,
   },
   list: {
     flex: 1,

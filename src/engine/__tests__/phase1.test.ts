@@ -19,6 +19,7 @@ import {
   AudioCoalescingPump,
   DEFAULT_INTRA_OP_THREADS,
   OnnxRuntimeNativeAdapter,
+  SpeechGate,
   computeRtf,
   defaultProviderCandidatesForPlatform,
   defaultThreadsForPlatform,
@@ -457,5 +458,39 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
     pump.enqueue(new Float32Array(3200));
     await pump.flushAndDispose();
     expect(deliveredSamples).toBe(6400);
+  });
+
+  it('keeps SpeechGate non-clipping while ignoring ambient room noise / DC bias', () => {
+    const gate = new SpeechGate({ hangMs: 320, marginDb: 12, minSpeechDb: -28, onsetMs: 80 });
+    const makeTone = (len: number, amp: number, offset = 0) => {
+      const buf = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        buf[i] = offset + amp * Math.sin((2 * Math.PI * 440 * i) / 16000);
+      }
+      return buf;
+    };
+
+    const silenceChunk = new Float32Array(3840); // 240ms @ 16kHz
+    const ambientMicNoise = makeTone(3840, 0.014, 0.03); // ~-40 dBFS AC + 0.03 DC offset
+    const shortTap = makeTone(320, 0.35); // 20ms click (< 80ms onset)
+    const speechChunk = makeTone(3840, 0.25); // ~-15 dBFS real voice
+
+    // Real mobile ambient noise + DC bias + 20ms tap must NOT falsely mark speaking=true
+    for (let i = 0; i < 12; i++) {
+      expect(gate.observe(ambientMicNoise, 16000)).toBe(false);
+    }
+    expect(gate.observe(shortTap, 16000)).toBe(false);
+    expect(gate.push(ambientMicNoise)).toBe(ambientMicNoise);
+
+    // Sustained voiced chunk sets read-only isSpeaking=true and returns exact samples reference
+    expect(gate.observe(speechChunk, 16000)).toBe(true);
+    expect(gate.push(speechChunk)).toBe(speechChunk);
+
+    // Hangover holds briefly then clears after > hangMs silence
+    expect(gate.observe(silenceChunk, 16000)).toBe(true);
+    expect(gate.observe(silenceChunk, 16000)).toBe(false);
+
+    gate.reset();
+    expect(gate.observe(silenceChunk, 16000)).toBe(false);
   });
 });

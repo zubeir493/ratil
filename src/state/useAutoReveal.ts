@@ -14,6 +14,7 @@ import {
   advanceRecallFrontier,
   clampAyahIntervalMs,
   clampWordIntervalMs,
+  computePageStartFrontier,
   createInitialAutoRevealState,
   getEffectiveMicRevealedCount,
   hideEntirePage,
@@ -28,30 +29,53 @@ import {
   type RevealUnit,
 } from '@/hifdh/autoRevealController';
 import { clampFrontierForGate, clampMicProgressForGate } from '@/hifdh/errorGate';
+import { loadUxStateSync, patchUxState } from '@/state/uxPersistence';
 
 const EMPTY_MIC_PROGRESS: Record<number, number> = {};
-
-function compareFrontiers(a: RecallFrontier | null, b: RecallFrontier | null): RecallFrontier | null {
-  if (!a) return b;
-  if (!b) return a;
-  if (a.page !== b.page) return a.page > b.page ? a : b;
-  return a.wordCount >= b.wordCount ? a : b;
-}
 
 export interface UseAutoRevealOptions {
   activePage: number;
   activePageData: MushafPageData;
+  initialBlindFloor?: RecallFrontier | null;
+  initialRevealActive?: boolean;
 }
 
-export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptions) {
-  const [blindMode, setBlindMode] = useState(false);
-  const [micProgress, setMicProgress] = useState<Record<number, number>>({});
-  const [recallFrontier, setRecallFrontier] = useState<RecallFrontier | null>(null);
-  const [floorFrontier, setFloorFrontier] = useState<RecallFrontier | null>(null);
-  const [manuallyRevealedWords, setManuallyRevealedWords] = useState<Record<string, true>>({});
-  const [autoReveal, setAutoReveal] = useState<AutoRevealState>(() =>
-    createInitialAutoRevealState(getMushafPage(1))
+export function useAutoReveal({
+  activePage,
+  activePageData,
+  initialBlindFloor,
+  initialRevealActive = false,
+}: UseAutoRevealOptions) {
+  const [initialSetup] = useState(() => {
+    const ux = loadUxStateSync();
+    const revealActive = Boolean(initialRevealActive);
+    const blind = !revealActive && ux.blindMode;
+    const floor = blind
+      ? (initialBlindFloor !== undefined
+          ? initialBlindFloor
+          : computePageStartFrontier(activePage, 0))
+      : null;
+    return { ux, revealActive, blind, floor };
+  });
+
+  const [blindMode, setBlindMode] = useState(initialSetup.blind);
+  const [micProgress, setMicProgress] = useState<Record<number, number>>(() =>
+    initialSetup.floor ? { [initialSetup.floor.page]: initialSetup.floor.wordCount } : {}
   );
+  const [recallFrontier, setRecallFrontier] = useState<RecallFrontier | null>(
+    initialSetup.floor
+  );
+  const [floorFrontier, setFloorFrontier] = useState<RecallFrontier | null>(initialSetup.floor);
+  const [manuallyRevealedWords, setManuallyRevealedWords] = useState<Record<string, true>>({});
+  const [autoReveal, setAutoReveal] = useState<AutoRevealState>(() => ({
+    ...createInitialAutoRevealState(activePageData, {
+      unit: initialSetup.ux.revealUnit,
+      wordIntervalMs: initialSetup.ux.wordIntervalMs,
+      ayahIntervalMs: initialSetup.ux.ayahIntervalMs,
+    }),
+    active: initialSetup.revealActive,
+    playing: false,
+  }));
 
   const autoRevealRef = useRef(autoReveal);
   autoRevealRef.current = autoReveal;
@@ -110,6 +134,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
     (pageData: MushafPageData) => {
       clearPeekTimers();
       setBlindMode(false);
+      patchUxState({ blindMode: false });
       setManuallyRevealedWords({});
       setMicProgress({});
       setRecallFrontier(null);
@@ -131,6 +156,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
   const stopAndClearReveal = useCallback(() => {
     clearPeekTimers();
     setBlindMode(false);
+    patchUxState({ blindMode: false });
     setManuallyRevealedWords({});
     setMicProgress({});
     setRecallFrontier(null);
@@ -219,27 +245,39 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
 
   const setRevealUnit = useCallback((unit: RevealUnit) => {
     setAutoReveal((prev) => ({ ...prev, unit }));
+    patchUxState({ revealUnit: unit });
   }, []);
 
   const setRevealIntervalMs = useCallback((ms: number) => {
+    const unit = autoRevealRef.current.unit;
+    const clamped = unit === 'word' ? clampWordIntervalMs(ms) : clampAyahIntervalMs(ms);
     setAutoReveal((prev) =>
       prev.unit === 'word'
         ? { ...prev, wordIntervalMs: clampWordIntervalMs(ms) }
         : { ...prev, ayahIntervalMs: clampAyahIntervalMs(ms) }
     );
+    patchUxState(
+      unit === 'word' ? { wordIntervalMs: clamped } : { ayahIntervalMs: clamped }
+    );
   }, []);
 
   const cycleRevealPace = useCallback(() => {
-    setAutoReveal((prev) => {
-      const presets =
-        prev.unit === 'word' ? [600, 1000, 1400, 2000] : [2500, 4500, 7000, 10000];
-      const current = prev.unit === 'word' ? prev.wordIntervalMs : prev.ayahIntervalMs;
-      const idx = presets.findIndex((p) => p > current + 50);
-      const nextMs = presets[idx >= 0 ? idx : 0]!;
-      return prev.unit === 'word'
+    const curr = autoRevealRef.current;
+    const presets =
+      curr.unit === 'word' ? [600, 1000, 1400, 2000] : [2500, 4500, 7000, 10000];
+    const current = curr.unit === 'word' ? curr.wordIntervalMs : curr.ayahIntervalMs;
+    const idx = presets.findIndex((p) => p > current + 50);
+    const nextRaw = presets[idx >= 0 ? idx : 0]!;
+    const nextMs =
+      curr.unit === 'word' ? clampWordIntervalMs(nextRaw) : clampAyahIntervalMs(nextRaw);
+    setAutoReveal((prev) =>
+      prev.unit === 'word'
         ? { ...prev, wordIntervalMs: clampWordIntervalMs(nextMs) }
-        : { ...prev, ayahIntervalMs: clampAyahIntervalMs(nextMs) };
-    });
+        : { ...prev, ayahIntervalMs: clampAyahIntervalMs(nextMs) }
+    );
+    patchUxState(
+      curr.unit === 'word' ? { wordIntervalMs: nextMs } : { ayahIntervalMs: nextMs }
+    );
   }, []);
 
   const toggleBlindMode = useCallback(
@@ -247,6 +285,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
       clearPeekTimers();
       const nextBlind = !blindMode;
       setBlindMode(nextBlind);
+      patchUxState({ blindMode: nextBlind });
       setAutoReveal((prev) => ({ ...hideEntirePage(prev), active: false, playing: false }));
       setManuallyRevealedWords({});
       if (!nextBlind) {
@@ -259,19 +298,8 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
       }
       const nextFloor = anchorFrontier ?? null;
       setFloorFrontier(nextFloor);
-      if (isMicActive) {
-        setRecallFrontier((prev) => compareFrontiers(prev, nextFloor));
-        if (nextFloor) {
-          setMicProgress((prev) =>
-            (prev[nextFloor.page] ?? 0) >= nextFloor.wordCount
-              ? prev
-              : { ...prev, [nextFloor.page]: nextFloor.wordCount }
-          );
-        }
-      } else {
-        setMicProgress(nextFloor ? { [nextFloor.page]: nextFloor.wordCount } : {});
-        setRecallFrontier(nextFloor);
-      }
+      setMicProgress(nextFloor ? { [nextFloor.page]: nextFloor.wordCount } : {});
+      setRecallFrontier(nextFloor);
     },
     [blindMode, clearPeekTimers]
   );
@@ -287,6 +315,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
     (enabled: boolean, floor?: RecallFrontier | null) => {
       clearPeekTimers();
       setBlindMode(enabled);
+      patchUxState({ blindMode: enabled });
       setAutoReveal((prev) => ({ ...hideEntirePage(prev), active: false, playing: false }));
       setManuallyRevealedWords({});
       const nextFloor = enabled ? (floor ?? null) : null;
@@ -360,6 +389,32 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
   const clampMicReveal = useCallback((page: number, count: number) => {
     setMicProgress((prev) => clampMicProgressForGate(prev, page, count));
     setRecallFrontier((prev) => clampFrontierForGate(prev, page, count));
+    setManuallyRevealedWords((prev) => {
+      const ids = Object.keys(prev);
+      if (ids.length === 0) return prev;
+      const allowedOnGatePage = new Set(
+        getMushafPage(page)
+          .recitableTokens.slice(0, Math.max(0, count))
+          .map((tok) => tok.id)
+      );
+      const next: Record<string, true> = {};
+      let changed = false;
+      for (const id of ids) {
+        const parts = id.split(':');
+        const surah = Number(parts[0]);
+        const ayah = Number(parts[1]);
+        const word = Number(parts[2]);
+        if (Number.isInteger(surah) && Number.isInteger(ayah) && Number.isInteger(word)) {
+          const wordPage = getPageForWord({ surah, ayah, word });
+          if (wordPage > page || (wordPage === page && !allowedOnGatePage.has(id))) {
+            changed = true;
+            continue;
+          }
+        }
+        next[id] = true;
+      }
+      return changed ? next : prev;
+    });
   }, []);
 
   const toggleAyahMask = useCallback(
