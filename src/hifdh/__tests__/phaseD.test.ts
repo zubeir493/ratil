@@ -266,6 +266,52 @@ describe('Phase D: Test Mode Planner, FSRS Weak-Spot Sampling & Grading', () => 
     expect(summary.saveResult?.outcome?.label).toBe('Hard');
   });
 
+  it('reveals contiguous locked words immediately while rejecting non-contiguous jumps in live Test tracking', () => {
+    const fatihahDeck = buildTestPromptDeck(
+      baseConfig({ scope: 'surah', surahId: 1, questionCount: 5, continuationLength: 3 }),
+      EMPTY_WEAK,
+      createDeterministicRng(2)
+    );
+    const p0 = fatihahDeck.prompts[0]!;
+    const flatTokens = p0.continuationAyahs.flatMap((block) => block.tokens);
+    expect(flatTokens.length).toBeGreaterThanOrEqual(6);
+
+    const toWordRef = (tok: (typeof flatTokens)[number]) => ({
+      surah: tok.surah,
+      ayah: tok.ayah,
+      word: tok.wordEnd ?? tok.word,
+    });
+
+    let cur = createInitialPromptAttempts(fatihahDeck.prompts)[0]!;
+
+    // Locking token 0 reveals token 0 immediately (never leaves highlighted word masked)
+    cur = applyLockedWordToAttempt(p0, cur, toWordRef(flatTokens[0]!), { contiguousOnly: true });
+    expect(cur.wordsCompletedCount).toBe(1);
+    expect(cur.revealedWordIds[flatTokens[0]!.id]).toBe(true);
+
+    // Stepping to token 1 reveals token 1 immediately
+    cur = applyLockedWordToAttempt(p0, cur, toWordRef(flatTokens[1]!), { contiguousOnly: true });
+    expect(cur.wordsCompletedCount).toBe(2);
+    expect(cur.revealedWordIds[flatTokens[1]!.id]).toBe(true);
+
+    // Sudden non-contiguous jump ahead to token 5 does NOT dump intervening tokens 2..5
+    cur = applyLockedWordToAttempt(p0, cur, toWordRef(flatTokens[5]!), { contiguousOnly: true });
+    expect(cur.wordsCompletedCount).toBe(2);
+    expect(cur.revealedWordIds[flatTokens[2]!.id]).toBeFalsy();
+    expect(cur.revealedWordIds[flatTokens[4]!.id]).toBeFalsy();
+    expect(cur.revealedWordIds[flatTokens[5]!.id]).toBeFalsy();
+
+    // Normal sequential step to token 2 reveals token 2 cleanly
+    cur = applyLockedWordToAttempt(p0, cur, toWordRef(flatTokens[2]!), { contiguousOnly: true });
+    expect(cur.wordsCompletedCount).toBe(3);
+    expect(cur.revealedWordIds[flatTokens[2]!.id]).toBe(true);
+
+    // Completing on endWord with default finalize reveals final continuation tokens
+    const endTok = flatTokens[flatTokens.length - 1]!;
+    cur = applyLockedWordToAttempt(p0, cur, toWordRef(endTok));
+    expect(cur.wordsCompletedCount).toBe(p0.totalContinuationWords);
+  });
+
   it('prevents repeating any prompt or recited continuation ayah across a 10-question exam when pool fits', () => {
     const baqarahDeck = buildTestPromptDeck(
       {

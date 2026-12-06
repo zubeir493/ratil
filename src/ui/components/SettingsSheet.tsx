@@ -1,9 +1,8 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ChevronDown, ChevronRight } from 'lucide-react-native';
+import { ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
 import { RatilButton, RatilSwitch, StatusPill } from '@/components/ui';
-import type { LocalModelState, ModelDownloadProgress, ModelTierId } from '@/engine/ModelManager';
 import { triggerRatilHaptic } from '@/theme/motion';
 import {
   FONT_FAMILIES,
@@ -20,14 +19,9 @@ export interface SettingsContentProps {
   theme: ThemePalette;
   themeId: MushafThemeId;
   burgundyAyahMarks?: boolean;
+  vibrateOnMistake: boolean;
+  pauseOnMistake: boolean;
   showStabilityHeatmap: boolean;
-  hesitationThresholdMs: number;
-  confirmAfter: 'next-word' | 'delay';
-  minConfidence: number;
-  selectedTier: ModelTierId;
-  recommendedTier: ModelTierId;
-  modelState: LocalModelState | null;
-  downloadProgress: ModelDownloadProgress | null;
   isPreparingModel: boolean;
   listening: boolean;
   engineInfo: TilawaModelInfo | null;
@@ -35,15 +29,11 @@ export interface SettingsContentProps {
   expandEngineInitially?: boolean;
   onSelectTheme: (id: MushafThemeId) => void;
   onToggleBurgundyAyahMarks?: (enabled: boolean) => void;
+  onToggleVibrateOnMistake: (enabled: boolean) => void;
+  onTogglePauseOnMistake: (enabled: boolean) => void;
   onToggleStabilityHeatmap: (enabled: boolean) => void;
   onResetStabilityHeatmap?: () => Promise<void> | void;
-  onChangeHesitationThresholdMs: (ms: number) => void;
-  onChangeConfirmAfter: (mode: 'next-word' | 'delay') => void;
-  onChangeMinConfidence: (conf: number) => void;
-  onSelectTier: (tier: ModelTierId) => void;
-  onDownloadAndInit: () => void;
-  onDeleteModel: () => void;
-  onOpenPhase1Diagnostics: () => void;
+  onOpenPhase1Diagnostics?: () => void;
 }
 
 interface SettingsSheetProps extends SettingsContentProps {
@@ -51,55 +41,36 @@ interface SettingsSheetProps extends SettingsContentProps {
   onClose: () => void;
 }
 
-const HESITATION_OPTIONS = [1500, 2500, 3500, 4500] as const;
-const CONFIDENCE_OPTIONS = [0.5, 0.6, 0.75] as const;
-
 export function SettingsContent({
   theme,
   themeId,
   burgundyAyahMarks = true,
+  vibrateOnMistake,
+  pauseOnMistake,
   showStabilityHeatmap,
-  hesitationThresholdMs,
-  confirmAfter,
-  minConfidence,
-  selectedTier,
-  recommendedTier,
-  modelState,
-  downloadProgress,
   isPreparingModel,
   listening,
   engineInfo,
   engineError,
-  expandEngineInitially = false,
   onSelectTheme,
   onToggleBurgundyAyahMarks,
+  onToggleVibrateOnMistake,
+  onTogglePauseOnMistake,
   onToggleStabilityHeatmap,
   onResetStabilityHeatmap,
-  onChangeHesitationThresholdMs,
-  onChangeConfirmAfter,
-  onChangeMinConfidence,
-  onSelectTier,
-  onDownloadAndInit,
-  onDeleteModel,
   onOpenPhase1Diagnostics,
 }: SettingsContentProps) {
   const t = getRatilTokens(theme);
   const normalizedTheme = normalizeThemeId(themeId);
-  const [showHesitationOptions, setShowHesitationOptions] = useState(false);
-  const [showErrorOptions, setShowErrorOptions] = useState(false);
-  const [showEngine, setShowEngine] = useState(expandEngineInitially || Boolean(engineError));
   const [confirmHeatmapReset, setConfirmHeatmapReset] = useState(false);
 
-  useEffect(() => {
-    if (expandEngineInitially || engineError) setShowEngine(true);
-  }, [engineError, expandEngineInitially]);
-
-  const modelActionsDisabled = isPreparingModel || listening;
-  const tilawaPill = engineInfo
-    ? { label: 'Ready', variant: 'sage' as const }
-    : modelState?.status === 'verified'
-      ? { label: 'Cached', variant: 'amber' as const }
-      : { label: 'Setup', variant: 'crimson' as const };
+  const tilawaPill = isPreparingModel
+    ? { label: 'Loading', variant: 'amber' as const }
+    : engineError
+      ? { label: 'Error', variant: 'crimson' as const }
+      : engineInfo
+        ? { label: 'Ready', variant: 'sage' as const }
+        : { label: 'Bundled', variant: 'sage' as const };
 
   return (
     <ScrollView
@@ -183,6 +154,30 @@ export function SettingsContent({
         <View style={[styles.list, { borderTopColor: t.hairline }]}>
           <View style={[styles.row, { borderBottomColor: t.hairline }]}>
             <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Vibrate on Mistake</Text>
+            </View>
+            <RatilSwitch
+              value={vibrateOnMistake}
+              theme={theme}
+              accessibilityLabel="Toggle vibrate on mistake"
+              onValueChange={onToggleVibrateOnMistake}
+            />
+          </View>
+
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Pause on Mistake</Text>
+            </View>
+            <RatilSwitch
+              value={pauseOnMistake}
+              theme={theme}
+              accessibilityLabel="Toggle pause on mistake"
+              onValueChange={onTogglePauseOnMistake}
+            />
+          </View>
+
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
+            <View style={styles.rowText}>
               <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Stability Heatmap</Text>
               <Text style={[styles.rowSub, { color: t.textMuted }]}>
                 Past mistakes, hesitations &amp; marks on Mushaf
@@ -241,162 +236,6 @@ export function SettingsContent({
               </Pressable>
             </View>
           ) : null}
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showHesitationOptions }}
-            onPress={() => setShowHesitationOptions((open) => !open)}
-            style={[styles.row, { borderBottomColor: t.hairline }]}
-          >
-            <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Hesitation Threshold</Text>
-              <Text style={[styles.rowSub, { color: t.textMuted }]}>
-                Mid-ayah pause detection cadence
-              </Text>
-            </View>
-            <View style={styles.valueRow}>
-              <Text style={[styles.monoVal, { color: t.accentText }]}>
-                {(hesitationThresholdMs / 1000).toFixed(1)}s
-              </Text>
-              <ChevronDown
-                size={15}
-                strokeWidth={1.75}
-                color={t.textMuted}
-                style={{ transform: [{ rotate: showHesitationOptions ? '180deg' : '0deg' }] }}
-              />
-            </View>
-          </Pressable>
-
-          {showHesitationOptions && (
-            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
-              <View style={styles.chipRow}>
-                {HESITATION_OPTIONS.map((ms) => {
-                  const selected = hesitationThresholdMs === ms;
-                  return (
-                    <Pressable
-                      key={ms}
-                      disabled={listening}
-                      onPress={() => {
-                        triggerRatilHaptic('selection');
-                        onChangeHesitationThresholdMs(ms);
-                      }}
-                      style={[
-                        styles.optionChip,
-                        {
-                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                          borderColor: selected ? t.brandPrimary : t.borderStrong,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.optionChipMono,
-                          { color: selected ? t.accentText : t.mushafInk },
-                        ]}
-                      >
-                        {(ms / 1000).toFixed(1)}s
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          )}
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showErrorOptions }}
-            onPress={() => setShowErrorOptions((open) => !open)}
-            style={[styles.row, { borderBottomColor: t.hairline }]}
-          >
-            <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Error Gate &amp; Confidence</Text>
-              <Text style={[styles.rowSub, { color: t.textMuted }]}>
-                Confirmation timing &amp; threshold
-              </Text>
-            </View>
-            <View style={styles.valueRow}>
-              <Text style={[styles.monoVal, { color: t.accentText }]}>
-                {confirmAfter === 'next-word' ? 'Next' : '2.5s'} · {Math.round(minConfidence * 100)}%
-              </Text>
-              <ChevronDown
-                size={15}
-                strokeWidth={1.75}
-                color={t.textMuted}
-                style={{ transform: [{ rotate: showErrorOptions ? '180deg' : '0deg' }] }}
-              />
-            </View>
-          </Pressable>
-
-          {showErrorOptions && (
-            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
-              <View style={styles.chipRow}>
-                {([
-                  { id: 'next-word', label: 'Next word' },
-                  { id: 'delay', label: '2.5s delay' },
-                ] as const).map((opt) => {
-                  const selected = confirmAfter === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      disabled={listening}
-                      onPress={() => {
-                        triggerRatilHaptic('selection');
-                        onChangeConfirmAfter(opt.id);
-                      }}
-                      style={[
-                        styles.optionChip,
-                        {
-                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                          borderColor: selected ? t.brandPrimary : t.borderStrong,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.optionChipText,
-                          { color: selected ? t.accentText : t.mushafInk },
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <View style={styles.chipRow}>
-                {CONFIDENCE_OPTIONS.map((conf) => {
-                  const selected = Math.abs(minConfidence - conf) < 0.02;
-                  return (
-                    <Pressable
-                      key={conf}
-                      disabled={listening}
-                      onPress={() => {
-                        triggerRatilHaptic('selection');
-                        onChangeMinConfidence(conf);
-                      }}
-                      style={[
-                        styles.optionChip,
-                        {
-                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                          borderColor: selected ? t.brandPrimary : t.borderStrong,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.optionChipMono,
-                          { color: selected ? t.accentText : t.mushafInk },
-                        ]}
-                      >
-                        {Math.round(conf * 100)}%
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          )}
         </View>
       </View>
 
@@ -404,115 +243,39 @@ export function SettingsContent({
       <View style={styles.sectionBlock}>
         <Text style={[styles.groupTitle, { color: t.accentText }]}>Offline Recognition</Text>
         <View style={[styles.list, { borderTopColor: t.hairline }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showEngine }}
-            onPress={() => setShowEngine((open) => !open)}
-            style={[styles.row, { borderBottomColor: t.hairline }]}
-          >
+          <View style={[styles.row, { borderBottomColor: t.hairline }]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Tilawa 1.0 ONNX</Text>
+              <Text style={[styles.rowTitle, { color: t.mushafInk }]}>Tilawa Lite v2</Text>
               <Text style={[styles.rowSub, { color: t.textMuted }]}>
                 {engineInfo
                   ? `${engineInfo.id}@${engineInfo.version} · ${engineInfo.backend}`
-                  : 'On-device speech engine'}
+                  : 'Bundled on-device speech engine'}
               </Text>
             </View>
             <View style={styles.valueRow}>
               <StatusPill label={tilawaPill.label} theme={theme} variant={tilawaPill.variant} />
-              <ChevronDown
-                size={15}
-                strokeWidth={1.75}
-                color={t.textMuted}
-                style={{ transform: [{ rotate: showEngine ? '180deg' : '0deg' }] }}
-              />
             </View>
-          </Pressable>
+          </View>
 
-          {showEngine && (
+          {engineError ? (
             <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
-              <View style={styles.chipRow}>
-                {(['lite', 'full'] as const).map((tier) => {
-                  const selected = tier === selectedTier;
-                  return (
-                    <Pressable
-                      key={tier}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected, disabled: modelActionsDisabled }}
-                      disabled={modelActionsDisabled}
-                      onPress={() => {
-                        triggerRatilHaptic('selection');
-                        onSelectTier(tier);
-                      }}
-                      style={[
-                        styles.tierCard,
-                        {
-                          backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                          borderColor: selected ? t.brandPrimary : t.hairline,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.rowTitle, { color: selected ? t.accentText : t.mushafInk }]}>
-                        {tier === 'lite' ? 'Lite v2 · 23.5 MB' : 'Full v2 · 64.7 MB'}
-                      </Text>
-                      {tier === recommendedTier && (
-                        <Text style={[styles.rowSub, { color: t.textMuted }]}>
-                          Recommended (93.3%)
-                        </Text>
-                      )}
-                    </Pressable>
-                  );
-                })}
+              <Text style={[styles.rowSub, { color: t.mistake }]}>{engineError}</Text>
+            </View>
+          ) : null}
+
+          {isPreparingModel ? (
+            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
+              <View style={styles.busyRow}>
+                <ActivityIndicator size="small" color={t.brandPrimary} />
+                <Text style={[styles.rowSub, { color: t.textMuted }]}>
+                  Preparing on-device ONNX runtime…
+                </Text>
               </View>
+            </View>
+          ) : null}
 
-              {downloadProgress?.phase === 'downloading' && isPreparingModel && (
-                <View style={[styles.track, { backgroundColor: t.surfaceElevated }]}>
-                  <View
-                    style={{
-                      backgroundColor: t.brandPrimary,
-                      height: 4,
-                      width: `${Math.round(downloadProgress.fraction * 100)}%`,
-                    }}
-                  />
-                </View>
-              )}
-
-              {engineError ? (
-                <Text style={[styles.rowSub, { color: t.mistake }]}>{engineError}</Text>
-              ) : null}
-
-              <View style={styles.actionRow}>
-                <View style={styles.actionMain}>
-                  <RatilButton
-                    label={
-                      isPreparingModel
-                        ? 'Preparing…'
-                        : modelState?.status === 'verified'
-                          ? engineInfo
-                            ? 'Reload Model'
-                            : 'Load Model'
-                          : 'Download Model'
-                    }
-                    theme={theme}
-                    variant="primary"
-                    loading={isPreparingModel}
-                    disabled={modelActionsDisabled}
-                    onPress={onDownloadAndInit}
-                    fullWidth
-                  />
-                </View>
-
-                {modelState && modelState.status !== 'missing' && (
-                  <RatilButton
-                    label="Delete"
-                    theme={theme}
-                    variant="danger"
-                    disabled={modelActionsDisabled}
-                    onPress={onDeleteModel}
-                  />
-                )}
-              </View>
-
+          {__DEV__ && onOpenPhase1Diagnostics ? (
+            <View style={[styles.expandedPanel, { borderBottomColor: t.hairline }]}>
               <RatilButton
                 label="Engine Diagnostics"
                 theme={theme}
@@ -520,17 +283,8 @@ export function SettingsContent({
                 onPress={onOpenPhase1Diagnostics}
                 fullWidth
               />
-
-              {isPreparingModel && (
-                <View style={styles.busyRow}>
-                  <ActivityIndicator size="small" color={t.brandPrimary} />
-                  <Text style={[styles.rowSub, { color: t.textMuted }]}>
-                    Preparing on-device ONNX runtime…
-                  </Text>
-                </View>
-              )}
             </View>
-          )}
+          ) : null}
         </View>
       </View>
     </ScrollView>
@@ -540,7 +294,7 @@ export function SettingsContent({
 export function SettingsSheet({ visible, onClose, ...rest }: SettingsSheetProps) {
   return (
     <ReaderSheet visible={visible} title="Settings" theme={rest.theme} onClose={onClose}>
-      <SettingsContent {...rest} expandEngineInitially={Boolean(rest.engineError)} />
+      <SettingsContent {...rest} />
     </ReaderSheet>
   );
 }
@@ -614,50 +368,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
     gap: 10,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  optionChip: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: RADII.segmented,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  optionChipText: {
-    fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 12.5,
-  },
-  optionChipMono: {
-    fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 12.5,
-    fontVariant: ['tabular-nums'],
-  },
-  tierCard: {
-    flex: 1,
-    minHeight: 54,
-    borderRadius: RADII.control,
-    borderWidth: 1,
-    padding: 10,
-    justifyContent: 'center',
-    gap: 2,
-  },
-  track: {
-    height: 4,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  actionMain: {
-    flex: 1,
   },
   busyRow: {
     flexDirection: 'row',

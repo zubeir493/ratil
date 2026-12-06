@@ -364,11 +364,11 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     expect(kahfWord?.surahName).toBe('Al-Kahf');
     expect(kahfWord?.page).toBe(304);
 
-    // Live confirmation policy matches Tilawa web 2.5s delay confirmation + 320ms evidence + surah lock
+    // Live confirmation policy matches next-word confirmation + 0.54 confidence + 320ms evidence + surah lock
     expect(DEFAULT_EVIDENCE_MS).toBe(320);
     expect(DEFAULT_ACQUIRE_MS).toBe(640);
-    expect(LIVE_CONFIRM_POLICY.confirm).toEqual({ after: 'delay', ms: 2500 });
-    expect(LIVE_CONFIRM_POLICY.minConfidence).toBe(0.6);
+    expect(LIVE_CONFIRM_POLICY.confirm).toEqual({ after: 'next-word' });
+    expect(LIVE_CONFIRM_POLICY.minConfidence).toBe(0.54);
     expect(LIVE_CONFIRM_POLICY.evidenceMs).toBe(320);
     expect(LIVE_CONFIRM_POLICY.lockSessionSurah).toBe(true);
     expect(LIVE_CONFIRM_POLICY.acquireMs).toBe(640);
@@ -521,7 +521,7 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     const words = reference.words.filter(
       (w) => w.surah === 2 && w.ayah >= 6 && w.ayah <= 16 && w.end > w.start
     );
-    const wrongWord = reference.words.find((w) => w.surah === 3 && w.ayah === 2 && w.end - w.start >= 5)!;
+    const wrongWord = reference.words.find((w) => w.surah === 2 && w.ayah === 19 && w.end - w.start >= 5)!;
     const wrongPhones = reference.phonemes.slice(wrongWord.start, wrongWord.end);
     const tokenId = new Map([...reference.tokens].map((t, i) => [t, i + 1]));
 
@@ -572,14 +572,14 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
         for (const ch of str) {
           const id = tokenId.get(ch) ?? 1;
           const i0 = (frame - startFrame) * k;
-          ids[i0] = id; probs[i0] = 0.9;
-          ids[i0 + 1] = 0; probs[i0 + 1] = 0.08;
-          ids[i0 + 2] = 1; probs[i0 + 2] = 0.02;
+          ids[i0] = id; probs[i0] = Math.log(0.9);
+          ids[i0 + 1] = 0; probs[i0 + 1] = Math.log(0.08);
+          ids[i0 + 2] = 1; probs[i0 + 2] = Math.log(0.02);
           for (let f = 1; f < stride; f++) {
             const idx = (frame + f - startFrame) * k;
-            ids[idx] = 0; probs[idx] = 0.96;
-            ids[idx + 1] = id; probs[idx + 1] = 0.03;
-            ids[idx + 2] = 1; probs[idx + 2] = 0.01;
+            ids[idx] = 0; probs[idx] = Math.log(0.96);
+            ids[idx + 1] = id; probs[idx + 1] = Math.log(0.03);
+            ids[idx + 2] = 1; probs[idx + 2] = Math.log(0.01);
           }
           phonemes.push({ p: ch, start: frame, end: frame, conf: 0.9 });
           frame += stride;

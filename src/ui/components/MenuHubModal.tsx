@@ -165,11 +165,14 @@ export function MenuHubModal({
             >
               <SettingsContent
                 {...settings}
-                expandEngineInitially
-                onOpenPhase1Diagnostics={() => {
-                  onClose();
-                  settings.onOpenPhase1Diagnostics();
-                }}
+                onOpenPhase1Diagnostics={
+                  __DEV__ && settings.onOpenPhase1Diagnostics
+                    ? () => {
+                        onClose();
+                        settings.onOpenPhase1Diagnostics?.();
+                      }
+                    : undefined
+                }
               />
             </View>
           )}

@@ -16,6 +16,7 @@ import {
   type ModelFileSystem,
 } from '@/engine/ModelManager';
 import {
+  AudioCoalescingPump,
   DEFAULT_INTRA_OP_THREADS,
   OnnxRuntimeNativeAdapter,
   computeRtf,
@@ -57,6 +58,20 @@ function createMemoryModelFs(
       sizes.delete(fromUri);
       digests.delete(fromUri);
       files.delete(fromUri);
+      sizes.set(toUri, size);
+      if (digest !== undefined) digests.set(toUri, digest);
+      if (text !== undefined) files.set(toUri, text);
+    },
+    copyFile: async (fromUri, toUri) => {
+      const spec = payloads[fromUri];
+      if (spec) {
+        sizes.set(toUri, spec.bytes);
+        digests.set(toUri, spec.sha256);
+        return;
+      }
+      const size = sizes.get(fromUri) ?? 0;
+      const digest = digests.get(fromUri);
+      const text = files.get(fromUri);
       sizes.set(toUri, size);
       if (digest !== undefined) digests.set(toUri, digest);
       if (text !== undefined) files.set(toUri, text);
@@ -217,6 +232,49 @@ describe('Phase 1 — ModelManager', () => {
     expect(resumed.sha256).toBe(lite.sha256);
     expect(mem.resumeCalls).toBe(1);
     expect((await manager.getModelState('lite')).status).toBe('verified');
+  });
+
+  it('installs bundled Lite v2 offline on first launch, verifies SHA-256, and reuses disk cache thereafter', async () => {
+    const lite = buildModelDescriptors().lite;
+    const bundledUri = 'file:///bundle/assets/tilawa-v2-lite-c16-l128-int8-1.onnx';
+    const mem = createMemoryModelFs({
+      [bundledUri]: { bytes: lite.bytes, sha256: lite.sha256 },
+    });
+    const manager = new ModelManager({ fs: mem.fs });
+    let resolveCalls = 0;
+
+    const first = await manager.ensureBundledLiteModel({
+      resolveBundledAssetUri: async () => {
+        resolveCalls += 1;
+        return bundledUri;
+      },
+    });
+    expect(first.tier).toBe('lite');
+    expect(first.fromCache).toBe(false);
+    expect(first.bytes).toBe(24684101);
+    expect(first.sha256).toBe(lite.sha256);
+    expect(resolveCalls).toBe(1);
+
+    const second = await manager.ensureBundledLiteModel({
+      resolveBundledAssetUri: async () => {
+        resolveCalls += 1;
+        return bundledUri;
+      },
+    });
+    expect(second.fromCache).toBe(true);
+    expect(second.sha256).toBe(lite.sha256);
+    expect(resolveCalls).toBe(1);
+
+    const corruptFs = createMemoryModelFs({
+      [bundledUri]: { bytes: lite.bytes, sha256: 'f'.repeat(64) },
+    });
+    const corruptManager = new ModelManager({ fs: corruptFs.fs });
+    await expect(
+      corruptManager.ensureBundledLiteModel({
+        resolveBundledAssetUri: async () => bundledUri,
+      })
+    ).rejects.toBeInstanceOf(ModelIntegrityError);
+    expect((await corruptManager.getModelState('lite')).status).toBe('missing');
   });
 });
 
@@ -385,4 +443,19 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
   },
   20000
   );
+
+  it('flushes queued audio batches before disposing on stop', async () => {
+    let deliveredSamples = 0;
+    const pump = new AudioCoalescingPump({
+      sampleRate: 16000,
+      deliver: async (samples) => {
+        await new Promise((r) => setTimeout(r, 15));
+        deliveredSamples += samples.length;
+      },
+    });
+    pump.enqueue(new Float32Array(3200));
+    pump.enqueue(new Float32Array(3200));
+    await pump.flushAndDispose();
+    expect(deliveredSamples).toBe(6400);
+  });
 });

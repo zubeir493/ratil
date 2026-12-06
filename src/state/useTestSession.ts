@@ -330,7 +330,23 @@ export function useTestSession({
       if (promptCompletedRef.current) return;
       clearSettleTimer();
 
-      updateAttemptAt(promptIdx, (cur) => finalizePromptAttempt(cur, 'completed'));
+      const completedPrompt = promptsRef.current[promptIdx];
+      updateAttemptAt(promptIdx, (cur) => {
+        let finalized = cur;
+        if (completedPrompt && completedPrompt.continuationAyahs.length > 0) {
+          const lastAyah =
+            completedPrompt.continuationAyahs[completedPrompt.continuationAyahs.length - 1]!;
+          const lastTok = lastAyah.tokens[lastAyah.tokens.length - 1];
+          if (lastTok) {
+            finalized = applyLockedWordToAttempt(completedPrompt, finalized, {
+              surah: lastTok.surah,
+              ayah: lastTok.ayah,
+              word: lastTok.wordEnd ?? lastTok.word,
+            });
+          }
+        }
+        return finalizePromptAttempt(finalized, 'completed');
+      });
       promptCompletedRef.current = true;
       setPromptCompletedWaitingNext(true);
       setStatusMessage(null);
@@ -464,6 +480,10 @@ export function useTestSession({
 
           clearSettleTimer();
           if (!isOvershoot) {
+            updateAttemptAt(promptIdx, (cur) =>
+              applyLockedWordToAttempt(prompt, cur, word, { contiguousOnly: true })
+            );
+          } else {
             updateAttemptAt(promptIdx, (cur) =>
               applyLockedWordToAttempt(prompt, cur, word)
             );

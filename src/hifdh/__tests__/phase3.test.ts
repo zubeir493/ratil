@@ -581,16 +581,26 @@ describe('Phase 3 Stability: SpeechGate & AudioCoalescingPump', () => {
     pump.dispose();
   });
 
-  it('defaults reader confirmation setting to next-word and stability heatmap to disabled, and supports heatmap reset', async () => {
+  it('defaults reader settings (vibrateOnMistake ON, pauseOnMistake OFF, next-word, heatmap OFF) and supports persistence + reset', async () => {
     const mockSqlite = new MockSQLiteDatabase();
     const db = wrapExpoDatabase(mockSqlite as never);
     const ratilDb = new RatilDatabase(db);
     const settings = await ratilDb.getReaderSettings();
     expect(settings.confirmAfter).toBe('next-word');
+    expect(settings.minConfidence).toBe(0.54);
+    expect(settings.vibrateOnMistake).toBe(true);
+    expect(settings.pauseOnMistake).toBe(false);
     expect(settings.showStabilityHeatmap).toBe(false);
 
-    await ratilDb.saveReaderSettings({ showStabilityHeatmap: true });
-    expect((await ratilDb.getReaderSettings()).showStabilityHeatmap).toBe(true);
+    await ratilDb.saveReaderSettings({
+      showStabilityHeatmap: true,
+      vibrateOnMistake: false,
+      pauseOnMistake: true,
+    });
+    const updated = await ratilDb.getReaderSettings();
+    expect(updated.showStabilityHeatmap).toBe(true);
+    expect(updated.vibrateOnMistake).toBe(false);
+    expect(updated.pauseOnMistake).toBe(true);
 
     await ratilDb.toggleManualWeakMark({ surah: 2, ayah: 255, word: 1, page: 42 });
     const beforeReset = await ratilDb.getPageHeatmapOverlay(42);

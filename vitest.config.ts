@@ -11,6 +11,7 @@ export default defineConfig({
       'expo-audio': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-audio.ts'),
       'expo-device': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-device.ts'),
       'expo-file-system': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-file-system.ts'),
+      'expo-asset': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-asset.ts'),
       'expo-sqlite': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-sqlite.ts'),
       'expo-modules-core': path.resolve(__dirname, 'src/engine/__tests__/mocks/expo-modules-core.ts'),
       '@siteed/audio-studio': path.resolve(__dirname, 'src/engine/__tests__/mocks/audio-studio.ts'),

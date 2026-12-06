@@ -10,7 +10,10 @@ import {
 import { RatilOpeningScreen } from '@/components/ui/RatilOpeningScreen';
 import { DEFAULT_THEME, FONT_FAMILIES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
-import { Phase1DebugScreen } from '@/ui/screens/Phase1DebugScreen';
+
+const DevPhase1DebugScreen = __DEV__
+  ? (require('@/ui/screens/Phase1DebugScreen') as typeof import('@/ui/screens/Phase1DebugScreen')).Phase1DebugScreen
+  : null;
 
 export default function App() {
   return (
@@ -55,10 +58,10 @@ function ReaderApp() {
     return () => clearTimeout(timer);
   }, [splashDone]);
 
-  if (showDiagnostics) {
+  if (__DEV__ && showDiagnostics && DevPhase1DebugScreen) {
     return (
       <View style={[styles.root, { backgroundColor: DEFAULT_THEME.background }]}>
-        <Phase1DebugScreen />
+        <DevPhase1DebugScreen />
         <Pressable
           onPress={() => setShowDiagnostics(false)}
           style={[
@@ -89,7 +92,7 @@ function ReaderApp() {
               </Text>
             </View>
           ) : null}
-          <MushafScreen onOpenPhase1Diagnostics={() => setShowDiagnostics(true)} />
+          <MushafScreen onOpenPhase1Diagnostics={__DEV__ ? () => setShowDiagnostics(true) : undefined} />
         </>
       ) : null}
       {!splashDone ? (

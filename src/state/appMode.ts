@@ -12,6 +12,14 @@ export const APP_MODE_ORDER: readonly AppMode[] = [
   'alternate',
 ];
 
+export function parsePersistedAppMode(raw: string | null | undefined): AppMode {
+  const trimmed = raw?.trim();
+  if (trimmed && (APP_MODE_ORDER as readonly string[]).includes(trimmed)) {
+    return trimmed as AppMode;
+  }
+  return DEFAULT_APP_MODE;
+}
+
 export interface AppModeMeta {
   id: AppMode;
   labelEn: string;

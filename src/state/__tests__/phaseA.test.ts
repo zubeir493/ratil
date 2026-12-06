@@ -4,6 +4,7 @@ import {
   APP_MODE_META,
   APP_MODE_ORDER,
   DEFAULT_APP_MODE,
+  parsePersistedAppMode,
   runModeTransition,
 } from '@/state/appMode';
 import {
@@ -16,6 +17,12 @@ describe('Phase A: AppMode state & transition guard', () => {
   it('defines all 5 modes with English & Arabic labels matching spec v2', () => {
     expect(DEFAULT_APP_MODE).toBe('recite');
     expect(APP_MODE_ORDER).toEqual(['listen', 'recite', 'test', 'reveal', 'alternate']);
+    expect(parsePersistedAppMode('listen')).toBe('listen');
+    expect(parsePersistedAppMode('  test\n')).toBe('test');
+    expect(parsePersistedAppMode('alternate')).toBe('alternate');
+    expect(parsePersistedAppMode('reveal')).toBe('reveal');
+    expect(parsePersistedAppMode('corrupt-value')).toBe('recite');
+    expect(parsePersistedAppMode(null)).toBe('recite');
     expect(APP_MODE_META.listen.labelAr).toBe('الاستماع');
     expect(APP_MODE_META.recite.labelAr).toBe('التسميع');
     expect(APP_MODE_META.test.labelAr).toBe('الاختبار');

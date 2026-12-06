@@ -123,17 +123,21 @@ export interface SaveSessionResult {
 }
 
 export interface ReaderSettingsPersisted {
-  hesitationThresholdMs: number;
-  confirmAfter: 'next-word' | 'delay';
-  minConfidence: number;
+  vibrateOnMistake: boolean;
+  pauseOnMistake: boolean;
   showStabilityHeatmap: boolean;
+  hesitationThresholdMs: number;
+  confirmAfter: 'next-word';
+  minConfidence: number;
 }
 
 const DEFAULT_READER_SETTINGS: ReaderSettingsPersisted = {
+  vibrateOnMistake: true,
+  pauseOnMistake: false,
+  showStabilityHeatmap: false,
   hesitationThresholdMs: 2500,
   confirmAfter: 'next-word',
-  minConfidence: 0.6,
-  showStabilityHeatmap: false,
+  minConfidence: 0.54,
 };
 
 const MIGRATIONS_SQL = `
@@ -376,35 +380,26 @@ export class RatilDatabase {
   }
 
   async getReaderSettings(): Promise<ReaderSettingsPersisted> {
-    const rawThreshold = await this.getSetting('hesitation_threshold_ms');
-    const rawConfirm = await this.getSetting('confirm_after');
-    const rawConfidence = await this.getSetting('min_confidence');
+    const rawVibrate = await this.getSetting('vibrate_on_mistake');
+    const rawPause = await this.getSetting('pause_on_mistake');
     const rawHeatmap = await this.getSetting('show_stability_heatmap');
 
-    const threshold = rawThreshold ? Number(rawThreshold) : DEFAULT_READER_SETTINGS.hesitationThresholdMs;
-    const minConfidence = rawConfidence ? Number(rawConfidence) : DEFAULT_READER_SETTINGS.minConfidence;
-
     return {
-      hesitationThresholdMs: Number.isFinite(threshold)
-        ? Math.max(800, Math.min(8000, threshold))
-        : DEFAULT_READER_SETTINGS.hesitationThresholdMs,
-      confirmAfter: rawConfirm === 'delay' ? 'delay' : 'next-word',
-      minConfidence: Number.isFinite(minConfidence)
-        ? Math.max(0.35, Math.min(0.95, minConfidence))
-        : DEFAULT_READER_SETTINGS.minConfidence,
+      vibrateOnMistake: rawVibrate === null ? DEFAULT_READER_SETTINGS.vibrateOnMistake : rawVibrate !== '0',
+      pauseOnMistake: rawPause === null ? DEFAULT_READER_SETTINGS.pauseOnMistake : rawPause === '1',
       showStabilityHeatmap: rawHeatmap === '1',
+      hesitationThresholdMs: DEFAULT_READER_SETTINGS.hesitationThresholdMs,
+      confirmAfter: DEFAULT_READER_SETTINGS.confirmAfter,
+      minConfidence: DEFAULT_READER_SETTINGS.minConfidence,
     };
   }
 
   async saveReaderSettings(next: Partial<ReaderSettingsPersisted>): Promise<void> {
-    if (next.hesitationThresholdMs !== undefined) {
-      await this.setSetting('hesitation_threshold_ms', String(Math.round(next.hesitationThresholdMs)));
+    if (next.vibrateOnMistake !== undefined) {
+      await this.setSetting('vibrate_on_mistake', next.vibrateOnMistake ? '1' : '0');
     }
-    if (next.confirmAfter !== undefined) {
-      await this.setSetting('confirm_after', next.confirmAfter);
-    }
-    if (next.minConfidence !== undefined) {
-      await this.setSetting('min_confidence', next.minConfidence.toFixed(2));
+    if (next.pauseOnMistake !== undefined) {
+      await this.setSetting('pause_on_mistake', next.pauseOnMistake ? '1' : '0');
     }
     if (next.showStabilityHeatmap !== undefined) {
       await this.setSetting('show_stability_heatmap', next.showStabilityHeatmap ? '1' : '0');

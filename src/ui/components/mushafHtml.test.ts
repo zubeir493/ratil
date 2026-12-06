@@ -135,6 +135,8 @@ it('glides and resizes the single highlight cursor across locked words of varyin
   runInNewContext(mushafAppearanceScript(THEMES.p3, states2), context);
   expect(cursor.style.width).toBe(`${geometry.words[secondIdx]?.width}px`);
   expect(cursor.style.left).toBe(`${geometry.words[secondIdx]?.left}px`);
+  expect(words[secondIdx]?.className).toContain('word-reveal');
+  expect(words[secondIdx]?.className).not.toContain('ayah-complete');
 });
 
 it('merges consecutive highlighted words on the same row into a single highlight bar regardless of color', () => {
@@ -296,8 +298,11 @@ it('applies KFGQPC V4 WOFF2 font, burgundy CPAL ayah marks, 90deg corners, and u
   expect(html).toContain('.night.neutral-markers [data-marker], .black.neutral-markers [data-marker] {font-palette:--ratil-night-neutral}');
   expect(html).toContain('.hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}');
   expect(html).toContain('.hl.confirmed {background:var(--errorBg);border-bottom:2px dashed var(--mistake)}');
+  expect(html).toContain('.hl.resolved {background:var(--resolvedBg)}');
   expect(html).toContain('ratilMistakeNudge 220ms ease-out 1');
-  expect(html).toContain('ratilAyahComplete 260ms ease-out 1');
+  expect(html).toContain('ratilWordReveal 220ms cubic-bezier(0.22,1,0.36,1) 1');
+  expect(html).not.toContain('ratilAyahComplete');
+  expect(html).not.toContain('ayah-complete');
 
   const neutralScript = mushafAppearanceScript(
     THEMES.ivory,

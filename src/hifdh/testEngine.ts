@@ -647,27 +647,59 @@ export function createInitialPromptAttempts(
 export function applyLockedWordToAttempt(
   prompt: TestPromptItem,
   attempt: PromptAttemptResult,
-  locked: WordRef
+  locked: WordRef,
+  options?: { strictBefore?: boolean; contiguousOnly?: boolean }
 ): PromptAttemptResult {
   if (locked.surah !== prompt.continuationRange.surah) {
     return attempt;
   }
 
-  let changed = false;
-  const nextRevealed: Record<string, true> = { ...attempt.revealedWordIds };
+  const strictBefore = options?.strictBefore === true;
+  const contiguousOnly = options?.contiguousOnly === true || strictBefore;
+  const flatTokens: QuizWordToken[] = [];
   for (const ayahBlock of prompt.continuationAyahs) {
     for (const tok of ayahBlock.tokens) {
-      const beforeOrAtLock =
-        tok.ayah < locked.ayah ||
-        (tok.ayah === locked.ayah && tok.word <= locked.word);
-      if (beforeOrAtLock && !nextRevealed[tok.id]) {
-        nextRevealed[tok.id] = true;
-        changed = true;
-      }
+      flatTokens.push(tok);
     }
   }
 
+  const findTokIndex = (ref: WordRef): number =>
+    flatTokens.findIndex(
+      (tok) =>
+        tok.ayah === ref.ayah &&
+        ref.word >= tok.word &&
+        ref.word <= (tok.wordEnd ?? tok.word)
+    );
+
+  const lockedIdx = findTokIndex(locked);
   const prevFar = attempt.farthestLockedWord;
+  const prevIdx = prevFar ? findTokIndex(prevFar) : -1;
+
+  if (contiguousOnly) {
+    if (lockedIdx === -1) {
+      return attempt;
+    }
+    const isContiguous =
+      prevIdx === -1 ? lockedIdx <= 3 : lockedIdx <= prevIdx || lockedIdx - prevIdx <= 2;
+    if (!isContiguous) {
+      return attempt;
+    }
+  }
+
+  let changed = false;
+  const nextRevealed: Record<string, true> = { ...attempt.revealedWordIds };
+  for (let idx = 0; idx < flatTokens.length; idx++) {
+    const tok = flatTokens[idx]!;
+    const shouldReveal = strictBefore
+      ? idx < lockedIdx
+      : tok.ayah < locked.ayah ||
+        (tok.ayah === locked.ayah && tok.word <= locked.word);
+    if (shouldReveal && !nextRevealed[tok.id]) {
+      nextRevealed[tok.id] = true;
+      changed = true;
+    }
+  }
+
   const isFarther =
     !prevFar ||
     locked.ayah > prevFar.ayah ||
@@ -678,11 +710,9 @@ export function applyLockedWordToAttempt(
   }
 
   let completedCount = 0;
-  for (const ayahBlock of prompt.continuationAyahs) {
-    for (const tok of ayahBlock.tokens) {
-      if (nextRevealed[tok.id]) {
-        completedCount += 1;
-      }
+  for (const tok of flatTokens) {
+    if (nextRevealed[tok.id]) {
+      completedCount += 1;
     }
   }
 

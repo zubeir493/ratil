@@ -436,9 +436,7 @@ export function ModeActionBar({
           ? altProgressFraction
           : activeMode === 'recite' && listening && reciteSubMode === 'takrar'
             ? takrarProgress
-            : activeMode === 'recite' && listening && reciteSubMode === 'memorize'
-              ? targetProgress.fraction
-              : null;
+            : null;
 
   const listenActive =
     activeMode === 'listen' && (listenStatus === 'playing' || listenStatus === 'echo_pause');
@@ -486,7 +484,7 @@ export function ModeActionBar({
     !trayOpen &&
     activeMode === 'recite' &&
     listening &&
-    (reciteSubMode === 'takrar' || reciteSubMode === 'memorize' || liveStatus !== null);
+    (reciteSubMode === 'takrar' || liveStatus !== null);
 
   const circleShadow = Platform.select({
     ios: {
@@ -591,13 +589,13 @@ export function ModeActionBar({
               >
                 {liveStatus
                   ? liveStatus
-                  : reciteSubMode === 'takrar'
-                    ? `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`
-                    : `Memorize · ${activeTarget.description}`}
+                  : `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`}
               </Text>
-              <Text style={[styles.liveStripCount, { color: t.textMuted }]}>
-                {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
-              </Text>
+              {reciteSubMode === 'takrar' && (
+                <Text style={[styles.liveStripCount, { color: t.textMuted }]}>
+                  {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
+                </Text>
+              )}
             </View>
           )}
 

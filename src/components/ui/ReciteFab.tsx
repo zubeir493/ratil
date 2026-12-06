@@ -172,12 +172,13 @@ export function ReciteFab({
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={accessibilityHint}
-          accessibilityState={{ busy, disabled: disabled || busy }}
-          disabled={disabled || busy}
+          accessibilityState={{ busy, disabled }}
+          disabled={disabled}
           delayLongPress={delayLongPress}
           onPressIn={onPressIn}
           onPressOut={onPressOut}
           onPress={() => {
+            if (disabled || busy) return;
             triggerPressHaptic();
             onPress();
           }}

@@ -29,6 +29,15 @@ import {
 } from '@/hifdh/autoRevealController';
 import { clampFrontierForGate, clampMicProgressForGate } from '@/hifdh/errorGate';
 
+const EMPTY_MIC_PROGRESS: Record<number, number> = {};
+
+function compareFrontiers(a: RecallFrontier | null, b: RecallFrontier | null): RecallFrontier | null {
+  if (!a) return b;
+  if (!b) return a;
+  if (a.page !== b.page) return a.page > b.page ? a : b;
+  return a.wordCount >= b.wordCount ? a : b;
+}
+
 export interface UseAutoRevealOptions {
   activePage: number;
   activePageData: MushafPageData;
@@ -38,6 +47,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
   const [blindMode, setBlindMode] = useState(false);
   const [micProgress, setMicProgress] = useState<Record<number, number>>({});
   const [recallFrontier, setRecallFrontier] = useState<RecallFrontier | null>(null);
+  const [floorFrontier, setFloorFrontier] = useState<RecallFrontier | null>(null);
   const [manuallyRevealedWords, setManuallyRevealedWords] = useState<Record<string, true>>({});
   const [autoReveal, setAutoReveal] = useState<AutoRevealState>(() =>
     createInitialAutoRevealState(getMushafPage(1))
@@ -49,6 +59,8 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
   micProgressRef.current = micProgress;
   const recallFrontierRef = useRef(recallFrontier);
   recallFrontierRef.current = recallFrontier;
+  const floorFrontierRef = useRef(floorFrontier);
+  floorFrontierRef.current = floorFrontier;
   const peekTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const unmountedRef = useRef(false);
 
@@ -101,6 +113,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
       setManuallyRevealedWords({});
       setMicProgress({});
       setRecallFrontier(null);
+      setFloorFrontier(null);
       setAutoReveal((prev) => ({
         ...createInitialAutoRevealState(pageData, {
           unit: prev.unit,
@@ -121,6 +134,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
     setManuallyRevealedWords({});
     setMicProgress({});
     setRecallFrontier(null);
+    setFloorFrontier(null);
     setAutoReveal((prev) => ({
       ...hideEntirePage(prev),
       active: false,
@@ -229,28 +243,56 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
   }, []);
 
   const toggleBlindMode = useCallback(
-    (isMicActive: boolean) => {
+    (isMicActive: boolean, anchorFrontier?: RecallFrontier | null) => {
       clearPeekTimers();
       const nextBlind = !blindMode;
       setBlindMode(nextBlind);
       setAutoReveal((prev) => ({ ...hideEntirePage(prev), active: false, playing: false }));
       setManuallyRevealedWords({});
-      if (!nextBlind || !isMicActive) {
-        setMicProgress({});
-        setRecallFrontier(null);
+      if (!nextBlind) {
+        setFloorFrontier(null);
+        if (!isMicActive) {
+          setMicProgress({});
+          setRecallFrontier(null);
+        }
+        return;
+      }
+      const nextFloor = anchorFrontier ?? null;
+      setFloorFrontier(nextFloor);
+      if (isMicActive) {
+        setRecallFrontier((prev) => compareFrontiers(prev, nextFloor));
+        if (nextFloor) {
+          setMicProgress((prev) =>
+            (prev[nextFloor.page] ?? 0) >= nextFloor.wordCount
+              ? prev
+              : { ...prev, [nextFloor.page]: nextFloor.wordCount }
+          );
+        }
+      } else {
+        setMicProgress(nextFloor ? { [nextFloor.page]: nextFloor.wordCount } : {});
+        setRecallFrontier(nextFloor);
       }
     },
     [blindMode, clearPeekTimers]
   );
 
+  const updateBlindFloor = useCallback((anchorFrontier: RecallFrontier | null) => {
+    setFloorFrontier(anchorFrontier);
+    setManuallyRevealedWords({});
+    setMicProgress(anchorFrontier ? { [anchorFrontier.page]: anchorFrontier.wordCount } : {});
+    setRecallFrontier(anchorFrontier);
+  }, []);
+
   const applyBlindModeOverride = useCallback(
-    (enabled: boolean) => {
+    (enabled: boolean, floor?: RecallFrontier | null) => {
       clearPeekTimers();
       setBlindMode(enabled);
       setAutoReveal((prev) => ({ ...hideEntirePage(prev), active: false, playing: false }));
       setManuallyRevealedWords({});
-      setMicProgress({});
-      setRecallFrontier(null);
+      const nextFloor = enabled ? (floor ?? null) : null;
+      setFloorFrontier(nextFloor);
+      setMicProgress(nextFloor ? { [nextFloor.page]: nextFloor.wordCount } : {});
+      setRecallFrontier(nextFloor);
     },
     [clearPeekTimers]
   );
@@ -287,17 +329,27 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
     setManuallyRevealedWords((prev) => (prev[wordId] ? prev : { ...prev, [wordId]: true }));
   }, []);
 
-  const resetProgressForSessionStart = useCallback(() => {
-    clearPeekTimers();
-    setMicProgress({});
-    setRecallFrontier(null);
-    setManuallyRevealedWords({});
-    setAutoReveal((prev) => ({
-      ...prev,
-      peekingWordIds: {},
-      revealedWordCount: prev.active ? 0 : prev.revealedWordCount,
-    }));
-  }, [clearPeekTimers]);
+  const resetProgressForSessionStart = useCallback(
+    (initialFloor?: RecallFrontier | null) => {
+      clearPeekTimers();
+      const effectiveFloor =
+        initialFloor !== undefined ? initialFloor : floorFrontierRef.current;
+      if (initialFloor !== undefined) {
+        setFloorFrontier(effectiveFloor);
+      }
+      setMicProgress(
+        effectiveFloor ? { [effectiveFloor.page]: effectiveFloor.wordCount } : {}
+      );
+      setRecallFrontier(effectiveFloor ?? null);
+      setManuallyRevealedWords({});
+      setAutoReveal((prev) => ({
+        ...prev,
+        peekingWordIds: {},
+        revealedWordCount: prev.active ? 0 : prev.revealedWordCount,
+      }));
+    },
+    [clearPeekTimers]
+  );
 
   const advanceMicReveal = useCallback((page: number, count: number) => {
     if (count <= 0) return;
@@ -317,12 +369,22 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
       const bound = pageData.ayahWordBounds.find((b) => b.ayahKey === ayahKey);
       if (!bound) return;
 
-      const currentMic = getEffectiveMicRevealedCount({
+      const baseMic = getEffectiveMicRevealedCount({
         page: pageData.page,
         pageTotalWords: pageData.recitableTokens.length,
         frontier: recallFrontierRef.current,
         micProgress: micProgressRef.current,
       });
+      const floorMic =
+        blindMode && floorFrontierRef.current
+          ? getEffectiveMicRevealedCount({
+              page: pageData.page,
+              pageTotalWords: pageData.recitableTokens.length,
+              frontier: floorFrontierRef.current,
+              micProgress: EMPTY_MIC_PROGRESS,
+            })
+          : 0;
+      const currentMic = Math.max(baseMic, floorMic);
       const ayahTokens = pageData.recitableTokens.slice(bound.startWordIdx, bound.endWordIdx + 1);
       const fullyVisible = ayahTokens.every((word) =>
         isWordVisibleInMask({
@@ -354,12 +416,21 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
 
   const onPageCommitted = useCallback((targetData: MushafPageData) => {
     clearPeekTimers();
-    const frontierCount = getEffectiveMicRevealedCount({
+    const baseCount = getEffectiveMicRevealedCount({
       page: targetData.page,
       pageTotalWords: targetData.recitableTokens.length,
       frontier: recallFrontierRef.current,
       micProgress: micProgressRef.current,
     });
+    const floorCount = floorFrontierRef.current
+      ? getEffectiveMicRevealedCount({
+          page: targetData.page,
+          pageTotalWords: targetData.recitableTokens.length,
+          frontier: floorFrontierRef.current,
+          micProgress: EMPTY_MIC_PROGRESS,
+        })
+      : 0;
+    const frontierCount = Math.max(baseCount, floorCount);
     setAutoReveal((previous) => ({
       ...createInitialAutoRevealState(targetData, {
         unit: previous.unit,
@@ -372,14 +443,23 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
   }, [clearPeekTimers]);
 
   const getEffectiveRevealedCount = useCallback(
-    (page: number, pageTotalWords: number) =>
-      getEffectiveMicRevealedCount({
+    (page: number, pageTotalWords: number) => {
+      const base = getEffectiveMicRevealedCount({
         page,
         pageTotalWords,
         frontier: recallFrontier,
         micProgress,
-      }),
-    [micProgress, recallFrontier]
+      });
+      if (!blindMode || !floorFrontier) return base;
+      const floorCount = getEffectiveMicRevealedCount({
+        page,
+        pageTotalWords,
+        frontier: floorFrontier,
+        micProgress: EMPTY_MIC_PROGRESS,
+      });
+      return Math.max(base, floorCount);
+    },
+    [blindMode, floorFrontier, micProgress, recallFrontier]
   );
 
   const getWarmRevealMap = useCallback(
@@ -446,6 +526,7 @@ export function useAutoReveal({ activePage, activePageData }: UseAutoRevealOptio
     setRevealIntervalMs,
     cycleRevealPace,
     toggleBlindMode,
+    updateBlindFloor,
     applyBlindModeOverride,
     peekWord,
     revealManualWord,

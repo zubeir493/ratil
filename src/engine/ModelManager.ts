@@ -93,6 +93,7 @@ export interface ModelFileSystem {
   writeText(uri: string, content: string): Promise<void>;
   deleteIfExists(uri: string): void;
   moveOverwrite(fromUri: string, toUri: string): Promise<void>;
+  copyFile(fromUri: string, toUri: string): Promise<void>;
   sha256File(uri: string): Promise<string>;
   createDownloadTask(
     url: string,
@@ -169,6 +170,14 @@ export function createExpoModelFileSystem(): ModelFileSystem {
       }
       const src = new File(fromUri);
       await src.move(dest);
+    },
+    async copyFile(fromUri: string, toUri: string): Promise<void> {
+      const dest = new File(toUri);
+      if (dest.exists) {
+        dest.delete();
+      }
+      const src = new File(fromUri);
+      await src.copy(dest);
     },
     async sha256File(uri: string): Promise<string> {
       const digest = await new File(uri).digest('SHA-256');
@@ -269,6 +278,7 @@ export class ModelManager {
     ModelTierId,
     { task: DownloadTaskHandle; paused: boolean }
   >();
+  private bundledLiteEnsurePromise: Promise<EnsuredModelResult> | null = null;
 
   constructor(options?: { fs?: ModelFileSystem; assetBase?: string }) {
     this.fs = options?.fs ?? createExpoModelFileSystem();
@@ -460,6 +470,155 @@ export class ModelManager {
     this.fs.deleteIfExists(partUri);
     this.fs.deleteIfExists(resumeUri);
     this.fs.deleteIfExists(verifiedUri);
+  }
+
+  async ensureBundledLiteModel(options?: {
+    onProgress?: (progress: ModelDownloadProgress) => void;
+    forceVerify?: boolean;
+    resolveBundledAssetUri?: () => Promise<string>;
+  }): Promise<EnsuredModelResult> {
+    if (this.bundledLiteEnsurePromise) {
+      return this.bundledLiteEnsurePromise;
+    }
+    const run = this.ensureBundledLiteModelInternal(options).finally(() => {
+      this.bundledLiteEnsurePromise = null;
+    });
+    this.bundledLiteEnsurePromise = run;
+    return run;
+  }
+
+  private async ensureBundledLiteModelInternal(options?: {
+    onProgress?: (progress: ModelDownloadProgress) => void;
+    forceVerify?: boolean;
+    resolveBundledAssetUri?: () => Promise<string>;
+  }): Promise<EnsuredModelResult> {
+    const tier: ModelTierId = 'lite';
+    const descriptor = this.descriptors[tier];
+    const { dirUri, modelUri, partUri, resumeUri, verifiedUri } = this.getPaths(tier);
+    this.fs.ensureDirectory(dirUri);
+
+    const existingState = await this.getModelState(tier);
+    if (existingState.status === 'verified' && !options?.forceVerify) {
+      options?.onProgress?.({
+        tier,
+        bytesWritten: descriptor.bytes,
+        totalBytes: descriptor.bytes,
+        fraction: 1,
+        phase: 'ready',
+      });
+      return {
+        tier,
+        descriptor,
+        localUri: modelUri,
+        localPath: stripFileScheme(modelUri),
+        sha256: descriptor.sha256,
+        bytes: descriptor.bytes,
+        fromCache: true,
+      };
+    }
+
+    if (
+      existingState.status === 'unverified' ||
+      (existingState.status === 'verified' && options?.forceVerify)
+    ) {
+      options?.onProgress?.({
+        tier,
+        bytesWritten: descriptor.bytes,
+        totalBytes: descriptor.bytes,
+        fraction: 1,
+        phase: 'verifying',
+      });
+      const check = await this.verifyModel(tier);
+      if (check.valid && check.sha256) {
+        options?.onProgress?.({
+          tier,
+          bytesWritten: descriptor.bytes,
+          totalBytes: descriptor.bytes,
+          fraction: 1,
+          phase: 'ready',
+        });
+        return {
+          tier,
+          descriptor,
+          localUri: modelUri,
+          localPath: stripFileScheme(modelUri),
+          sha256: check.sha256,
+          bytes: descriptor.bytes,
+          fromCache: true,
+        };
+      }
+    }
+
+    this.fs.deleteIfExists(modelUri);
+    this.fs.deleteIfExists(partUri);
+    this.fs.deleteIfExists(resumeUri);
+    this.fs.deleteIfExists(verifiedUri);
+
+    options?.onProgress?.({
+      tier,
+      bytesWritten: 0,
+      totalBytes: descriptor.bytes,
+      fraction: 0.25,
+      phase: 'downloading',
+    });
+
+    const resolveUri =
+      options?.resolveBundledAssetUri ??
+      (await import('./bundledLiteModelAsset')).resolveBundledLiteModelUri;
+    const bundledUri = await resolveUri();
+    await this.fs.copyFile(bundledUri, partUri);
+
+    options?.onProgress?.({
+      tier,
+      bytesWritten: descriptor.bytes,
+      totalBytes: descriptor.bytes,
+      fraction: 0.85,
+      phase: 'verifying',
+    });
+
+    const actualBytes = this.fs.sizeOf(partUri);
+    if (actualBytes !== descriptor.bytes) {
+      this.fs.deleteIfExists(partUri);
+      throw new ModelIntegrityError(
+        `Bundled size mismatch for ${descriptor.id}@${descriptor.version}: got ${actualBytes} bytes, expected ${descriptor.bytes} bytes`
+      );
+    }
+
+    const actualSha256 = (await this.fs.sha256File(partUri)).toLowerCase();
+    if (actualSha256 !== descriptor.sha256) {
+      this.fs.deleteIfExists(partUri);
+      throw new ModelIntegrityError(
+        `Bundled SHA-256 mismatch for ${descriptor.id}@${descriptor.version}: got ${actualSha256}, expected ${descriptor.sha256}`
+      );
+    }
+
+    await this.fs.moveOverwrite(partUri, modelUri);
+    await this.fs.writeText(
+      verifiedUri,
+      JSON.stringify({
+        sha256: actualSha256,
+        bytes: descriptor.bytes,
+        verifiedAt: new Date().toISOString(),
+      } satisfies VerifiedMarker)
+    );
+
+    options?.onProgress?.({
+      tier,
+      bytesWritten: descriptor.bytes,
+      totalBytes: descriptor.bytes,
+      fraction: 1,
+      phase: 'ready',
+    });
+
+    return {
+      tier,
+      descriptor,
+      localUri: modelUri,
+      localPath: stripFileScheme(modelUri),
+      sha256: actualSha256,
+      bytes: descriptor.bytes,
+      fromCache: false,
+    };
   }
 
   async ensureModel(

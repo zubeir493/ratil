@@ -14,10 +14,25 @@ import {
 } from '@/data/mushafRepository';
 import { preloadMushafFontsAround } from '@/data/QcfFontManager';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
-import { createInitialAutoRevealState } from '@/hifdh/autoRevealController';
+import {
+  computePageStartFrontier,
+  createInitialAutoRevealState,
+  resolvePassageStartWordIndex,
+} from '@/hifdh/autoRevealController';
+import {
+  resolveReciteTarget,
+  type AyahRangeSelection,
+  type ReciteTargetScope,
+} from '@/hifdh/reciteTarget';
 import { reflowContinuousQuestionPageForWidth } from '@/hifdh/testEngine';
 import { TEST_MUSHAF_FONT_SCALE } from '@/ui/components/mushafGeometry';
-import { APP_MODE_META, DEFAULT_APP_MODE, runModeTransition, type AppMode } from '@/state/appMode';
+import {
+  APP_MODE_META,
+  parsePersistedAppMode,
+  runModeTransition,
+  type AppMode,
+  type ReciteSubMode,
+} from '@/state/appMode';
 import { useAlternateSession } from '@/state/useAlternateSession';
 import { useAutoReveal } from '@/state/useAutoReveal';
 import { useQariPlayer } from '@/state/useQariPlayer';
@@ -50,9 +65,10 @@ const NOOP_PAINT = (_ready: boolean) => {};
 const NOOP_AYAH_PRESS = () => {};
 const MODE_HINT_FILE = 'ratil-mode-hint-seen.txt';
 const BURGUNDY_MARKS_FILE = 'mushaf-burgundy-marks.txt';
+const LAST_APP_MODE_FILE = 'ratil-last-app-mode.txt';
 
 export interface MushafScreenProps {
-  onOpenPhase1Diagnostics: () => void;
+  onOpenPhase1Diagnostics?: () => void;
 }
 
 function readDocText(filename: string): string | null {
@@ -75,7 +91,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   );
   const [showModeHint, setShowModeHint] = useState<boolean>(() => readDocText(MODE_HINT_FILE) !== '1');
 
-  const [activeMode, setActiveMode] = useState<AppMode>(DEFAULT_APP_MODE);
+  const [activeMode, setActiveMode] = useState<AppMode>(() =>
+    parsePersistedAppMode(readDocText(LAST_APP_MODE_FILE))
+  );
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [placeholderNotice, setPlaceholderNotice] = useState<string | null>(null);
   const [activePage, setActivePage] = useState(1);
@@ -173,6 +191,15 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     getEffectiveRevealedCount, getWarmRevealMap, isAnyWordHiddenInMask, toggleAyahMask,
   } = reveal;
 
+  const initialRevealAppliedRef = useRef(false);
+  useEffect(() => {
+    if (initialRevealAppliedRef.current) return;
+    initialRevealAppliedRef.current = true;
+    if (activeMode === 'reveal') {
+      enterRevealMode(activePageData);
+    }
+  }, [activeMode, activePageData, enterRevealMode]);
+
   const commitPage = useCallback((page: number) => {
     activePageRef.current = page;
     setActivePage(page);
@@ -230,6 +257,15 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     const transition = runModeTransition(activeMode, nextMode, stopAllActiveSessions);
     if (!transition.changed) return;
     setActiveMode(nextMode);
+    try {
+      const file = new File(Paths.document, LAST_APP_MODE_FILE);
+      if (!file.exists) {
+        file.create({ intermediates: true, overwrite: true });
+      }
+      file.write(nextMode);
+    } catch {
+      // Ignore persistence failure
+    }
     if (nextMode === 'reveal') enterRevealMode(activePageData);
   }, [activeMode, activePageData, enterRevealMode, stopAllActiveSessions]);
 
@@ -264,6 +300,50 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const handlePressAyahMarker = useCallback(
     (surah: number, ayah: number) => toggleAyahMask(surah, ayah, activePageData),
     [activePageData, toggleAyahMask]
+  );
+
+  const handleToggleBlindMode = useCallback(() => {
+    const micActive = recitation.isListening || alternate.isSessionActive;
+    if (reveal.blindMode) {
+      reveal.toggleBlindMode(micActive);
+      return;
+    }
+    const anchorFrontier = recitation.lockedWord
+      ? recitation.syncBlindRevealAnchor(recitation.lockedWord)
+      : activeMode === 'alternate'
+        ? computePageStartFrontier(
+            alternate.altTarget.startPage,
+            resolvePassageStartWordIndex(
+              alternate.altTarget.startPage,
+              alternate.altTarget.primaryPassage
+            )
+          )
+        : recitation.getTargetStartFrontier();
+    reveal.toggleBlindMode(micActive, anchorFrontier);
+  }, [activeMode, alternate.altTarget, alternate.isSessionActive, recitation, reveal]);
+
+  const syncIdleTargetFloor = useCallback(
+    (next: {
+      subMode?: ReciteSubMode;
+      scope?: ReciteTargetScope;
+      ayahRange?: AyahRangeSelection;
+      surahId?: number;
+    }) => {
+      if (!reveal.blindMode || recitation.isListening || recitation.lockedWord) return;
+      const mode = next.subMode ?? recitation.reciteSubMode;
+      if (mode === 'free') {
+        reveal.updateBlindFloor(computePageStartFrontier(activePage, 0));
+        return;
+      }
+      const resolved = resolveReciteTarget({
+        scope: next.scope ?? recitation.targetScope,
+        pageData: activePageData,
+        ayahRange: next.ayahRange ?? recitation.ayahRange,
+        surahId: next.surahId ?? recitation.targetSurahId,
+      });
+      reveal.updateBlindFloor(recitation.getTargetStartFrontier(resolved));
+    },
+    [activePage, activePageData, recitation, reveal]
   );
 
   const closePanel = useCallback(() => setPanel(null), []);
@@ -398,7 +478,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         burgundyAyahMarks,
         onToggleBurgundyAyahMarks: toggleBurgundyAyahMarks,
         onSelectTheme: selectPalette,
-        onOpenPhase1Diagnostics,
+        onOpenPhase1Diagnostics: __DEV__ ? onOpenPhase1Diagnostics : undefined,
       }),
     [burgundyAyahMarks, onOpenPhase1Diagnostics, recitation, selectPalette, theme, themeId, toggleBurgundyAyahMarks]
   );
@@ -431,11 +511,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
               requestPage(pageError);
             },
           }
-        : recitation.isPreparingModel && recitation.downloadProgress
+        : recitation.isPreparingModel
           ? {
-              text: recitation.downloadProgress.phase === 'downloading'
-                ? `Downloading recitation model · ${Math.round(recitation.downloadProgress.fraction * 100)}%`
-                : 'Preparing recitation model…',
+              text: 'Preparing speech engine…',
               accent: false,
               icon: false,
             }
@@ -683,13 +761,23 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onDismissModeHint={dismissModeHint} onOpenModePicker={() => setModePickerOpen(true)}
         onSelectMode={handleSelectMode} onStartRecite={() => void recitation.startListening()}
         onStopRecite={() => void recitation.stopListening()}
-        onToggleBlindMode={() =>
-          reveal.toggleBlindMode(recitation.isListening || alternate.isSessionActive)
-        }
-        onChangeReciteSubMode={recitation.setReciteSubMode}
-        onChangeTargetScope={recitation.setTargetScope}
-        onChangeAyahRange={recitation.setAyahRange}
-        onChangeTargetSurah={recitation.setTargetSurahId}
+        onToggleBlindMode={handleToggleBlindMode}
+        onChangeReciteSubMode={(subMode) => {
+          recitation.setReciteSubMode(subMode);
+          syncIdleTargetFloor({ subMode });
+        }}
+        onChangeTargetScope={(scope) => {
+          recitation.setTargetScope(scope);
+          syncIdleTargetFloor({ scope });
+        }}
+        onChangeAyahRange={(range) => {
+          recitation.setAyahRange(range);
+          syncIdleTargetFloor({ ayahRange: range });
+        }}
+        onChangeTargetSurah={(surahId) => {
+          recitation.setTargetSurahId(surahId);
+          syncIdleTargetFloor({ surahId });
+        }}
         onChangeTakrarGoal={recitation.setTakrarGoal}
         onToggleRevealPlay={reveal.toggleRevealPlay} onStepPrevAyah={reveal.stepPrevAyah}
         onStepNextAyah={reveal.stepNextAyah} onHideAllPage={reveal.hideAllPage}
@@ -718,7 +806,12 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           void stopListening();
           handleSelectMode('recite');
           if (opts.mode) recitation.setReciteSubMode(opts.mode);
-          if (opts.blindMode !== undefined) reveal.applyBlindModeOverride(opts.blindMode);
+          if (opts.blindMode !== undefined) {
+            reveal.applyBlindModeOverride(
+              opts.blindMode,
+              opts.blindMode ? computePageStartFrontier(opts.page, 0) : null
+            );
+          }
           requestPage(opts.page);
         }}
       />

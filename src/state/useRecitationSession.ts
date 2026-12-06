@@ -1,23 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { setAudioModeAsync } from 'expo-audio';
-import { File, Paths } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type {
   CheckerEvent,
   EngineEvent,
   PositionEvent,
-  TilawaModelInfo,
   WordRef,
 } from '@tilawa/core';
 import {
   getRatilDatabase,
-  type PageHeatmapOverlay,
   type RatilDatabase,
   type SaveSessionResult,
 } from '@/data/db';
 import {
-  TOTAL_MUSHAF_PAGES,
   getMushafPage,
   getPageAyahRanges,
   getPageForAyah,
@@ -30,19 +26,16 @@ import {
 } from '@/data/mushafRepository';
 import { AudioCaptureService } from '@/engine/AudioCaptureService';
 import {
-  ModelManager,
-  getRecommendedModelTier,
-  type LocalModelState,
-  type ModelDownloadProgress,
-  type ModelTierId,
-} from '@/engine/ModelManager';
-import {
   AudioCoalescingPump,
   LIVE_CONFIRM_POLICY,
-  OnnxRuntimeNativeAdapter,
   getCheckerHighlightWords,
   type RecitationSessionHandle,
 } from '@/engine/RecitationEngineAdapter';
+import {
+  computePageStartFrontier,
+  resolvePassageStartWordIndex,
+  type RecallFrontier,
+} from '@/hifdh/autoRevealController';
 import {
   activateErrorGate,
   compareWordRef,
@@ -50,20 +43,7 @@ import {
   tapErrorGateWord,
   type RecitationErrorGate,
 } from '@/hifdh/errorGate';
-import {
-  evaluateCheckerEventForUi,
-  shouldAcceptPositionLock,
-} from '@/state/recitationErrorPolicy';
 import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
-import {
-  DEFAULT_HESITATION_THRESHOLD_MS,
-  createSessionReducerState,
-  finalizeCurrentTakrarPass,
-  reduceSessionEvent,
-  type PassageRange,
-  type SessionReducerState,
-  type TakrarTarget,
-} from '@/hifdh/sessionReducer';
 import {
   computeTargetProgress,
   defaultAyahRangeForPage,
@@ -76,7 +56,29 @@ import {
   type ReciteTargetScope,
   type ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
+import {
+  DEFAULT_HESITATION_THRESHOLD_MS,
+  createSessionReducerState,
+  finalizeCurrentTakrarPass,
+  reduceSessionEvent,
+  type PassageRange,
+  type SessionReducerState,
+  type TakrarTarget,
+} from '@/hifdh/sessionReducer';
 import type { ReciteSubMode } from '@/state/appMode';
+import {
+  SUSPECTED_SILENCE_FALLBACK_MS,
+  clampBlindRevealProgress,
+  computeContiguousBlindRevealUpdate,
+  createBlindRevealAnchorState,
+  evaluateCheckerEventForUi,
+  flushRecitationSessionOnStop,
+  shouldAcceptPositionLock,
+  shouldPromoteSuspectedEventOnSilence,
+  type BlindRevealProgressState,
+} from '@/state/recitationErrorPolicy';
+import { useHeatmapOverlay } from '@/state/useHeatmapOverlay';
+import { useModelBootstrap } from '@/state/useModelBootstrap';
 import { triggerRatilHaptic } from '@/theme/motion';
 import type { SettingsContentProps } from '@/ui/components/SettingsSheet';
 import type { WordErrorTone } from '@/ui/components/WordToken';
@@ -103,29 +105,6 @@ function buildBlockedWordIdMap(
     }
   }
   return map;
-}
-
-function mergeOverlayBucket<T>(
-  activePage: number,
-  destination: number | null,
-  liveByPage: Record<number, Record<string, T>>,
-  heatmapOverlays: Record<number, PageHeatmapOverlay>,
-  includeHeatmap: boolean,
-  pickPersisted: (overlay: PageHeatmapOverlay) => Record<string, T>
-): Record<number, Record<string, T>> {
-  const out: Record<number, Record<string, T>> = {};
-  const pages = new Set<number>([activePage, activePage - 1, activePage + 1]);
-  if (destination !== null) pages.add(destination);
-  for (const key of Object.keys(liveByPage)) pages.add(Number(key));
-  for (const p of pages) {
-    if (p < 1 || p > TOTAL_MUSHAF_PAGES) continue;
-    const overlay = includeHeatmap ? heatmapOverlays[p] : undefined;
-    const persisted = overlay ? pickPersisted(overlay) : undefined;
-    const live = liveByPage[p];
-    if (!persisted && !live) continue;
-    out[p] = persisted && live ? { ...persisted, ...live } : live ?? persisted!;
-  }
-  return out;
 }
 
 function pageFromCoordKey(key: string): number {
@@ -160,41 +139,22 @@ export interface ScopedTurnRecitationOptions {
   onTurnEngineError?: (message: string) => void;
 }
 
-const MODEL_TIER_FILE = 'ratil-model-tier.txt';
-
-function readPersistedModelTier(): ModelTierId {
-  try {
-    const raw = new File(Paths.document, MODEL_TIER_FILE).textSync().trim();
-    if (raw === 'lite' || raw === 'full') return raw;
-  } catch {
-    // Ignore when document storage is unavailable or mocked in tests
-  }
-  return getRecommendedModelTier();
-}
-
-function writePersistedModelTier(tier: ModelTierId): void {
-  try {
-    const file = new File(Paths.document, MODEL_TIER_FILE);
-    if (!file.exists) {
-      file.create({ intermediates: true, overwrite: true });
-    }
-    void file.write(tier);
-  } catch {
-    // Ignore persistence error
-  }
-}
-
 export interface UseRecitationSessionOptions {
   activePage: number;
   activePageRef: React.MutableRefObject<number>;
   activePageData: MushafPageData;
   requestPage: (page: number) => void;
   clearNavigationLocks: () => void;
-  onOpenSettings: () => void;
-  onResetRevealForSessionStart: () => void;
+  onOpenSettings?: () => void;
+  onResetRevealForSessionStart: (initialFloor?: RecallFrontier | null) => void;
   onAdvanceRevealProgress: (page: number, count: number) => void;
   onClampRevealProgress: (page: number, count: number) => void;
   onManualRevealWord: (wordId: string) => void;
+}
+
+interface HandleEventOptions {
+  fromStopFlush?: boolean;
+  fromSilenceFallback?: boolean;
 }
 
 export function useRecitationSession({
@@ -203,7 +163,6 @@ export function useRecitationSession({
   activePageData,
   requestPage,
   clearNavigationLocks,
-  onOpenSettings,
   onResetRevealForSessionStart,
   onAdvanceRevealProgress,
   onClampRevealProgress,
@@ -221,31 +180,14 @@ export function useRecitationSession({
   const [takrarCount, setTakrarCount] = useState(0);
   const [takrarStumbleCount, setTakrarStumbleCount] = useState(0);
 
-  const [showStabilityHeatmap, setShowStabilityHeatmap] = useState(false);
-  const [hesitationThresholdMs, setHesitationThresholdMs] = useState(
-    DEFAULT_HESITATION_THRESHOLD_MS
-  );
-  const [confirmAfter, setConfirmAfter] = useState<'next-word' | 'delay'>('next-word');
-  const [minConfidence, setMinConfidence] = useState(0.6);
+  const [vibrateOnMistake, setVibrateOnMistake] = useState(true);
+  const [pauseOnMistake, setPauseOnMistake] = useState(false);
 
-  const [heatmapOverlays, setHeatmapOverlays] = useState<
-    Record<number, PageHeatmapOverlay>
-  >({});
-  const [heatmapRevision, setHeatmapRevision] = useState(0);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const [activeToastSlip, setActiveToastSlip] = useState<MutashabihatSlip | null>(null);
   const [modalMutashabihatSlip, setModalMutashabihatSlip] =
     useState<MutashabihatSlip | null>(null);
   const [activeToastMistake, setActiveToastMistake] = useState<CheckerEvent | null>(null);
-
-  const recommendedTier = useMemo(() => getRecommendedModelTier(), []);
-  const [selectedTier, setSelectedTier] = useState<ModelTierId>(() => readPersistedModelTier());
-  const [modelState, setModelState] = useState<LocalModelState | null>(null);
-  const [downloadProgress, setDownloadProgress] =
-    useState<ModelDownloadProgress | null>(null);
-  const [isPreparingModel, setIsPreparingModel] = useState(false);
-  const [engineInfo, setEngineInfo] = useState<TilawaModelInfo | null>(null);
-  const [engineError, setEngineError] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
   const [startingMic, setStartingMic] = useState(false);
@@ -258,7 +200,6 @@ export function useRecitationSession({
   const [mistakeHighlights, setMistakeHighlights] = useState<
     Record<string, { keys: string[]; tone: 'hesitation' | 'confirmed' | 'resolved' }>
   >({});
-  const [bookmarkedWords, setBookmarkedWords] = useState<Record<string, true>>({});
 
   const errorsByPage = useMemo(() => {
     const byPage: Record<number, Record<string, WordErrorTone>> = {};
@@ -280,20 +221,6 @@ export function useRecitationSession({
     return byPage;
   }, [mistakeHighlights]);
 
-  const bookmarksByPage = useMemo(() => {
-    const byPage: Record<number, Record<string, true>> = {};
-    for (const key of Object.keys(bookmarkedWords)) {
-      const page = pageFromCoordKey(key);
-      let bucket = byPage[page];
-      if (!bucket) {
-        bucket = {};
-        byPage[page] = bucket;
-      }
-      bucket[key] = true;
-    }
-    return byPage;
-  }, [bookmarkedWords]);
-
   const liveConfirmedErrorCount = useMemo(() => {
     let count = 0;
     for (const entry of Object.values(mistakeHighlights)) {
@@ -302,15 +229,33 @@ export function useRecitationSession({
     return count;
   }, [mistakeHighlights]);
 
-  const modelManagerRef = useRef<ModelManager | null>(null);
-  if (!modelManagerRef.current) modelManagerRef.current = new ModelManager();
+  const {
+    engineAdapterRef,
+    isPreparingModel,
+    engineInfo,
+    engineError,
+    setEngineError,
+    ensureEngineReady,
+    preloadEngine,
+  } = useModelBootstrap();
+
   const audioServiceRef = useRef<AudioCaptureService | null>(null);
   if (!audioServiceRef.current) audioServiceRef.current = new AudioCaptureService();
-  const engineAdapterRef = useRef<OnnxRuntimeNativeAdapter | null>(null);
-  if (!engineAdapterRef.current) engineAdapterRef.current = new OnnxRuntimeNativeAdapter();
 
   const dbRef = useRef<RatilDatabase | null>(null);
+  const unmountedRef = useRef(false);
+
+  const heatmap = useHeatmapOverlay({
+    activePage,
+    activePageRef,
+    isSuspendedForMic: isListening || startingMic || isVoiceSearching,
+    dbRef,
+    unmountedRef,
+  });
+  const { loadHeatmapForPage, bumpHeatmapRevision } = heatmap;
+
   const sessionRef = useRef<RecitationSessionHandle | null>(null);
+  const flushingSessionRef = useRef<RecitationSessionHandle | null>(null);
   const voiceSessionRef = useRef<RecitationSessionHandle | null>(null);
   const activeSessionTokenRef = useRef(0);
   const unsubscribeSessionRef = useRef<(() => void) | null>(null);
@@ -318,26 +263,30 @@ export function useRecitationSession({
   const audioPumpRef = useRef<AudioCoalescingPump | null>(null);
   const voicePumpRef = useRef<AudioCoalescingPump | null>(null);
 
-  const preparingPromiseRef = useRef<Promise<boolean> | null>(null);
-  const preparingEpochRef = useRef(0);
-  const foregroundWaitersRef = useRef(0);
   const isListeningRef = useRef(false);
   isListeningRef.current = isListening;
   const startingMicRef = useRef(false);
+  const startAttemptSeqRef = useRef(0);
   const voiceSearchingRef = useRef(false);
   voiceSearchingRef.current = isVoiceSearching;
-  const unmountedRef = useRef(false);
+
+  const vibrateOnMistakeRef = useRef(vibrateOnMistake);
+  vibrateOnMistakeRef.current = vibrateOnMistake;
+  const pauseOnMistakeRef = useRef(pauseOnMistake);
+  pauseOnMistakeRef.current = pauseOnMistake;
 
   const sessionLockedSurahRef = useRef<number | null>(null);
   const sessionLastLockedWordRef = useRef<WordRef | null>(null);
   const rawLockedWordRef = useRef<WordRef | null>(null);
   const rawLockedSpanStartRef = useRef<WordRef | null>(null);
   const approvedLockedWordRef = useRef<WordRef | null>(null);
+  const blindRevealProgressRef = useRef<BlindRevealProgressState | null>(null);
   const errorGateRef = useRef<RecitationErrorGate | null>(null);
   const hesitationWordsRef = useRef<Map<string, WordRef[]>>(new Map());
   const sessionReducerRef = useRef<SessionReducerState | null>(null);
   const sessionStartedAtRef = useRef<Date | null>(null);
   const slipByEventIdRef = useRef<Map<string, MutashabihatSlip>>(new Map());
+  const suspectedTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reviewNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const takrarEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -349,7 +298,7 @@ export function useRecitationSession({
   const externalStartedAtRef = useRef<Date | null>(null);
   const externalTurnEpochRef = useRef(0);
   const activePolicyRef = useRef<{
-    confirm: { after: 'next-word' } | { after: 'delay'; ms: number };
+    confirm: { after: 'next-word' };
     minConfidence: number;
     lockSessionSurah: true;
     maxAyahJump: number;
@@ -365,6 +314,21 @@ export function useRecitationSession({
     pageRanges?: ReturnType<typeof getPageAyahRanges>;
   } | null>(null);
   const activeMemorizePassageRef = useRef<PassageRange | null>(null);
+
+  const clearSuspectedTimer = useCallback((eventId: string) => {
+    const timer = suspectedTimersRef.current.get(eventId);
+    if (timer) {
+      clearTimeout(timer);
+      suspectedTimersRef.current.delete(eventId);
+    }
+  }, []);
+
+  const clearAllSuspectedTimers = useCallback(() => {
+    for (const timer of suspectedTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    suspectedTimersRef.current.clear();
+  }, []);
 
   const setAyahRange = useCallback((next: AyahRangeSelection) => {
     setAyahRangeState(normalizeAyahRange(next));
@@ -413,18 +377,8 @@ export function useRecitationSession({
     []
   );
 
-  const refreshModelState = useCallback(async (tier: ModelTierId): Promise<LocalModelState | null> => {
-    try {
-      const state = await modelManagerRef.current!.getModelState(tier);
-      if (!unmountedRef.current) {
-        setModelState(state);
-      }
-      return state;
-    } catch {
-      // Non-fatal metadata refresh
-      return null;
-    }
-  }, []);
+  const setShowStabilityHeatmapRef = useRef(heatmap.setShowStabilityHeatmap);
+  setShowStabilityHeatmapRef.current = heatmap.setShowStabilityHeatmap;
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -434,10 +388,9 @@ export function useRecitationSession({
         dbRef.current = db;
         const saved = await db.getReaderSettings();
         if (unmountedRef.current) return;
-        setHesitationThresholdMs(saved.hesitationThresholdMs);
-        setConfirmAfter(saved.confirmAfter);
-        setMinConfidence(saved.minConfidence);
-        setShowStabilityHeatmap(saved.showStabilityHeatmap);
+        setVibrateOnMistake(saved.vibrateOnMistake);
+        setPauseOnMistake(saved.pauseOnMistake);
+        setShowStabilityHeatmapRef.current(saved.showStabilityHeatmap);
       })
       .catch(() => {
         // Non-fatal if SQLite isn't ready yet
@@ -445,9 +398,11 @@ export function useRecitationSession({
 
     return () => {
       unmountedRef.current = true;
-      preparingEpochRef.current += 1;
-      preparingPromiseRef.current = null;
       activeSessionTokenRef.current += 1;
+      for (const timer of suspectedTimersRef.current.values()) {
+        clearTimeout(timer);
+      }
+      suspectedTimersRef.current.clear();
       unsubscribeSessionRef.current?.();
       unsubscribeSessionRef.current = null;
       unsubscribeVoiceRef.current?.();
@@ -473,172 +428,15 @@ export function useRecitationSession({
       voicePumpRef.current?.dispose();
       voicePumpRef.current = null;
       void audioServiceRef.current?.stop();
+      flushingSessionRef.current?.dispose();
+      flushingSessionRef.current = null;
       sessionRef.current?.dispose();
       sessionRef.current = null;
       voiceSessionRef.current?.dispose();
       voiceSessionRef.current = null;
-      void engineAdapterRef.current?.dispose();
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
     };
   }, []);
-
-  const loadHeatmapForPage = useCallback(async (page: number) => {
-    try {
-      const db = dbRef.current ?? (await getRatilDatabase());
-      dbRef.current = db;
-      const overlay = await db.getPageHeatmapOverlay(page);
-      if (!unmountedRef.current) {
-        setHeatmapOverlays((prev) => ({ ...prev, [page]: overlay }));
-      }
-    } catch {
-      // Ignore heatmap load failure
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!showStabilityHeatmap || isListening || startingMic || isVoiceSearching) return;
-    void loadHeatmapForPage(activePage);
-    if (activePage > 1) void loadHeatmapForPage(activePage - 1);
-    if (activePage < TOTAL_MUSHAF_PAGES) void loadHeatmapForPage(activePage + 1);
-  }, [activePage, heatmapRevision, isListening, isVoiceSearching, loadHeatmapForPage, showStabilityHeatmap, startingMic]);
-
-  const ensureEngineReady = useCallback(
-    async (options?: { silent?: boolean }): Promise<boolean> => {
-      const silent = options?.silent === true;
-      if (!silent) {
-        foregroundWaitersRef.current += 1;
-        if (!unmountedRef.current) {
-          setIsPreparingModel(true);
-        }
-      }
-
-      try {
-        if (engineAdapterRef.current!.isReady && !preparingPromiseRef.current) {
-          return true;
-        }
-        if (preparingPromiseRef.current) {
-          return await preparingPromiseRef.current;
-        }
-
-        const targetTier = selectedTier;
-        const jobEpoch = preparingEpochRef.current;
-        const job = (async () => {
-          if (!silent) {
-            setEngineError(null);
-          }
-          try {
-            const ensured = await modelManagerRef.current!.ensureModel(targetTier, {
-              onProgress: (p) => {
-                if (!unmountedRef.current && preparingEpochRef.current === jobEpoch) {
-                  setDownloadProgress(p);
-                }
-              },
-            });
-            if (unmountedRef.current || preparingEpochRef.current !== jobEpoch) {
-              return false;
-            }
-            if (!ensured.fromCache) {
-              await refreshModelState(targetTier);
-              if (unmountedRef.current || preparingEpochRef.current !== jobEpoch) {
-                return false;
-              }
-            }
-            const info = await engineAdapterRef.current!.initialize({
-              modelPath: ensured.localPath,
-              descriptor: ensured.descriptor,
-              sha256: ensured.sha256,
-            });
-            if (unmountedRef.current || preparingEpochRef.current !== jobEpoch) {
-              return false;
-            }
-            setEngineInfo(info);
-            return true;
-          } catch (err) {
-            if (
-              !unmountedRef.current &&
-              preparingEpochRef.current === jobEpoch &&
-              (!silent || foregroundWaitersRef.current > 0)
-            ) {
-              setEngineError(err instanceof Error ? err.message : String(err));
-            }
-            return false;
-          } finally {
-            if (preparingEpochRef.current === jobEpoch) {
-              preparingPromiseRef.current = null;
-            }
-          }
-        })();
-
-        preparingPromiseRef.current = job;
-        return await job;
-      } finally {
-        if (!silent) {
-          foregroundWaitersRef.current = Math.max(0, foregroundWaitersRef.current - 1);
-          if (!unmountedRef.current) {
-            setIsPreparingModel(foregroundWaitersRef.current > 0);
-          }
-        }
-      }
-    },
-    [refreshModelState, selectedTier]
-  );
-
-  /**
-   * Silently warms an already-downloaded model in the background so tapping Recite or starting a
-   * quiz has zero cold-start ONNX/reference-index wait. Never initiates a network download.
-   */
-  const preloadEngine = useCallback(async (): Promise<boolean> => {
-    if (engineAdapterRef.current?.isReady) return true;
-    if (preparingPromiseRef.current) {
-      return await preparingPromiseRef.current;
-    }
-    try {
-      const state = await modelManagerRef.current!.getModelState(selectedTier);
-      if (state.status !== 'verified' && state.status !== 'unverified') {
-        return false;
-      }
-      return await ensureEngineReady({ silent: true });
-    } catch {
-      return false;
-    }
-  }, [ensureEngineReady, selectedTier]);
-
-  // Automatically check and preload any already-downloaded model immediately on launch / tier change.
-  useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    void (async () => {
-      let state = await refreshModelState(selectedTier);
-      if (cancelled) return;
-      if (state && state.status === 'missing') {
-        const altTier: ModelTierId = selectedTier === 'lite' ? 'full' : 'lite';
-        const altState = await modelManagerRef.current!.getModelState(altTier).catch(() => null);
-        if (cancelled) return;
-        if (altState && (altState.status === 'verified' || altState.status === 'unverified')) {
-          writePersistedModelTier(altTier);
-          setSelectedTier(altTier);
-          return;
-        }
-      }
-      if (
-        state &&
-        (state.status === 'verified' || state.status === 'unverified') &&
-        !engineAdapterRef.current?.isReady &&
-        !preparingPromiseRef.current
-      ) {
-        timer = setTimeout(() => {
-          timer = null;
-          if (!cancelled && !unmountedRef.current) {
-            void ensureEngineReady({ silent: true });
-          }
-        }, 60);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [ensureEngineReady, refreshModelState, selectedTier]);
 
   const setErrorGate = useCallback((nextGate: RecitationErrorGate | null) => {
     errorGateRef.current = nextGate;
@@ -708,7 +506,10 @@ export function useRecitationSession({
   }, []);
 
   const applyApprovedPosition = useCallback(
-    (word: WordRef) => {
+    (
+      word: WordRef,
+      options?: { revealInclusive?: boolean; suppressNavigation?: boolean }
+    ) => {
       const targetPage = getPageForWord(word);
       const targetPageData = getMushafPage(targetPage);
       const matched = targetPageData.recitableTokens.find((token) =>
@@ -716,33 +517,140 @@ export function useRecitationSession({
       );
       if (!matched) return;
 
-      setLockedWord((previous) =>
-        previous &&
-        previous.surah === word.surah &&
-        previous.ayah === word.ayah &&
-        previous.word === word.word
-          ? previous
-          : word
+      const targetStartPage = scopedTurnRef.current
+        ? scopedTurnRef.current.startPage
+        : reciteSubModeRef.current === 'free'
+          ? undefined
+          : activeTargetRef.current.startPage;
+      const targetStartWordIndex =
+        targetStartPage !== undefined
+          ? resolvePassageStartWordIndex(
+              targetStartPage,
+              scopedTurnRef.current
+                ? scopedTurnRef.current.passage
+                : activeTargetRef.current.primaryPassage
+            )
+          : undefined;
+
+      const anchorPageForTotal =
+        blindRevealProgressRef.current?.segment?.page ??
+        blindRevealProgressRef.current?.prefix?.page ??
+        null;
+      const prevProgress = blindRevealProgressRef.current;
+      const prevPageTotalWords =
+        anchorPageForTotal !== null && anchorPageForTotal !== targetPage
+          ? getMushafPage(anchorPageForTotal).recitableTokens.length
+          : undefined;
+
+      const cap = getRevealCap();
+      const applyCappedReveal = (page: number, count: number) => {
+        let revealPage = page;
+        let revealCount = count;
+        if (cap) {
+          if (revealPage > cap.page) {
+            revealPage = cap.page;
+            revealCount = cap.count;
+          } else if (revealPage === cap.page && revealCount > cap.count) {
+            revealCount = cap.count;
+          }
+        }
+        if (revealCount > 0) {
+          onAdvanceRevealProgress(revealPage, revealCount);
+        }
+      };
+
+      const revealUpdate = computeContiguousBlindRevealUpdate({
+        prevProgress,
+        lockedPage: targetPage,
+        lockedPageWordIndex: matched.pageWordIndex,
+        targetStartPage,
+        targetStartWordIndex,
+        prevPageTotalWords,
+        revealInclusive: options?.revealInclusive,
+      });
+      blindRevealProgressRef.current = revealUpdate.nextProgress;
+
+      const cappedByError = Boolean(
+        cap &&
+          (targetPage > cap.page ||
+            (targetPage === cap.page && matched.pageWordIndex >= cap.count))
       );
 
-      let revealPage = targetPage;
-      let revealCount = matched.pageWordIndex + 1;
-      const cap = getRevealCap();
-      if (cap) {
-        if (revealPage > cap.page) {
-          revealPage = cap.page;
-          revealCount = cap.count;
-        } else if (revealPage === cap.page && revealCount > cap.count) {
-          revealCount = cap.count;
+      if (revealUpdate.cursorAccepted && !cappedByError) {
+        setLockedWord((previous) =>
+          previous &&
+          previous.surah === word.surah &&
+          previous.ayah === word.ayah &&
+          previous.word === word.word
+            ? previous
+            : word
+        );
+      }
+
+      if (revealUpdate.completedPreviousPage) {
+        applyCappedReveal(
+          revealUpdate.completedPreviousPage.page,
+          revealUpdate.completedPreviousPage.count
+        );
+      }
+      if (revealUpdate.revealUpToPage !== null && revealUpdate.revealCount !== null) {
+        applyCappedReveal(revealUpdate.revealUpToPage, revealUpdate.revealCount);
+      }
+      for (const manual of revealUpdate.manualRevealTokens) {
+        if (
+          cap &&
+          (manual.page > cap.page ||
+            (manual.page === cap.page && manual.index >= cap.count))
+        ) {
+          continue;
+        }
+        const tok = getMushafPage(manual.page).recitableTokens[manual.index];
+        if (tok) {
+          onManualRevealWord(tok.id);
         }
       }
 
-      onAdvanceRevealProgress(revealPage, revealCount);
-      if (!scopedTurnRef.current?.suppressPageNavigation) {
+      if (
+        !options?.suppressNavigation &&
+        !scopedTurnRef.current?.suppressPageNavigation &&
+        (revealUpdate.cursorAccepted || cappedByError)
+      ) {
         requestPage(cap && targetPage > cap.page ? cap.page : targetPage);
       }
     },
-    [getRevealCap, onAdvanceRevealProgress, requestPage]
+    [getRevealCap, onAdvanceRevealProgress, onManualRevealWord, requestPage]
+  );
+
+  const getTargetStartFrontier = useCallback(
+    (overrideTarget?: ResolvedReciteTarget): RecallFrontier | null => {
+      if (!overrideTarget && reciteSubModeRef.current === 'free') {
+        return computePageStartFrontier(activePageRef.current, 0);
+      }
+      const target = overrideTarget ?? activeTargetRef.current;
+      const startIdx = resolvePassageStartWordIndex(target.startPage, target.primaryPassage);
+      return computePageStartFrontier(target.startPage, startIdx);
+    },
+    [activePageRef]
+  );
+
+  const syncBlindRevealAnchor = useCallback(
+    (word: WordRef | null): RecallFrontier | null => {
+      if (!word) {
+        blindRevealProgressRef.current = null;
+        return null;
+      }
+      const page = getPageForWord(word);
+      const matched = getMushafPage(page).recitableTokens.find((tok) =>
+        matchesWordRef(tok, word)
+      );
+      if (!matched) return null;
+      blindRevealProgressRef.current = createBlindRevealAnchorState(
+        page,
+        matched.pageWordIndex
+      );
+      return computePageStartFrontier(page, matched.pageWordIndex + 1);
+    },
+    []
   );
 
   const liveStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -773,7 +681,9 @@ export function useRecitationSession({
     }
   }, []);
 
-  const handleEngineEventRef = useRef<(event: EngineEvent) => void>(() => {});
+  const handleEngineEventRef = useRef<
+    (event: EngineEvent, options?: HandleEventOptions) => void
+  >(() => {});
 
   const rotateTakrarTilawaSession = useCallback(
     (sessionToken: number) => {
@@ -782,6 +692,7 @@ export function useRecitationSession({
       if (!adapter?.isReady || !policy) return;
       if (unmountedRef.current || activeSessionTokenRef.current !== sessionToken) return;
 
+      clearAllSuspectedTimers();
       const prevSession = sessionRef.current;
       unsubscribeSessionRef.current?.();
       unsubscribeSessionRef.current = null;
@@ -794,23 +705,30 @@ export function useRecitationSession({
 
       sessionRef.current = nextSession;
       unsubscribeSessionRef.current = nextSession.subscribe((ev) => {
-        if (activeSessionTokenRef.current !== sessionToken) return;
+        if (
+          activeSessionTokenRef.current !== sessionToken ||
+          (sessionRef.current !== nextSession && flushingSessionRef.current !== nextSession)
+        ) {
+          return;
+        }
         handleEngineEventRef.current(ev);
       });
       prevSession?.dispose();
     },
-    []
+    [clearAllSuspectedTimers, engineAdapterRef]
   );
 
   const resetLoopPassUi = useCallback(
     (jumpToStartPage: boolean) => {
       const target = activeTargetRef.current;
+      clearAllSuspectedTimers();
       setErrorGate(null);
       hesitationWordsRef.current.clear();
       slipByEventIdRef.current.clear();
       rawLockedWordRef.current = null;
       rawLockedSpanStartRef.current = null;
       approvedLockedWordRef.current = null;
+      blindRevealProgressRef.current = null;
       sessionLockedSurahRef.current = null;
       sessionLastLockedWordRef.current = null;
       setLockedWord(null);
@@ -821,7 +739,14 @@ export function useRecitationSession({
         requestPage(target.startPage);
       }
     },
-    [activePageRef, clearToast, onResetRevealForSessionStart, requestPage, setErrorGate]
+    [
+      activePageRef,
+      clearAllSuspectedTimers,
+      clearToast,
+      onResetRevealForSessionStart,
+      requestPage,
+      setErrorGate,
+    ]
   );
 
   const applyTakrarPassOutcome = useCallback(
@@ -837,6 +762,15 @@ export function useRecitationSession({
       if (kind === 'clean') {
         setTakrarCount(cleanCount);
         if (cleanCount >= goal) {
+          if (
+            approvedLockedWordRef.current &&
+            isWordAtTargetTail(approvedLockedWordRef.current, activeTargetRef.current.segments)
+          ) {
+            applyApprovedPosition(approvedLockedWordRef.current, {
+              revealInclusive: true,
+              suppressNavigation: true,
+            });
+          }
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
             () => {}
           );
@@ -863,12 +797,13 @@ export function useRecitationSession({
         resetLoopPassUi(true);
         rotateTakrarTilawaSession(sessionToken);
       } else {
-        // Continuous rapid loop already started emitting Pass N+1: re-mask blind reveal & clear old underlines
         setMistakeHighlights({});
+        blindRevealProgressRef.current = null;
         onResetRevealForSessionStart();
       }
     },
     [
+      applyApprovedPosition,
       clearTakrarEndTimer,
       onResetRevealForSessionStart,
       resetLoopPassUi,
@@ -960,7 +895,9 @@ export function useRecitationSession({
           !memorizeNotifiedRef.current
         ) {
           memorizeNotifiedRef.current = true;
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+            () => {}
+          );
           showLiveStatus(`Completed ${activeTargetRef.current.shortLabel} cleanly!`, 3600);
         }
       }
@@ -978,8 +915,9 @@ export function useRecitationSession({
   );
 
   const handleEngineEvent = useCallback(
-    (event: EngineEvent) => {
+    (event: EngineEvent, options?: HandleEventOptions) => {
       if (unmountedRef.current) return;
+      const isStopping = options?.fromStopFlush === true;
       const activeTurn = scopedTurnRef.current;
       const targetSegs = activeTurn
         ? [activeTurn.passage]
@@ -1004,24 +942,26 @@ export function useRecitationSession({
           }
         }
 
+        const prevWord = sessionLastLockedWordRef.current;
+        const prevMaxAyah = prevWord
+          ? getSurahMeta(prevWord.surah)?.versesCount ?? Infinity
+          : Infinity;
+        const isValidContinuation =
+          prevWord !== null &&
+          sessionLockedSurahRef.current !== null &&
+          prevWord.surah === sessionLockedSurahRef.current &&
+          prevWord.ayah >= prevMaxAyah &&
+          (word.ayah === 1 || event.observed[0]?.span?.start?.ayah === 1) &&
+          (prevWord.surah === 1 || word.surah === prevWord.surah + 1);
+
         if (targetSegs) {
           if (!isWordInTargetSegments(word, targetSegs)) return;
         } else if (
           sessionLockedSurahRef.current !== null &&
-          word.surah !== sessionLockedSurahRef.current
+          word.surah !== sessionLockedSurahRef.current &&
+          !isValidContinuation
         ) {
-          // Lock onto the active surah in Follow mode, allowing seamless continuation across surah endings.
-          const prevWord = sessionLastLockedWordRef.current;
-          const prevMaxAyah = prevWord
-            ? getSurahMeta(prevWord.surah)?.versesCount ?? Infinity
-            : Infinity;
-          const isValidContinuation =
-            prevWord !== null &&
-            prevWord.surah === sessionLockedSurahRef.current &&
-            prevWord.ayah >= prevMaxAyah &&
-            (word.ayah === 1 || event.observed[0]?.span?.start?.ayah === 1) &&
-            (prevWord.surah === 1 || word.surah === prevWord.surah + 1);
-          if (!isValidContinuation) return;
+          return;
         }
 
         const spanStart = event.observed[0]?.span?.start ?? null;
@@ -1029,7 +969,7 @@ export function useRecitationSession({
         const prevRawWord = rawLockedWordRef.current;
         const prevRawSpanStart = rawLockedSpanStartRef.current;
 
-        if (activeGate) {
+        if (activeGate && pauseOnMistakeRef.current) {
           rawLockedWordRef.current = word;
           rawLockedSpanStartRef.current = spanStart;
           const res = stepErrorGateOnPosition({
@@ -1053,13 +993,16 @@ export function useRecitationSession({
             activeTurn?.onTurnCheckerResolved?.(activeGate.blockedWords, activeGate.eventId);
           }
         } else {
-          // Reject implausible tracker teleports (or outside targetSegments when scoped).
+          if (activeGate) {
+            setErrorGate(null);
+          }
           const jumpCheck = shouldAcceptPositionLock({
             approvedWord: approvedLockedWordRef.current ?? sessionLastLockedWordRef.current,
             nextWord: word,
             spanStart,
             activePage: activePageRef.current,
             targetSegments: targetSegs,
+            allowSurahContinuation: Boolean(targetSegs?.length) || isValidContinuation,
           });
           if (!jumpCheck.accept) {
             return;
@@ -1073,14 +1016,26 @@ export function useRecitationSession({
         sessionLockedSurahRef.current = word.surah;
         sessionLastLockedWordRef.current = word;
         approvedLockedWordRef.current = word;
-        applyApprovedPosition(word);
+        if (!isStopping) {
+          const revealTail =
+            !activeTurn &&
+            reciteSubModeRef.current === 'memorize' &&
+            memorizeNotifiedRef.current &&
+            isWordAtTargetTail(word, activeTargetRef.current.segments);
+          applyApprovedPosition(word, revealTail ? { revealInclusive: true } : undefined);
+        } else if (!activeTurn && !errorGateRef.current) {
+          applyApprovedPosition(word, {
+            revealInclusive: true,
+            suppressNavigation: true,
+          });
+        }
 
         if (activeTurn) {
           activeTurn.onTurnWordLocked?.(word, Boolean(errorGateRef.current), false);
           return;
         }
 
-        if (reciteSubModeRef.current === 'takrar') {
+        if (!isStopping && reciteSubModeRef.current === 'takrar') {
           if (
             isWordAtTargetTail(word, activeTargetRef.current.segments) &&
             !errorGateRef.current
@@ -1095,13 +1050,16 @@ export function useRecitationSession({
 
       if (event.type === 'checker') {
         const rawAffectedWords = getCheckerHighlightWords(event);
+        const approved = approvedLockedWordRef.current ?? sessionLastLockedWordRef.current;
+        const gateActive = pauseOnMistakeRef.current ? errorGateRef.current : null;
         const decision = evaluateCheckerEventForUi({
           event,
           rawWords: rawAffectedWords,
-          activeGate: errorGateRef.current,
-          approvedWord: approvedLockedWordRef.current ?? sessionLastLockedWordRef.current,
+          activeGate: gateActive,
+          approvedWord: approved,
           activePage: activePageRef.current,
           targetSegments: targetSegs,
+          pauseOnMistake: !isStopping && pauseOnMistakeRef.current,
         });
 
         if (decision.action === 'ignore') {
@@ -1109,17 +1067,48 @@ export function useRecitationSession({
             if (targetSegs && !isWordInTargetSegments(event.location, targetSegs)) {
               return;
             }
-            const approved = approvedLockedWordRef.current ?? sessionLastLockedWordRef.current;
             const localToCurrent =
-              !approved ||
-              (event.location.surah === approved.surah &&
-                event.location.ayah - approved.ayah <= 2);
+              !approved || event.location.surah === approved.surah;
             if (localToCurrent) {
               feedSessionReducer(event);
+            }
+            // Start 1.8s silence fallback so pauses right after an error confirm without waiting for next word.
+            if (!isStopping) {
+              clearSuspectedTimer(event.id);
+              const timerToken = activeSessionTokenRef.current;
+              const suspectedEvent = event;
+              const timer = setTimeout(() => {
+                suspectedTimersRef.current.delete(suspectedEvent.id);
+                if (
+                  unmountedRef.current ||
+                  activeSessionTokenRef.current !== timerToken ||
+                  !sessionRef.current
+                ) {
+                  return;
+                }
+                const currentSegs = scopedTurnRef.current
+                  ? [scopedTurnRef.current.passage]
+                  : reciteSubModeRef.current === 'free'
+                    ? undefined
+                    : activeTargetRef.current.segments;
+                const currentApproved =
+                  approvedLockedWordRef.current ?? sessionLastLockedWordRef.current;
+                const promoted = shouldPromoteSuspectedEventOnSilence(suspectedEvent, {
+                  targetSegments: currentSegs,
+                  approvedWord: currentApproved,
+                  minConfidence: LIVE_CONFIRM_POLICY.minConfidence,
+                });
+                if (promoted) {
+                  handleEngineEventRef.current(promoted, { fromSilenceFallback: true });
+                }
+              }, SUSPECTED_SILENCE_FALLBACK_MS);
+              suspectedTimersRef.current.set(event.id, timer);
             }
           }
           return;
         }
+
+        clearSuspectedTimer(event.id);
 
         if (decision.action === 'uncertain') {
           feedSessionReducer(event);
@@ -1133,6 +1122,10 @@ export function useRecitationSession({
         if (decision.action === 'resolve') {
           feedSessionReducer(event);
           hesitationWordsRef.current.delete(event.id);
+          if (errorGateRef.current?.eventId === event.id) {
+            setErrorGate(null);
+            dismissToastForEvent(event.id);
+          }
           setMistakeHighlights((previous) => {
             const existing = previous[event.id];
             if (!existing) return previous;
@@ -1162,7 +1155,7 @@ export function useRecitationSession({
           decision.blocksProgress
         );
 
-        if (decision.blocksProgress) {
+        if (!isStopping && decision.blocksProgress) {
           const nextGate = activateErrorGate(errorGateRef.current, event.id, decision.words);
           setErrorGate(nextGate);
           activeTurn?.onTurnCheckerBlocked?.();
@@ -1172,25 +1165,35 @@ export function useRecitationSession({
               sessionLastLockedWordRef.current = nextGate.anchorTokenBeforeError;
             }
             setLockedWord(nextGate.anchorTokenBeforeError);
+            blindRevealProgressRef.current = clampBlindRevealProgress(
+              blindRevealProgressRef.current,
+              nextGate.gatePage,
+              nextGate.preErrorRevealCount
+            );
             onClampRevealProgress(nextGate.gatePage, nextGate.preErrorRevealCount);
             if (!activeTurn?.suppressPageNavigation) {
               requestPage(nextGate.gatePage);
             }
           }
         }
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-          () => {}
-        );
-        showLiveMistakeToast(
-          event,
-          slipByEventIdRef.current.get(event.id) ?? null,
-          decision.blocksProgress
-        );
+        if (vibrateOnMistakeRef.current) {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+            () => {}
+          );
+        }
+        if (!isStopping) {
+          showLiveMistakeToast(
+            event,
+            slipByEventIdRef.current.get(event.id) ?? null,
+            decision.blocksProgress
+          );
+        }
       }
     },
     [
       activePageRef,
       applyApprovedPosition,
+      clearSuspectedTimer,
       clearTakrarEndTimer,
       dismissToastForEvent,
       feedSessionReducer,
@@ -1226,12 +1229,14 @@ export function useRecitationSession({
   }, []);
 
   const stopListening = useCallback(async () => {
+    clearAllSuspectedTimers();
     clearTakrarEndTimer();
     clearLiveStatus();
     const hasActive =
       isListeningRef.current ||
       startingMicRef.current ||
       sessionRef.current !== null ||
+      flushingSessionRef.current !== null ||
       audioPumpRef.current !== null ||
       voiceSearchingRef.current ||
       voiceSessionRef.current !== null;
@@ -1244,19 +1249,43 @@ export function useRecitationSession({
     setIsListening(false);
     setIsVoiceSearching(false);
 
-    unsubscribeSessionRef.current?.();
-    unsubscribeSessionRef.current = null;
     unsubscribeVoiceRef.current?.();
     unsubscribeVoiceRef.current = null;
 
-    audioPumpRef.current?.dispose();
+    const activePump = audioPumpRef.current;
     audioPumpRef.current = null;
     voicePumpRef.current?.dispose();
     voicePumpRef.current = null;
 
     const active = sessionRef.current;
     const activeVoice = voiceSessionRef.current;
+    sessionRef.current = null;
+    voiceSessionRef.current = null;
+    flushingSessionRef.current = active;
     const capturedSessionId = active?.id ?? `sess_${Date.now()}`;
+
+    try {
+      await audioServiceRef.current!.stop();
+      if (activePump) {
+        await activePump.flushAndDispose();
+      }
+      unsubscribeSessionRef.current?.();
+      unsubscribeSessionRef.current = null;
+
+      await flushRecitationSessionOnStop(active, (trailingEvent) => {
+        handleEngineEventRef.current(trailingEvent, { fromStopFlush: true });
+      });
+    } catch {
+      unsubscribeSessionRef.current?.();
+      unsubscribeSessionRef.current = null;
+      activePump?.dispose();
+      active?.dispose();
+    } finally {
+      flushingSessionRef.current = null;
+      activeVoice?.dispose();
+      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+    }
+
     let summarySnapshot = sessionReducerRef.current;
     if (summarySnapshot && summarySnapshot.takrarTarget) {
       const fin = finalizeCurrentTakrarPass(summarySnapshot);
@@ -1271,8 +1300,6 @@ export function useRecitationSession({
     }
     const startedAtSnapshot = sessionStartedAtRef.current ?? new Date();
 
-    sessionRef.current = null;
-    voiceSessionRef.current = null;
     scopedTurnRef.current = null;
     sessionReducerRef.current = null;
     sessionStartedAtRef.current = null;
@@ -1284,20 +1311,13 @@ export function useRecitationSession({
     rawLockedWordRef.current = null;
     rawLockedSpanStartRef.current = null;
     approvedLockedWordRef.current = null;
+    blindRevealProgressRef.current = null;
     sessionLockedSurahRef.current = null;
     sessionLastLockedWordRef.current = null;
 
     setLockedWord(null);
     clearToast();
     clearNavigationLocks();
-
-    try {
-      await audioServiceRef.current!.stop();
-      active?.dispose();
-      activeVoice?.dispose();
-    } finally {
-      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
-    }
 
     if (summarySnapshot && summarySnapshot.distinctWordsCount >= 1) {
       const primaryPage = activePageRef.current;
@@ -1341,7 +1361,7 @@ export function useRecitationSession({
                 if (!unmountedRef.current) setReviewNotice(null);
               }, 4200);
             }
-            setHeatmapRevision((r) => r + 1);
+            bumpHeatmapRevision();
           }
         } catch {
           // Non-fatal persistence background write
@@ -1350,17 +1370,21 @@ export function useRecitationSession({
     }
   }, [
     activePageRef,
+    bumpHeatmapRevision,
+    clearAllSuspectedTimers,
     clearLiveStatus,
     clearNavigationLocks,
     clearTakrarEndTimer,
     clearToast,
     loadHeatmapForPage,
+    setErrorGate,
   ]);
   stopListeningRef.current = stopListening;
 
   const startListening = useCallback(async () => {
-    if (isListeningRef.current || isPreparingModel || startingMicRef.current) return;
+    if (isListeningRef.current || startingMicRef.current) return;
     startingMicRef.current = true;
+    const startAttempt = ++startAttemptSeqRef.current;
     const sessionToken = ++activeSessionTokenRef.current;
     setStartingMic(true);
     setEngineError(null);
@@ -1376,14 +1400,17 @@ export function useRecitationSession({
         return;
       }
       if (!ready) {
-        onOpenSettings();
+        showLiveStatus('Speech engine unavailable', 3200);
         return;
       }
 
+      clearAllSuspectedTimers();
       unsubscribeSessionRef.current?.();
       unsubscribeSessionRef.current = null;
       audioPumpRef.current?.dispose();
       audioPumpRef.current = null;
+      flushingSessionRef.current?.dispose();
+      flushingSessionRef.current = null;
       sessionRef.current?.dispose();
       sessionRef.current = null;
 
@@ -1396,14 +1423,14 @@ export function useRecitationSession({
       setTakrarStumbleCount(0);
       setLockedWord(null);
       memorizeNotifiedRef.current = false;
-      onResetRevealForSessionStart();
-
+      onResetRevealForSessionStart(getTargetStartFrontier());
       setErrorGate(null);
       hesitationWordsRef.current.clear();
       slipByEventIdRef.current.clear();
       rawLockedWordRef.current = null;
       rawLockedSpanStartRef.current = null;
       approvedLockedWordRef.current = null;
+      blindRevealProgressRef.current = null;
       sessionLockedSurahRef.current = null;
       sessionLastLockedWordRef.current = null;
 
@@ -1433,7 +1460,7 @@ export function useRecitationSession({
 
       sessionStartedAtRef.current = new Date();
       sessionReducerRef.current = createSessionReducerState({
-        hesitationThresholdMs,
+        hesitationThresholdMs: DEFAULT_HESITATION_THRESHOLD_MS,
         activePassage: mode === 'free' ? activePageData.primaryPassage : primary,
         takrarTarget,
         startedAtMs: sessionStartedAtRef.current.getTime(),
@@ -1452,11 +1479,8 @@ export function useRecitationSession({
 
       const sessionPolicy = {
         ...LIVE_CONFIRM_POLICY,
-        confirm:
-          confirmAfter === 'delay'
-            ? ({ after: 'delay', ms: 2500 } as const)
-            : ({ after: 'next-word' } as const),
-        minConfidence,
+        confirm: { after: 'next-word' as const },
+        minConfidence: LIVE_CONFIRM_POLICY.minConfidence,
         lockSessionSurah: true as const,
         maxAyahJump: 6,
         allowLoopRanges: mode === 'takrar',
@@ -1473,7 +1497,7 @@ export function useRecitationSession({
 
       sessionRef.current = session;
       unsubscribeSessionRef.current = session.subscribe((event) => {
-        if (activeSessionTokenRef.current !== sessionToken) return;
+        if (sessionRef.current !== session && flushingSessionRef.current !== session) return;
         handleEngineEventRef.current(event);
       });
 
@@ -1490,13 +1514,16 @@ export function useRecitationSession({
       const pump = new AudioCoalescingPump({
         sampleRate: 16000,
         deliver: async (samples, sampleRate) => {
-          if (activeSessionTokenRef.current !== sessionToken) return;
-          const active = sessionRef.current;
-          if (!active || active.state !== 'active') return;
+          if (session.state !== 'active') return;
           try {
-            await active.pushAudio(samples, sampleRate);
+            await session.pushAudio(samples, sampleRate);
           } catch (err) {
-            if (sessionRef.current !== active || active.state !== 'active') return;
+            if (
+              (sessionRef.current !== session && flushingSessionRef.current !== session) ||
+              session.state !== 'active'
+            ) {
+              return;
+            }
             throw err;
           }
         },
@@ -1512,8 +1539,7 @@ export function useRecitationSession({
         {
           onChunk: (chunk) => {
             if (activeSessionTokenRef.current !== sessionToken) return;
-            const active = sessionRef.current;
-            if (!active || active.state !== 'active') return;
+            if (sessionRef.current !== session || session.state !== 'active') return;
             pump.enqueue(chunk.samples);
           },
           onError: (err) => {
@@ -1539,6 +1565,7 @@ export function useRecitationSession({
 
       setIsListening(true);
     } catch (err) {
+      clearAllSuspectedTimers();
       clearTakrarEndTimer();
       activePolicyRef.current = null;
       activeMemorizePassageRef.current = null;
@@ -1558,11 +1585,12 @@ export function useRecitationSession({
       sessionLockedSurahRef.current = null;
       sessionLastLockedWordRef.current = null;
       if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
-        setEngineError(err instanceof Error ? err.message : String(err));
-        onOpenSettings();
+        const message = err instanceof Error ? err.message : String(err);
+        setEngineError(message);
+        showLiveStatus(message, 3200);
       }
     } finally {
-      if (activeSessionTokenRef.current === sessionToken) {
+      if (startAttemptSeqRef.current === startAttempt) {
         startingMicRef.current = false;
         if (!unmountedRef.current) setStartingMic(false);
       }
@@ -1570,18 +1598,18 @@ export function useRecitationSession({
   }, [
     activePageData,
     activePageRef,
+    clearAllSuspectedTimers,
     clearLiveStatus,
     clearTakrarEndTimer,
     clearToast,
-    confirmAfter,
+    engineAdapterRef,
     ensureEngineReady,
-    hesitationThresholdMs,
-    isPreparingModel,
-    minConfidence,
-    onOpenSettings,
+    getTargetStartFrontier,
     onResetRevealForSessionStart,
     requestPage,
+    setEngineError,
     setErrorGate,
+    showLiveStatus,
     stopVoiceSearch,
   ]);
 
@@ -1598,7 +1626,7 @@ export function useRecitationSession({
         return false;
       }
       if (!ready) {
-        onError?.('Download the recitation model in Settings to use voice search.');
+        onError?.('Speech engine is still initializing.');
         return false;
       }
 
@@ -1676,7 +1704,7 @@ export function useRecitationSession({
         return false;
       }
     },
-    [ensureEngineReady, stopListening]
+    [engineAdapterRef, ensureEngineReady, stopListening]
   );
 
   const beginExternalTelemetry = useCallback(
@@ -1685,12 +1713,12 @@ export function useRecitationSession({
       externalTelemetryModeRef.current = mode;
       externalStartedAtRef.current = started;
       externalTelemetryRef.current = createSessionReducerState({
-        hesitationThresholdMs,
+        hesitationThresholdMs: DEFAULT_HESITATION_THRESHOLD_MS,
         activePassage: primaryPassage,
         startedAtMs: started.getTime(),
       });
     },
-    [hesitationThresholdMs]
+    []
   );
 
   const finishExternalTelemetry = useCallback(
@@ -1717,14 +1745,14 @@ export function useRecitationSession({
         });
         if (!unmountedRef.current) {
           await loadHeatmapForPage(primaryPage);
-          setHeatmapRevision((r) => r + 1);
+          bumpHeatmapRevision();
         }
         return res;
       } catch {
         return null;
       }
     },
-    [loadHeatmapForPage]
+    [bumpHeatmapRevision, loadHeatmapForPage]
   );
 
   const beginAlternateTelemetry = useCallback(
@@ -1782,19 +1810,40 @@ export function useRecitationSession({
 
   const stopScopedTurnRecitation = useCallback(
     async (options?: { keepHighlights?: boolean }) => {
-      scopedTurnRef.current = null;
+      clearAllSuspectedTimers();
       clearTakrarEndTimer();
       activeSessionTokenRef.current += 1;
       startingMicRef.current = false;
       isListeningRef.current = false;
       setStartingMic(false);
       setIsListening(false);
-      unsubscribeSessionRef.current?.();
-      unsubscribeSessionRef.current = null;
-      audioPumpRef.current?.dispose();
+      const activePump = audioPumpRef.current;
       audioPumpRef.current = null;
       const active = sessionRef.current;
       sessionRef.current = null;
+      flushingSessionRef.current = active;
+
+      try {
+        await audioServiceRef.current?.stop();
+        if (activePump) {
+          await activePump.flushAndDispose();
+        }
+        unsubscribeSessionRef.current?.();
+        unsubscribeSessionRef.current = null;
+        await flushRecitationSessionOnStop(active, (ev) => {
+          handleEngineEventRef.current(ev, { fromStopFlush: true });
+        });
+      } catch {
+        unsubscribeSessionRef.current?.();
+        unsubscribeSessionRef.current = null;
+        activePump?.dispose();
+        active?.dispose();
+      } finally {
+        flushingSessionRef.current = null;
+        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+      }
+
+      scopedTurnRef.current = null;
       sessionReducerRef.current = null;
       sessionStartedAtRef.current = null;
       activePolicyRef.current = null;
@@ -1804,6 +1853,7 @@ export function useRecitationSession({
       rawLockedWordRef.current = null;
       rawLockedSpanStartRef.current = null;
       approvedLockedWordRef.current = null;
+      blindRevealProgressRef.current = null;
       sessionLockedSurahRef.current = null;
       sessionLastLockedWordRef.current = null;
       setLockedWord(null);
@@ -1812,21 +1862,22 @@ export function useRecitationSession({
       if (!options?.keepHighlights) {
         setMistakeHighlights({});
       }
-      try {
-        await audioServiceRef.current?.stop();
-        active?.dispose();
-      } finally {
-        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
-      }
     },
-    [clearNavigationLocks, clearTakrarEndTimer, clearToast, setErrorGate]
+    [
+      clearAllSuspectedTimers,
+      clearNavigationLocks,
+      clearTakrarEndTimer,
+      clearToast,
+      setErrorGate,
+    ]
   );
 
   const startScopedTurnRecitation = useCallback(
     async (options: ScopedTurnRecitationOptions): Promise<boolean> => {
-      if (isPreparingModel) return false;
+      if (startingMicRef.current) return false;
       externalTurnEpochRef.current += 1;
       startingMicRef.current = true;
+      const startAttempt = ++startAttemptSeqRef.current;
       const sessionToken = ++activeSessionTokenRef.current;
       setStartingMic(true);
       setEngineError(null);
@@ -1842,17 +1893,17 @@ export function useRecitationSession({
           return false;
         }
         if (!ready) {
-          options.onTurnEngineError?.(
-            'Download a recitation model in Settings to recite your turn.'
-          );
-          onOpenSettings();
+          options.onTurnEngineError?.('Speech engine could not be initialized.');
           return false;
         }
 
+        clearAllSuspectedTimers();
         unsubscribeSessionRef.current?.();
         unsubscribeSessionRef.current = null;
         audioPumpRef.current?.dispose();
         audioPumpRef.current = null;
+        flushingSessionRef.current?.dispose();
+        flushingSessionRef.current = null;
         sessionRef.current?.dispose();
         sessionRef.current = null;
         await audioServiceRef.current?.stop();
@@ -1874,6 +1925,7 @@ export function useRecitationSession({
         rawLockedWordRef.current = null;
         rawLockedSpanStartRef.current = null;
         approvedLockedWordRef.current = null;
+        blindRevealProgressRef.current = null;
         sessionLockedSurahRef.current = null;
         sessionLastLockedWordRef.current = null;
 
@@ -1885,18 +1937,15 @@ export function useRecitationSession({
         activeMemorizePassageRef.current = options.passage;
         sessionStartedAtRef.current = new Date();
         sessionReducerRef.current = createSessionReducerState({
-          hesitationThresholdMs,
+          hesitationThresholdMs: DEFAULT_HESITATION_THRESHOLD_MS,
           activePassage: options.passage,
           startedAtMs: sessionStartedAtRef.current.getTime(),
         });
 
         const sessionPolicy = {
           ...LIVE_CONFIRM_POLICY,
-          confirm:
-            confirmAfter === 'delay'
-              ? ({ after: 'delay', ms: 2500 } as const)
-              : ({ after: 'next-word' } as const),
-          minConfidence,
+          confirm: { after: 'next-word' as const },
+          minConfidence: LIVE_CONFIRM_POLICY.minConfidence,
           lockSessionSurah: true as const,
           maxAyahJump: 4,
           allowLoopRanges: false,
@@ -1926,7 +1975,7 @@ export function useRecitationSession({
         );
         sessionRef.current = session;
         unsubscribeSessionRef.current = session.subscribe((event) => {
-          if (activeSessionTokenRef.current !== sessionToken) return;
+          if (sessionRef.current !== session && flushingSessionRef.current !== session) return;
           handleEngineEventRef.current(event);
         });
 
@@ -1936,6 +1985,7 @@ export function useRecitationSession({
           unsubscribeSessionRef.current = null;
           session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
+          scopedTurnRef.current = null;
           void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
           return false;
         }
@@ -1943,13 +1993,16 @@ export function useRecitationSession({
         const pump = new AudioCoalescingPump({
           sampleRate: 16000,
           deliver: async (samples, sampleRate) => {
-            if (activeSessionTokenRef.current !== sessionToken) return;
-            const active = sessionRef.current;
-            if (!active || active.state !== 'active') return;
+            if (session.state !== 'active') return;
             try {
-              await active.pushAudio(samples, sampleRate);
+              await session.pushAudio(samples, sampleRate);
             } catch (err) {
-              if (sessionRef.current !== active || active.state !== 'active') return;
+              if (
+                (sessionRef.current !== session && flushingSessionRef.current !== session) ||
+                session.state !== 'active'
+              ) {
+                return;
+              }
               throw err;
             }
           },
@@ -1967,8 +2020,7 @@ export function useRecitationSession({
           {
             onChunk: (chunk) => {
               if (activeSessionTokenRef.current !== sessionToken) return;
-              const active = sessionRef.current;
-              if (!active || active.state !== 'active') return;
+              if (sessionRef.current !== session || session.state !== 'active') return;
               pump.enqueue(chunk.samples);
             },
             onError: (err) => {
@@ -1997,6 +2049,7 @@ export function useRecitationSession({
         setIsListening(true);
         return true;
       } catch (err) {
+        clearAllSuspectedTimers();
         scopedTurnRef.current = null;
         audioPumpRef.current?.dispose();
         audioPumpRef.current = null;
@@ -2013,7 +2066,7 @@ export function useRecitationSession({
         }
         return false;
       } finally {
-        if (activeSessionTokenRef.current === sessionToken) {
+        if (startAttemptSeqRef.current === startAttempt) {
           startingMicRef.current = false;
           if (!unmountedRef.current) setStartingMic(false);
         }
@@ -2021,16 +2074,14 @@ export function useRecitationSession({
     },
     [
       activePageRef,
+      clearAllSuspectedTimers,
       clearLiveStatus,
       clearTakrarEndTimer,
       clearToast,
-      confirmAfter,
+      engineAdapterRef,
       ensureEngineReady,
-      hesitationThresholdMs,
-      isPreparingModel,
-      minConfidence,
-      onOpenSettings,
       requestPage,
+      setEngineError,
       setErrorGate,
       stopVoiceSearch,
     ]
@@ -2057,42 +2108,18 @@ export function useRecitationSession({
           scopedTurnRef.current?.onTurnGateCleared?.(tokRef);
         }
         if (res.revealedUpTo) {
+          blindRevealProgressRef.current =
+            res.revealedUpTo.count > 0
+              ? createBlindRevealAnchorState(
+                  res.revealedUpTo.page,
+                  res.revealedUpTo.count - 1
+                )
+              : null;
           onAdvanceRevealProgress(res.revealedUpTo.page, res.revealedUpTo.count);
         }
       }
     },
     [dismissToastForEvent, onAdvanceRevealProgress, onManualRevealWord, setErrorGate]
-  );
-
-  const handleDoubleTapWord = useCallback(
-    (token: MushafWordToken) => {
-      if (token.isMarkerOnly) return;
-      setBookmarkedWords((prev) => {
-        const next = { ...prev };
-        if (next[token.id]) {
-          delete next[token.id];
-        } else {
-          next[token.id] = true;
-        }
-        return next;
-      });
-      void (async () => {
-        try {
-          const db = dbRef.current ?? (await getRatilDatabase());
-          dbRef.current = db;
-          await db.toggleManualWeakMark({
-            surah: token.surah,
-            ayah: token.ayah,
-            word: token.word,
-          });
-          await loadHeatmapForPage(activePageRef.current);
-          setHeatmapRevision((r) => r + 1);
-        } catch {
-          // Non-fatal if DB unavailable
-        }
-      })();
-    },
-    [activePageRef, loadHeatmapForPage]
   );
 
   const dismissToastAndClearGate = useCallback(
@@ -2121,70 +2148,37 @@ export function useRecitationSession({
         const resumeWord = canUseCandidate ? candidate! : gate.lastBlockedWord;
         approvedLockedWordRef.current = resumeWord;
         sessionLastLockedWordRef.current = resumeWord;
-        applyApprovedPosition(resumeWord);
+        applyApprovedPosition(resumeWord, { revealInclusive: true });
         scopedTurnRef.current?.onTurnGateCleared?.(resumeWord);
       }
     },
     [activePageRef, applyApprovedPosition, clearToast, setErrorGate]
   );
 
-  const changeHesitationThresholdMs = useCallback((ms: number) => {
-    setHesitationThresholdMs(ms);
-    void dbRef.current?.saveReaderSettings({ hesitationThresholdMs: ms });
+  const toggleVibrateOnMistake = useCallback((enabled: boolean) => {
+    setVibrateOnMistake(enabled);
+    vibrateOnMistakeRef.current = enabled;
+    void dbRef.current?.saveReaderSettings({ vibrateOnMistake: enabled });
   }, []);
 
-  const changeConfirmAfter = useCallback((mode: 'next-word' | 'delay') => {
-    setConfirmAfter(mode);
-    void dbRef.current?.saveReaderSettings({ confirmAfter: mode });
-  }, []);
-
-  const changeMinConfidence = useCallback((conf: number) => {
-    setMinConfidence(conf);
-    void dbRef.current?.saveReaderSettings({ minConfidence: conf });
-  }, []);
-
-  const selectTier = useCallback((tier: ModelTierId) => {
-    preparingEpochRef.current += 1;
-    preparingPromiseRef.current = null;
-    writePersistedModelTier(tier);
-    setSelectedTier(tier);
-    setEngineInfo(null);
-    setEngineError(null);
-    void engineAdapterRef.current!.dispose();
-  }, []);
-
-  const deleteModel = useCallback(() => {
-    void (async () => {
-      preparingEpochRef.current += 1;
-      preparingPromiseRef.current = null;
-      await engineAdapterRef.current!.dispose();
-      setEngineInfo(null);
-      await modelManagerRef.current!.deleteModel(selectedTier);
-      await refreshModelState(selectedTier);
-    })();
-  }, [refreshModelState, selectedTier]);
-
-  const bumpHeatmapRevision = useCallback(() => {
-    setHeatmapRevision((r) => r + 1);
-  }, []);
-
-  const toggleStabilityHeatmap = useCallback((enabled: boolean) => {
-    setShowStabilityHeatmap(enabled);
-    void dbRef.current?.saveReaderSettings({ showStabilityHeatmap: enabled });
-  }, []);
+  const togglePauseOnMistake = useCallback(
+    (enabled: boolean) => {
+      setPauseOnMistake(enabled);
+      pauseOnMistakeRef.current = enabled;
+      if (!enabled && errorGateRef.current) {
+        setErrorGate(null);
+      }
+      void dbRef.current?.saveReaderSettings({ pauseOnMistake: enabled });
+    },
+    [setErrorGate]
+  );
 
   const resetStabilityHeatmap = useCallback(async () => {
-    const db = dbRef.current ?? (await getRatilDatabase());
-    dbRef.current = db;
-    await db.resetStabilityHeatmap();
-    if (!unmountedRef.current) {
-      setHeatmapOverlays({});
+    await heatmap.resetStabilityHeatmap(() => {
       setMistakeHighlights({});
-      setBookmarkedWords({});
       setErrorGate(null);
-      setHeatmapRevision((r) => r + 1);
-    }
-  }, [setErrorGate]);
+    });
+  }, [heatmap, setErrorGate]);
 
   const clearReviewNotice = useCallback(() => {
     setReviewNotice(null);
@@ -2196,28 +2190,9 @@ export function useRecitationSession({
   }, [setErrorGate]);
 
   const getMergedOverlays = useCallback(
-    (destination: number | null, masked: boolean) => {
-      const includeHeatmap = showStabilityHeatmap && !masked;
-      return {
-        errorsByPage: mergeOverlayBucket(
-          activePage,
-          destination,
-          errorsByPage,
-          heatmapOverlays,
-          includeHeatmap,
-          (o) => o.wordErrors
-        ),
-        bookmarksByPage: mergeOverlayBucket(
-          activePage,
-          destination,
-          bookmarksByPage,
-          heatmapOverlays,
-          includeHeatmap,
-          (o) => o.bookmarkedWords
-        ),
-      };
-    },
-    [activePage, bookmarksByPage, errorsByPage, heatmapOverlays, showStabilityHeatmap]
+    (destination: number | null, masked: boolean) =>
+      heatmap.getMergedOverlays(destination, masked, errorsByPage),
+    [errorsByPage, heatmap]
   );
 
   const buildSettingsProps = useCallback(
@@ -2227,52 +2202,34 @@ export function useRecitationSession({
       burgundyAyahMarks: boolean;
       onToggleBurgundyAyahMarks: (enabled: boolean) => void;
       onSelectTheme: (id: MushafThemeId) => void;
-      onOpenPhase1Diagnostics: () => void;
+      onOpenPhase1Diagnostics?: () => void;
     }): SettingsContentProps => ({
       ...ui,
-      showStabilityHeatmap,
-      hesitationThresholdMs,
-      confirmAfter,
-      minConfidence,
-      selectedTier,
-      recommendedTier,
-      modelState,
-      downloadProgress,
+      vibrateOnMistake,
+      pauseOnMistake,
+      showStabilityHeatmap: heatmap.showStabilityHeatmap,
       isPreparingModel,
       listening: isListening || startingMic,
       engineInfo,
       engineError,
-      onToggleStabilityHeatmap: toggleStabilityHeatmap,
+      onToggleVibrateOnMistake: toggleVibrateOnMistake,
+      onTogglePauseOnMistake: togglePauseOnMistake,
+      onToggleStabilityHeatmap: heatmap.toggleStabilityHeatmap,
       onResetStabilityHeatmap: resetStabilityHeatmap,
-      onChangeHesitationThresholdMs: changeHesitationThresholdMs,
-      onChangeConfirmAfter: changeConfirmAfter,
-      onChangeMinConfidence: changeMinConfidence,
-      onSelectTier: selectTier,
-      onDownloadAndInit: () => void ensureEngineReady(),
-      onDeleteModel: deleteModel,
     }),
     [
-      changeConfirmAfter,
-      changeHesitationThresholdMs,
-      changeMinConfidence,
-      confirmAfter,
-      deleteModel,
-      downloadProgress,
       engineError,
       engineInfo,
-      ensureEngineReady,
-      hesitationThresholdMs,
+      heatmap.showStabilityHeatmap,
+      heatmap.toggleStabilityHeatmap,
       isListening,
       isPreparingModel,
-      minConfidence,
-      modelState,
-      recommendedTier,
+      pauseOnMistake,
       resetStabilityHeatmap,
-      selectTier,
-      selectedTier,
-      showStabilityHeatmap,
       startingMic,
-      toggleStabilityHeatmap,
+      togglePauseOnMistake,
+      toggleVibrateOnMistake,
+      vibrateOnMistake,
     ]
   );
 
@@ -2288,22 +2245,18 @@ export function useRecitationSession({
     targetSurahId,
     setTargetSurahId,
     activeTarget,
+    getTargetStartFrontier,
+    syncBlindRevealAnchor,
     targetProgress,
     takrarCount,
     takrarStumbleCount,
     liveStatus,
-    showStabilityHeatmap,
-    setShowStabilityHeatmap,
-    hesitationThresholdMs,
-    changeHesitationThresholdMs,
-    confirmAfter,
-    changeConfirmAfter,
-    minConfidence,
-    changeMinConfidence,
-    selectedTier,
-    recommendedTier,
-    modelState,
-    downloadProgress,
+    vibrateOnMistake,
+    toggleVibrateOnMistake,
+    pauseOnMistake,
+    togglePauseOnMistake,
+    showStabilityHeatmap: heatmap.showStabilityHeatmap,
+    setShowStabilityHeatmap: heatmap.setShowStabilityHeatmap,
     isPreparingModel,
     engineInfo,
     engineError,
@@ -2314,10 +2267,10 @@ export function useRecitationSession({
     blockedWordIds,
     liveConfirmedErrorCount,
     errorsByPage,
-    bookmarksByPage,
-    heatmapOverlays,
-    heatmapRevision,
-    bumpHeatmapRevision,
+    bookmarksByPage: heatmap.bookmarksByPage,
+    heatmapOverlays: heatmap.heatmapOverlays,
+    heatmapRevision: heatmap.heatmapRevision,
+    bumpHeatmapRevision: heatmap.bumpHeatmapRevision,
     activeToastMistake,
     activeToastSlip,
     modalMutashabihatSlip,
@@ -2328,8 +2281,6 @@ export function useRecitationSession({
     subscribeAudioLevel,
     ensureEngineReady,
     preloadEngine,
-    selectTier,
-    deleteModel,
     startListening,
     stopListening,
     startScopedTurnRecitation,
@@ -2343,7 +2294,7 @@ export function useRecitationSession({
     stopVoiceSearch,
     clearToast,
     handleTapErrorWord,
-    handleDoubleTapWord,
+    handleDoubleTapWord: heatmap.handleDoubleTapWord,
     dismissToastAndClearGate,
     getMergedOverlays,
     buildSettingsProps,

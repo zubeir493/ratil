@@ -1,4 +1,4 @@
-import type { MushafPageData } from '@/data/mushafRepository';
+import { getMushafPage, type MushafPageData } from '@/data/mushafRepository';
 
 export type RevealUnit = 'word' | 'ayah';
 
@@ -239,6 +239,24 @@ export function setRecallFrontierForPage(
     return { page: page - 1, wordCount: previousPageWordCount };
   }
   return null;
+}
+
+export function resolvePassageStartWordIndex(
+  page: number,
+  passage: { surah: number; fromAyah: number }
+): number {
+  const idx = getMushafPage(page).recitableTokens.findIndex(
+    (tok) => tok.surah === passage.surah && tok.ayah === passage.fromAyah
+  );
+  return idx >= 0 ? idx : 0;
+}
+
+export function computePageStartFrontier(
+  page: number,
+  wordCount: number
+): RecallFrontier | null {
+  const prevTotal = page > 1 ? getMushafPage(page - 1).recitableTokens.length : 0;
+  return setRecallFrontierForPage(page, wordCount, prevTotal);
 }
 
 export function getEffectiveMicRevealedCount(options: {

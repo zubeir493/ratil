@@ -21,12 +21,9 @@ import {
   type AudioLevelSample,
 } from '@/engine/AudioCaptureService';
 import {
-  ModelDownloadPausedError,
   ModelManager,
   getRecommendedModelTier,
   type LocalModelState,
-  type ModelDownloadProgress,
-  type ModelTierId,
 } from '@/engine/ModelManager';
 import {
   LIVE_CONFIRM_POLICY,
@@ -118,14 +115,11 @@ export function Phase1DebugScreen() {
   const eventSeqRef = useRef(0);
   const unmountedRef = useRef(false);
 
-  const [selectedTier, setSelectedTier] = useState<ModelTierId>('lite');
   const [modelState, setModelState] = useState<LocalModelState | null>(null);
-  const [downloadProgress, setDownloadProgress] =
-    useState<ModelDownloadProgress | null>(null);
   const [isPreparingModel, setIsPreparingModel] = useState(false);
   const [engineInfo, setEngineInfo] = useState<TilawaModelInfo | null>(null);
   const [statusMessage, setStatusMessage] = useState(
-    'Ready. Download tilawa-v2-lite-c16-l128-int8 (23.5 MB) to initialize Tilawa v2.'
+    'Ready. Tap Init Engine to prepare bundled tilawa-v2-lite-c16-l128-int8 (23.5 MB).'
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -143,9 +137,9 @@ export function Phase1DebugScreen() {
   const [metrics, setMetrics] = useState<EnginePerformanceMetrics | null>(null);
   const [eventLog, setEventLog] = useState<LoggedEventItem[]>([]);
 
-  const refreshModelState = useCallback(async (tier: ModelTierId) => {
+  const refreshModelState = useCallback(async () => {
     try {
-      const state = await modelManagerRef.current!.getModelState(tier);
+      const state = await modelManagerRef.current!.getModelState('lite');
       if (!unmountedRef.current) {
         setModelState(state);
       }
@@ -158,7 +152,7 @@ export function Phase1DebugScreen() {
 
   useEffect(() => {
     unmountedRef.current = false;
-    void refreshModelState(selectedTier);
+    void refreshModelState();
     void audioServiceRef.current!.getPermissionStatus().then((p) => {
       if (!unmountedRef.current) setPermissionLabel(p.status);
     });
@@ -170,7 +164,7 @@ export function Phase1DebugScreen() {
       void engineAdapterRef.current?.dispose();
       void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
     };
-  }, [refreshModelState, selectedTier]);
+  }, [refreshModelState]);
 
   const appendEvent = useCallback((event: EngineEvent) => {
     const summary = summarizeEvent(event);
@@ -181,22 +175,17 @@ export function Phase1DebugScreen() {
     setEventLog((prev) => [{ key, ...summary }, ...prev].slice(0, MAX_EVENT_LOG));
   }, []);
 
-  const handleDownloadAndInit = useCallback(async () => {
+  const handleInitBundledModel = useCallback(async () => {
     if (isPreparingModel || isStreaming) return;
     setErrorMessage(null);
     setIsPreparingModel(true);
-    setStatusMessage(`Checking ${selectedTier} model on device...`);
+    setStatusMessage('Preparing bundled Lite v2 model on device...');
 
     try {
-      const ensured = await modelManagerRef.current!.ensureModel(selectedTier, {
+      const ensured = await modelManagerRef.current!.ensureBundledLiteModel({
         onProgress: (p) => {
           if (unmountedRef.current) return;
-          setDownloadProgress(p);
-          if (p.phase === 'downloading') {
-            setStatusMessage(
-              `Downloading ${selectedTier}: ${formatBytes(p.bytesWritten)} / ${formatBytes(p.totalBytes)} (${(p.fraction * 100).toFixed(0)}%)`
-            );
-          } else if (p.phase === 'verifying') {
+          if (p.phase === 'verifying') {
             setStatusMessage('Verifying SHA-256 checksum on disk...');
           } else if (p.phase === 'ready') {
             setStatusMessage('Model verified. Initializing ONNX Runtime session...');
@@ -204,7 +193,7 @@ export function Phase1DebugScreen() {
         },
       });
 
-      await refreshModelState(selectedTier);
+      await refreshModelState();
       const info = await engineAdapterRef.current!.initialize({
         modelPath: ensured.localPath,
         descriptor: ensured.descriptor,
@@ -214,53 +203,32 @@ export function Phase1DebugScreen() {
       if (!unmountedRef.current) {
         setEngineInfo(info);
         setStatusMessage(
-          `Engine ready (${ensured.fromCache ? 'cached' : 'fresh download'}): ${info.id}@${info.version} on ${info.backend}`
+          `Engine ready (${ensured.fromCache ? 'cached' : 'bundled copy'}): ${info.id}@${info.version} on ${info.backend}`
         );
       }
     } catch (err) {
-      if (err instanceof ModelDownloadPausedError) {
-        setStatusMessage('Download paused. Tap Download / Resume to continue.');
-      } else {
-        const msg = err instanceof Error ? err.message : String(err);
-        setErrorMessage(msg);
-        setStatusMessage('Initialization failed.');
-      }
-      await refreshModelState(selectedTier);
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(msg);
+      setStatusMessage('Initialization failed.');
+      await refreshModelState();
     } finally {
       if (!unmountedRef.current) {
         setIsPreparingModel(false);
       }
     }
-  }, [isPreparingModel, isStreaming, refreshModelState, selectedTier]);
-
-  const handlePauseDownload = useCallback(async () => {
-    const paused = await modelManagerRef.current!.pauseDownload(selectedTier);
-    if (paused) {
-      setStatusMessage('Pausing download and saving resume state...');
-    }
-  }, [selectedTier]);
+  }, [isPreparingModel, isStreaming, refreshModelState]);
 
   const handleVerifyModel = useCallback(async () => {
     setErrorMessage(null);
     setStatusMessage('Running native SHA-256 verification...');
-    const res = await modelManagerRef.current!.verifyModel(selectedTier);
-    await refreshModelState(selectedTier);
+    const res = await modelManagerRef.current!.verifyModel('lite');
+    await refreshModelState();
     if (res.valid) {
       setStatusMessage(`SHA-256 verified: ${res.sha256?.slice(0, 16)}...`);
     } else {
       setErrorMessage('SHA-256 verification failed or model missing.');
     }
-  }, [refreshModelState, selectedTier]);
-
-  const handleDeleteModel = useCallback(async () => {
-    if (isStreaming) return;
-    await engineAdapterRef.current!.dispose();
-    setEngineInfo(null);
-    await modelManagerRef.current!.deleteModel(selectedTier);
-    setDownloadProgress(null);
-    await refreshModelState(selectedTier);
-    setStatusMessage(`Cleared cached ${selectedTier} model.`);
-  }, [isStreaming, refreshModelState, selectedTier]);
+  }, [refreshModelState]);
 
   const handleStartStreaming = useCallback(async () => {
     if (isStreaming || isPreparingModel) return;
@@ -401,45 +369,13 @@ export function Phase1DebugScreen() {
         ]}
       >
         <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-          1. Model Tier & Integrity
+          1. Bundled Model &amp; Integrity
         </Text>
 
-        <View style={styles.tierRow}>
-          {(['lite', 'full'] as ModelTierId[]).map((tier) => {
-            const active = selectedTier === tier;
-            return (
-              <Pressable
-                key={tier}
-                disabled={isPreparingModel || isStreaming}
-                onPress={() => {
-                  setSelectedTier(tier);
-                  setEngineInfo(null);
-                }}
-                style={[
-                  styles.tierButton,
-                  {
-                    borderColor: active ? theme.accent : theme.border,
-                    backgroundColor: active ? theme.accentSoft : theme.surfaceElevated,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tierTitle,
-                    { color: active ? theme.accent : theme.textPrimary },
-                  ]}
-                >
-                  {tier === 'lite' ? 'Lite v2 · 23.5 MB' : 'Full v2 · 64.7 MB'}
-                </Text>
-                <Text style={[styles.tierSub, { color: theme.textMuted }]}>
-                  {tier === 'lite' ? 'tilawa-v2-lite-c16' : 'tilawa-v2-full-c16'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
         <View style={styles.metaGrid}>
+          <Text style={[styles.metaText, { color: theme.textMuted }]}>
+            Model: <Text style={{ color: theme.textPrimary }}>Lite v2 (tilawa-v2-lite-c16 · 23.5 MB)</Text>
+          </Text>
           <Text style={[styles.metaText, { color: theme.textMuted }]}>
             Status: <Text style={{ color: theme.textPrimary }}>{modelState?.status ?? 'checking'}</Text>
           </Text>
@@ -451,24 +387,10 @@ export function Phase1DebugScreen() {
           </Text>
         </View>
 
-        {downloadProgress && downloadProgress.phase === 'downloading' && (
-          <View style={[styles.progressTrack, { backgroundColor: theme.surfaceElevated }]}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  backgroundColor: theme.accent,
-                  width: `${Math.round(downloadProgress.fraction * 100)}%`,
-                },
-              ]}
-            />
-          </View>
-        )}
-
         <View style={styles.buttonRow}>
           <Pressable
             disabled={isPreparingModel || isStreaming}
-            onPress={handleDownloadAndInit}
+            onPress={handleInitBundledModel}
             style={[
               styles.primaryButton,
               {
@@ -491,46 +413,22 @@ export function Phase1DebugScreen() {
                   },
                 ]}
               >
-                {modelState?.canResume
-                  ? 'Resume & Init'
-                  : modelState?.status === 'verified'
-                    ? 'Load & Init Engine'
-                    : 'Download & Init'}
+                {modelState?.status === 'verified'
+                  ? 'Load & Init Engine'
+                  : 'Unpack & Init Engine'}
               </Text>
             )}
           </Pressable>
 
-          {isPreparingModel && (
+          {!isPreparingModel && modelState?.status !== 'missing' && (
             <Pressable
-              onPress={handlePauseDownload}
+              onPress={handleVerifyModel}
               style={[styles.secondaryButton, { borderColor: theme.border }]}
             >
               <Text style={[styles.secondaryButtonText, { color: theme.textPrimary }]}>
-                Pause
+                Verify
               </Text>
             </Pressable>
-          )}
-
-          {!isPreparingModel && modelState?.status !== 'missing' && (
-            <>
-              <Pressable
-                onPress={handleVerifyModel}
-                style={[styles.secondaryButton, { borderColor: theme.border }]}
-              >
-                <Text style={[styles.secondaryButtonText, { color: theme.textPrimary }]}>
-                  Verify
-                </Text>
-              </Pressable>
-              <Pressable
-                disabled={isStreaming}
-                onPress={handleDeleteModel}
-                style={[styles.secondaryButton, { borderColor: theme.border }]}
-              >
-                <Text style={[styles.secondaryButtonText, { color: theme.errorConfirmed }]}>
-                  Delete
-                </Text>
-              </Pressable>
-            </>
           )}
         </View>
 
@@ -764,40 +662,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  tierRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  tierButton: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 10,
-    gap: 2,
-  },
-  tierTitle: {
-    fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 13,
-  },
-  tierSub: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11,
-  },
   metaGrid: {
     gap: 3,
   },
   metaText: {
     fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
-  },
-  progressTrack: {
-    height: 6,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
   },
   buttonRow: {
     flexDirection: 'row',

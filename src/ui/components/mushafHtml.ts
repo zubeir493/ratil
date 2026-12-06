@@ -151,7 +151,7 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
 #highlights {position:fixed;inset:0;pointer-events:none;z-index:-2}
 .hl {position:fixed;border-radius:0;box-sizing:border-box;transition:background-color 140ms ease}
 .hl.confirmed {background:var(--errorBg);border-bottom:2px dashed var(--mistake)}
-.hl.resolved {background:var(--resolvedBg);border-bottom:1.5px solid var(--correct)}
+.hl.resolved {background:var(--resolvedBg)}
 .hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}
 .hl.qari {background:var(--qariBg)}
 .hl.locked {background:var(--locked)}
@@ -184,14 +184,13 @@ ${paletteSelectors}
     80% {transform:translateX(-1px)}
     100% {transform:translateX(0)}
   }
-  @keyframes ratilAyahComplete {
-    0% {transform:scale(1);filter:drop-shadow(0 0 0 transparent)}
-    45% {transform:scale(1.14);filter:drop-shadow(0 0 4px var(--gold))}
-    100% {transform:scale(1);filter:drop-shadow(0 0 0 transparent)}
+  @keyframes ratilWordReveal {
+    from {opacity:0;transform:translateY(3px)}
+    to {opacity:1;transform:translateY(0)}
   }
   .hl.hesitation {animation:ratilHesitationDraw 320ms linear 1}
   .word.mistake-nudge {animation:ratilMistakeNudge 220ms ease-out 1}
-  [data-marker].ayah-complete {animation:ratilAyahComplete 260ms ease-out 1}
+  .word.word-reveal bdo {animation:ratilWordReveal 220ms cubic-bezier(0.22,1,0.36,1) 1}
 }
 @media (prefers-reduced-motion: reduce) {
   .word bdo {transition:none}
@@ -219,6 +218,7 @@ let lastActiveIndex = -1;
 let lastClasses = null;
 let lastColors = null;
 let cursorShown = false;
+let lastCursorTop = -1;
 const hasClass = (cls, name) => Boolean(cls && cls.split(' ').indexOf(name) !== -1);
 const toneOf = (cls) => {
   if (!cls) return null;
@@ -278,6 +278,7 @@ const moveCursor = (index, colors) => {
   if (!hasCursor) return;
   if (index < 0 || !wordBoxes[index]) {
     cursorShown = false;
+    lastCursorTop = -1;
     cursor.style.opacity = '0';
     return;
   }
@@ -291,7 +292,8 @@ const moveCursor = (index, colors) => {
   const left = box[0] + 'px';
   const top = (box[1] + cursorTopOffset) + 'px';
   const width = box[2] + 'px';
-  if (!cursorShown) {
+  const changedRow = !cursorShown || Math.abs(lastCursorTop - box[1]) > 1;
+  if (changedRow) {
     cursor.className = '';
     cursor.style.left = left;
     cursor.style.top = top;
@@ -307,6 +309,7 @@ const moveCursor = (index, colors) => {
     cursor.style.width = width;
     cursor.style.opacity = '1';
   }
+  lastCursorTop = box[1];
 };
 const paintHighlights = (classes, activeIndex) => {
   if (!hasHighlights || !classes || !wordBoxes.length) return;
@@ -387,7 +390,6 @@ window.layoutMushaf = (fontSize, rowHeight, positions) => {
 };
 window.paintMushaf = (palette, colors, classes, activeIndex = -1) => {
   const prevClasses = lastClasses;
-  const prevActiveIndex = lastActiveIndex;
   container.className = palette;
   for (const [key, value] of Object.entries(colors)) {
     container.style.setProperty('--' + key, value);
@@ -397,10 +399,12 @@ window.paintMushaf = (palette, colors, classes, activeIndex = -1) => {
     let nextCls = classes[i];
     const prevCls = prevClasses ? prevClasses[i] : '';
     const newlyConfirmed = hasClass(nextCls, 'confirmed') && !hasClass(prevCls, 'confirmed');
+    const keepRevealAnim =
+      !hasClass(nextCls, 'masked') &&
+      Boolean(prevCls) &&
+      (hasClass(prevCls, 'masked') || hasClass(prevCls, 'word-reveal'));
     if (newlyConfirmed) nextCls += ' mistake-nudge';
-    if (isMarkerWord(i) && i > 0 && prevActiveIndex >= 0 && prevActiveIndex < i - 1 && activeIndex >= i - 1) {
-      nextCls += ' ayah-complete';
-    }
+    if (keepRevealAnim) nextCls += ' word-reveal';
     if (words[i].className !== nextCls) words[i].className = nextCls;
   }
   lastActiveIndex = activeIndex;

@@ -12,6 +12,7 @@ export class File {
   async text() { return ''; }
   async write() {}
   delete() {}
+  async copy() {}
   async move() {}
   async digest() { return ''; }
   static createDownloadTask() { throw new Error('Mock File.createDownloadTask not implemented'); }

@@ -5,9 +5,20 @@ import { getMushafPage, getPageAyahRanges, getPageForAyah, getPageForWord } from
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
 import { activateErrorGate } from '@/hifdh/errorGate';
 import {
+  computePageStartFrontier,
+  getEffectiveMicRevealedCount,
+  resolvePassageStartWordIndex,
+} from '@/hifdh/autoRevealController';
+import {
   MAX_SKIP_HIGHLIGHT_WORDS,
+  SUSPECTED_SILENCE_FALLBACK_MS,
+  clampBlindRevealProgress,
+  computeContiguousBlindRevealUpdate,
+  createBlindRevealAnchorState,
   evaluateCheckerEventForUi,
+  flushRecitationSessionOnStop,
   shouldAcceptPositionLock,
+  shouldPromoteSuspectedEventOnSilence,
 } from '@/state/recitationErrorPolicy';
 
 function makeEvidenceFromPhones(ref: ReturnType<typeof loadReferenceIndex>, chars: string[], startFrame = 0) {
@@ -37,38 +48,48 @@ function getRef() {
 }
 
 describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
-  it('blocks premature mid-page teleports to the next page while allowing bottom-to-top page turns', () => {
+  it('allows fast within-surah recitation & 2-4 ayah skips while blocking cross-surah teleports', () => {
     // Page 3 spans 2:6..2:16; Page 4 begins at 2:17
     expect(getPageForAyah(2, 8)).toBe(3);
     expect(getPageForAyah(2, 16)).toBe(3);
     expect(getPageForAyah(2, 17)).toBe(4);
 
-    // Mid-page (2:8 -> 2:17 on Page 4): REJECT teleport!
-    const midPageTeleport = shouldAcceptPositionLock({
+    // Fast within-surah cross-page flow (2:8 -> 2:17 on Page 4): ACCEPT so approvedWord never freezes!
+    const fastCrossPage = shouldAcceptPositionLock({
       approvedWord: { surah: 2, ayah: 8, word: 4 },
       nextWord: { surah: 2, ayah: 17, word: 2 },
       spanStart: { surah: 2, ayah: 17, word: 1 },
       activePage: 3,
     });
-    expect(midPageTeleport.accept).toBe(false);
+    expect(fastCrossPage.accept).toBe(true);
 
-    // Mid-page 6-ayah jump on the same page (2:7 -> 2:15): REJECT teleport!
-    const samePageJump = shouldAcceptPositionLock({
+    // 3-4 ayah skip within active surah: ACCEPT!
+    const shortSkipInSurah = shouldAcceptPositionLock({
       approvedWord: { surah: 2, ayah: 7, word: 4 },
-      nextWord: { surah: 2, ayah: 15, word: 3 },
-      spanStart: { surah: 2, ayah: 15, word: 1 },
+      nextWord: { surah: 2, ayah: 11, word: 3 },
+      spanStart: { surah: 2, ayah: 11, word: 1 },
       activePage: 3,
     });
-    expect(samePageJump.accept).toBe(false);
+    expect(shortSkipInSurah.accept).toBe(true);
 
-    // Natural bottom-of-page continuation (2:16:11 -> 2:17:1 on Page 4): ACCEPT!
-    const naturalPageTurn = shouldAcceptPositionLock({
+    // Cross-surah mutashabih teleport without continuation: REJECT!
+    const crossSurahTeleport = shouldAcceptPositionLock({
       approvedWord: { surah: 2, ayah: 16, word: 11 },
-      nextWord: { surah: 2, ayah: 17, word: 1 },
-      spanStart: { surah: 2, ayah: 16, word: 10 },
+      nextWord: { surah: 18, ayah: 1, word: 1 },
+      spanStart: { surah: 18, ayah: 1, word: 1 },
       activePage: 3,
     });
-    expect(naturalPageTurn.accept).toBe(true);
+    expect(crossSurahTeleport).toEqual({ accept: false, reason: 'cross_surah_teleport' });
+
+    // Natural surah-end continuation when explicitly allowed: ACCEPT!
+    const validContinuation = shouldAcceptPositionLock({
+      approvedWord: { surah: 1, ayah: 7, word: 9 },
+      nextWord: { surah: 2, ayah: 1, word: 1 },
+      spanStart: { surah: 2, ayah: 1, word: 1 },
+      activePage: 2,
+      allowSurahContinuation: true,
+    });
+    expect(validContinuation.accept).toBe(true);
   });
 
   it('caps multi-ayah skipped_passage events locally so 6+ ayahs and the next page never turn red', () => {
@@ -107,6 +128,7 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
       activeGate: null,
       approvedWord: { surah: 2, ayah: 8, word: 2 },
       activePage: 3,
+      pauseOnMistake: true,
     });
 
     expect(decision.action).toBe('confirm');
@@ -119,14 +141,14 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     }
   });
 
-  it('ignores suspected flicker, post-gate future cascades, and unreached next-page errors', () => {
+  it('never drops ahead confirmed mistakes within active surah and respects Pause on Mistake toggle', () => {
     const gate = activateErrorGate(null, 'skip-1', [
       { surah: 2, ayah: 8, word: 3 },
       { surah: 2, ayah: 8, word: 4 },
     ]);
     expect(gate).not.toBeNull();
 
-    // 1. Unconfirmed suspected events never paint highlights or block
+    // 1. Raw unconfirmed suspected events do not directly paint highlights before silence fallback
     const suspectedDecision = evaluateCheckerEventForUi({
       event: {
         type: 'checker',
@@ -145,8 +167,8 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     });
     expect(suspectedDecision.action).toBe('ignore');
 
-    // 2. Trailing confirmed events past an active gate are suppressed (no cascade!)
-    const trailingDecision = evaluateCheckerEventForUi({
+    // 2. When Pause on Mistake is ON, trailing events behind an active gate are suppressed
+    const trailingPaused = evaluateCheckerEventForUi({
       event: {
         type: 'checker',
         v: 1,
@@ -161,15 +183,40 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
       activeGate: gate,
       approvedWord: { surah: 2, ayah: 8, word: 2 },
       activePage: 3,
+      pauseOnMistake: true,
     });
-    expect(trailingDecision.action).toBe('ignore');
+    expect(trailingPaused.action).toBe('ignore');
 
-    // 3. Confirmed event on unreached Page 4 while still mid-Page 3 is ignored!
-    const nextPageDecision = evaluateCheckerEventForUi({
+    // 3. When Pause on Mistake is OFF (default), future mistakes keep confirming cleanly
+    const trailingUnpaused = evaluateCheckerEventForUi({
       event: {
         type: 'checker',
         v: 1,
-        id: 'next-page-ghost',
+        id: 'trail-2',
+        timeMs: 2600,
+        state: 'confirmed',
+        errorClass: 'wrong_word',
+        location: { surah: 2, ayah: 12, word: 2 },
+        confidence: 0.9,
+      },
+      rawWords: [{ surah: 2, ayah: 12, word: 2 }],
+      activeGate: gate,
+      approvedWord: { surah: 2, ayah: 8, word: 2 },
+      activePage: 3,
+      pauseOnMistake: false,
+    });
+    expect(trailingUnpaused).toEqual({
+      action: 'confirm',
+      words: [{ surah: 2, ayah: 12, word: 2 }],
+      blocksProgress: false,
+    });
+
+    // 4. Confirmed mistake ahead on next page within active surah is NOT discarded when approvedWord lags
+    const aheadNextPageDecision = evaluateCheckerEventForUi({
+      event: {
+        type: 'checker',
+        v: 1,
+        id: 'ahead-next-page',
         timeMs: 3000,
         state: 'confirmed',
         errorClass: 'wrong_word',
@@ -181,7 +228,78 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
       approvedWord: { surah: 2, ayah: 9, word: 4 },
       activePage: 3,
     });
-    expect(nextPageDecision.action).toBe('ignore');
+    expect(aheadNextPageDecision).toEqual({
+      action: 'confirm',
+      words: [{ surah: 2, ayah: 17, word: 1 }],
+      blocksProgress: false,
+    });
+  });
+
+  it('promotes open suspected mistakes after 1.8s silence fallback when confident and in scope', () => {
+    expect(SUSPECTED_SILENCE_FALLBACK_MS).toBe(1800);
+
+    const suspected: CheckerEvent = {
+      type: 'checker',
+      v: 1,
+      id: 'susp-pause-1',
+      timeMs: 2100,
+      state: 'suspected',
+      errorClass: 'wrong_word',
+      location: { surah: 2, ayah: 8, word: 4 },
+      confidence: 0.56,
+    };
+
+    const promoted = shouldPromoteSuspectedEventOnSilence(suspected, {
+      approvedWord: { surah: 2, ayah: 8, word: 3 },
+      minConfidence: 0.54,
+    });
+    expect(promoted?.state).toBe('confirmed');
+
+    const lowConf = shouldPromoteSuspectedEventOnSilence(
+      { ...suspected, confidence: 0.42 },
+      { approvedWord: { surah: 2, ayah: 8, word: 3 }, minConfidence: 0.54 }
+    );
+    expect(lowConf).toBeNull();
+
+    const crossSurah = shouldPromoteSuspectedEventOnSilence(
+      { ...suspected, location: { surah: 3, ayah: 1, word: 1 } },
+      { approvedWord: { surah: 2, ayah: 8, word: 3 }, minConfidence: 0.54 }
+    );
+    expect(crossSurah).toBeNull();
+  });
+
+  it('flushes trailing end() events before disposing on stop', async () => {
+    const order: string[] = [];
+    const seenIds: string[] = [];
+    const trailingConfirmed: CheckerEvent = {
+      type: 'checker',
+      v: 1,
+      id: 'final-word-mistake',
+      timeMs: 4900,
+      state: 'confirmed',
+      errorClass: 'omitted_word',
+      location: { surah: 2, ayah: 10, word: 5 },
+      confidence: 0.88,
+    };
+
+    const mockSession = {
+      state: 'active',
+      async end() {
+        order.push('end');
+        return [trailingConfirmed];
+      },
+      dispose() {
+        order.push('dispose');
+      },
+    };
+
+    await flushRecitationSessionOnStop(mockSession, (ev) => {
+      order.push(`event:${ev.type}`);
+      if (ev.type === 'checker') seenIds.push(ev.id);
+    });
+
+    expect(order).toEqual(['end', 'event:checker', 'dispose']);
+    expect(seenIds).toEqual(['final-word-mistake']);
   });
 
   it('isolates real Tilawa slip+jump on Al-Baqarah without highlighting 6+ ayahs or Page 4', () => {
@@ -281,15 +399,25 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
       })
     ).toEqual({ accept: true });
 
-    // Once locked on Page 4 (2:18), mutashabih teleports onto Page 11 (2:71) are rejected
+    // Once locked on Page 4 (2:18), cross-surah mutashabih teleports onto Surah 18 are rejected,
+    // while same-surah skips remain allowed so approvedWord never freezes mid-surah.
     expect(
       shouldAcceptPositionLock({
         approvedWord: { surah: 2, ayah: 18, word: 2 },
-        nextWord: { surah: 2, ayah: 71, word: 1 },
-        spanStart: { surah: 2, ayah: 71, word: 1 },
+        nextWord: { surah: 2, ayah: 21, word: 1 },
+        spanStart: { surah: 2, ayah: 21, word: 1 },
         activePage: 4,
       })
-    ).toEqual({ accept: false, reason: 'multi_page_jump' });
+    ).toEqual({ accept: true });
+
+    expect(
+      shouldAcceptPositionLock({
+        approvedWord: { surah: 2, ayah: 18, word: 2 },
+        nextWord: { surah: 18, ayah: 1, word: 1 },
+        spanStart: { surah: 18, ayah: 1, word: 1 },
+        activePage: 4,
+      })
+    ).toEqual({ accept: false, reason: 'cross_surah_teleport' });
   });
 
   it('locks locally on Page 4 during same-surah mutashabih confusion (2:17-18 -> 2:71 on Page 11 -> 2:19)', () => {
@@ -497,5 +625,178 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     strictPageSession.endEvidence();
 
     expect(strictSurahs).not.toContain(20);
+  });
+});
+
+describe('Contiguous Blind Reveal Policy', () => {
+  it('reveals and moves cursor together on contiguous locks while blocking unconfirmed skips and dumps', () => {
+    // Locking word 0 moves cursor AND reveals word 0 (no empty-placeholder highlight)
+    const w0 = computeContiguousBlindRevealUpdate({
+      prevProgress: null,
+      lockedPage: 4,
+      lockedPageWordIndex: 0,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(w0.cursorAccepted).toBe(true);
+    expect(w0.revealUpToPage).toBe(4);
+    expect(w0.revealCount).toBe(1);
+    expect(w0.nextProgress).toEqual({
+      prefix: { page: 4, maxLockedIndex: 0 },
+      segment: null,
+      pendingJump: null,
+    });
+
+    // Sequential step to word 1 moves cursor and reveals words 0..1 immediately
+    const w1 = computeContiguousBlindRevealUpdate({
+      prevProgress: w0.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: 1,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(w1.cursorAccepted).toBe(true);
+    expect(w1.revealUpToPage).toBe(4);
+    expect(w1.revealCount).toBe(2);
+    expect(w1.nextProgress.prefix).toEqual({ page: 4, maxLockedIndex: 1 });
+
+    // Lone initial jump (word 12 when target starts at 0) holds cursor and reveals nothing yet
+    const farInitial = computeContiguousBlindRevealUpdate({
+      prevProgress: null,
+      lockedPage: 4,
+      lockedPageWordIndex: 12,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(farInitial.cursorAccepted).toBe(false);
+    expect(farInitial.revealCount).toBeNull();
+    expect(farInitial.manualRevealTokens).toEqual([]);
+    expect(farInitial.nextProgress.prefix).toBeNull();
+    expect(farInitial.nextProgress.pendingJump).toEqual({ page: 4, maxLockedIndex: 12 });
+
+    // Sequential confirmation step at word 13 moves cursor AND reveals words 12..13 without dumping 0..11
+    const farSeq = computeContiguousBlindRevealUpdate({
+      prevProgress: farInitial.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: 13,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(farSeq.cursorAccepted).toBe(true);
+    expect(farSeq.revealCount).toBeNull();
+    expect(farSeq.manualRevealTokens).toEqual([
+      { page: 4, index: 12 },
+      { page: 4, index: 13 },
+    ]);
+    expect(farSeq.nextProgress.segment).toEqual({ page: 4, maxLockedIndex: 13 });
+
+    // Mid-session skip (prefix 1 -> lone word 9) does NOT move cursor onto unrecited placeholder or dump 2..8
+    const skipAhead = computeContiguousBlindRevealUpdate({
+      prevProgress: w1.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: 9,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(skipAhead.cursorAccepted).toBe(false);
+    expect(skipAhead.revealCount).toBeNull();
+    expect(skipAhead.manualRevealTokens).toEqual([]);
+    expect(skipAhead.nextProgress.prefix).toEqual({ page: 4, maxLockedIndex: 1 });
+
+    const resume10 = computeContiguousBlindRevealUpdate({
+      prevProgress: skipAhead.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: 10,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(resume10.cursorAccepted).toBe(true);
+    expect(resume10.revealCount).toBeNull();
+    expect(resume10.manualRevealTokens).toEqual([
+      { page: 4, index: 9 },
+      { page: 4, index: 10 },
+    ]);
+
+    const resume11 = computeContiguousBlindRevealUpdate({
+      prevProgress: resume10.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: 11,
+      targetStartPage: 4,
+      targetStartWordIndex: 0,
+    });
+    expect(resume11.cursorAccepted).toBe(true);
+    expect(resume11.manualRevealTokens).toEqual([
+      { page: 4, index: 10 },
+      { page: 4, index: 11 },
+    ]);
+  });
+
+  it('keeps prior ayahs, prior surahs, and prior pages visible when anchoring Hide at cursor or target', () => {
+    const page604 = getMushafPage(604);
+    const page1 = getMushafPage(1);
+    const surah113Idx = resolvePassageStartWordIndex(604, { surah: 113, fromAyah: 1 });
+    expect(surah113Idx).toBeGreaterThan(0);
+
+    // Selecting Surah 113 on Page 604 preserves Pages 1..603 AND Surah 112 above Surah 113
+    const surah113Floor = computePageStartFrontier(604, surah113Idx);
+    expect(surah113Floor).toEqual({ page: 604, wordCount: surah113Idx });
+    expect(
+      getEffectiveMicRevealedCount({
+        page: 1,
+        pageTotalWords: page1.recitableTokens.length,
+        frontier: surah113Floor,
+        micProgress: {},
+      })
+    ).toBe(page1.recitableTokens.length);
+    expect(
+      getEffectiveMicRevealedCount({
+        page: 604,
+        pageTotalWords: page604.recitableTokens.length,
+        frontier: surah113Floor,
+        micProgress: {},
+      })
+    ).toBe(surah113Idx);
+
+    // Anchoring Hide mid-page at cursor token 22 keeps pages < 4 and tokens 0..22 visible,
+    // and locking word 23 reveals and highlights word 23 immediately without lag
+    const cursorAnchor = createBlindRevealAnchorState(4, 22);
+    const cursorFloor = computePageStartFrontier(4, 23);
+    expect(cursorFloor).toEqual({ page: 4, wordCount: 23 });
+
+    const lock23 = computeContiguousBlindRevealUpdate({
+      prevProgress: cursorAnchor,
+      lockedPage: 4,
+      lockedPageWordIndex: 23,
+    });
+    expect(lock23.cursorAccepted).toBe(true);
+    expect(lock23.revealCount).toBe(24);
+
+    const lock24 = computeContiguousBlindRevealUpdate({
+      prevProgress: lock23.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: 24,
+    });
+    expect(lock24.cursorAccepted).toBe(true);
+    expect(lock24.revealCount).toBe(25);
+
+    // Clamping on error gate rewinds anchor before blocked word
+    expect(clampBlindRevealProgress(lock24.nextProgress, 4, 21)).toEqual({
+      prefix: { page: 4, maxLockedIndex: 20 },
+      segment: null,
+      pendingJump: null,
+    });
+  });
+
+  it('completes previous page on sequential page turn cleanly', () => {
+    const pageTurn = computeContiguousBlindRevealUpdate({
+      prevProgress: createBlindRevealAnchorState(4, 48),
+      lockedPage: 5,
+      lockedPageWordIndex: 1,
+      prevPageTotalWords: 50,
+    });
+    expect(pageTurn.cursorAccepted).toBe(true);
+    expect(pageTurn.completedPreviousPage).toEqual({ page: 4, count: 50 });
+    expect(pageTurn.revealUpToPage).toBe(5);
+    expect(pageTurn.revealCount).toBe(2);
   });
 });

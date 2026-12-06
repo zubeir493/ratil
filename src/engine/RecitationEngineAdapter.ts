@@ -21,12 +21,10 @@ import {
   type WordRef,
 } from '@tilawa/core';
 import phrasesAsset from '@tilawa/core/assets/phrases-v1.json';
-import referenceV2Asset from '@tilawa/core/assets/ref-v2.json';
 import referenceV3Asset from '@tilawa/core/assets/ref-v3.json';
 import type { ModelDescriptor, ModelTierId } from './ModelManager';
 
 export type AnyReferenceAsset = ReferenceAsset | ReferenceAssetV3;
-const REF_V2: AnyReferenceAsset = referenceV2Asset as ReferenceAsset;
 const REF_V3: AnyReferenceAsset = referenceV3Asset as ReferenceAssetV3;
 
 export type EngineRuntimeKind =
@@ -211,6 +209,7 @@ export class AudioCoalescingPump {
   private pending: Float32Array[] = [];
   private pendingSamples = 0;
   private inFlight = false;
+  private drainPromise: Promise<void> | null = null;
   private disposed = false;
   private readonly maxBacklogSamples: number;
   private readonly maxBatchSamples: number;
@@ -253,51 +252,70 @@ export class AudioCoalescingPump {
     }
   }
 
-  private async drain(): Promise<void> {
-    if (this.inFlight || this.disposed) return;
+  private drain(): Promise<void> {
+    if (this.drainPromise) return this.drainPromise;
+    if (this.disposed || this.pending.length === 0) return Promise.resolve();
     this.inFlight = true;
-    try {
-      while (!this.disposed && this.pending.length > 0) {
-        let takeCount = 0;
-        let takeSamples = 0;
-        while (takeCount < this.pending.length) {
-          const partLen = this.pending[takeCount]!.length;
-          if (takeCount > 0 && takeSamples + partLen > this.maxBatchSamples) break;
-          takeSamples += partLen;
-          takeCount += 1;
-        }
+    const run = (async () => {
+      try {
+        while (!this.disposed && this.pending.length > 0) {
+          let takeCount = 0;
+          let takeSamples = 0;
+          while (takeCount < this.pending.length) {
+            const partLen = this.pending[takeCount]!.length;
+            if (takeCount > 0 && takeSamples + partLen > this.maxBatchSamples) break;
+            takeSamples += partLen;
+            takeCount += 1;
+          }
 
-        let batch: Float32Array;
-        if (takeCount === 1) {
-          batch = this.pending.shift()!;
-        } else {
-          const parts = this.pending.splice(0, takeCount);
-          batch = new Float32Array(takeSamples);
-          let offset = 0;
-          for (const part of parts) {
-            batch.set(part, offset);
-            offset += part.length;
+          let batch: Float32Array;
+          if (takeCount === 1) {
+            batch = this.pending.shift()!;
+          } else {
+            const parts = this.pending.splice(0, takeCount);
+            batch = new Float32Array(takeSamples);
+            let offset = 0;
+            for (const part of parts) {
+              batch.set(part, offset);
+              offset += part.length;
+            }
+          }
+          this.pendingSamples = Math.max(0, this.pendingSamples - batch.length);
+
+          await this.deliver(batch, this.sampleRate);
+
+          // Yield to the event loop between catch-up bursts so UI touches & scrolling stay responsive.
+          if (!this.disposed && this.pending.length > 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
           }
         }
-        this.pendingSamples = Math.max(0, this.pendingSamples - batch.length);
-
-        await this.deliver(batch, this.sampleRate);
-
-        // Yield to the event loop between catch-up bursts so UI touches & scrolling stay responsive.
+      } catch (err) {
+        if (!this.disposed) {
+          this.onError?.(err);
+        }
+      } finally {
+        this.inFlight = false;
+        this.drainPromise = null;
         if (!this.disposed && this.pending.length > 0) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          void this.drain();
         }
       }
-    } catch (err) {
-      if (!this.disposed) {
-        this.onError?.(err);
-      }
-    } finally {
-      this.inFlight = false;
-      if (!this.disposed && this.pending.length > 0) {
-        void this.drain();
+    })();
+    this.drainPromise = run;
+    return run;
+  }
+
+  async flushAndDispose(): Promise<void> {
+    while (!this.disposed && (this.inFlight || this.pending.length > 0)) {
+      if (this.drainPromise) {
+        await this.drainPromise;
+      } else if (this.pending.length > 0) {
+        await this.drain();
+      } else {
+        break;
       }
     }
+    this.dispose();
   }
 
   dispose(): void {
@@ -307,14 +325,16 @@ export class AudioCoalescingPump {
   }
 }
 
-export const LIVE_CONFIRM_POLICY: SessionPolicy = {
-  confirm: { after: 'delay', ms: 2500 },
-  minConfidence: 0.6,
+export const DEFAULT_LIVE_MIN_CONFIDENCE = 0.54;
+
+export const LIVE_CONFIRM_POLICY = {
+  confirm: { after: 'next-word' as const },
+  minConfidence: DEFAULT_LIVE_MIN_CONFIDENCE,
   countSelfCorrections: false,
   evidenceMs: DEFAULT_EVIDENCE_MS,
-  lockSessionSurah: true,
+  lockSessionSurah: true as const,
   acquireMs: DEFAULT_ACQUIRE_MS,
-};
+} satisfies SessionPolicy;
 
 export function resolveLiveSessionPolicy(policy?: SessionPolicy): SessionPolicy {
   return {
@@ -363,10 +383,7 @@ export function defaultThreadsForPlatform(): number {
   return 2;
 }
 
-export function referenceAssetForInventory(inventoryId?: string): AnyReferenceAsset {
-  if (inventoryId === 'muaalem-v3_2-phonemes') {
-    return REF_V2;
-  }
+export function referenceAssetForInventory(_inventoryId?: string): AnyReferenceAsset {
   return REF_V3;
 }
 
@@ -574,9 +591,7 @@ export function getCheckerHighlightWords(
 
   const candidates = overrideReference
     ? [overrideReference]
-    : activeReferenceAsset === REF_V2
-      ? [REF_V2, REF_V3]
-      : [REF_V3, REF_V2];
+    : [REF_V3];
 
   for (const candidateRef of candidates) {
     const { phonemes, words, wordAt } = getOrLoadReferenceIndex(candidateRef);
