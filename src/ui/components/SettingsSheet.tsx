@@ -1,9 +1,9 @@
 ﻿import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
 import { DEFAULT_QARI_ID, QARI_CATALOG, getQariById } from '@/audio/qariAudio';
-import { RatilButton, RatilSwitch } from '@/components/ui';
+import { RatilSwitch } from '@/components/ui';
 import { useI18n, type AppLanguage } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import {
@@ -40,7 +40,6 @@ export interface SettingsContentProps {
   onSelectDefaultQari?: (id: string) => void;
   onResetStabilityHeatmap?: () => Promise<void> | void;
   onOpenOnboarding?: () => void;
-  onOpenPhase1Diagnostics?: () => void;
 }
 
 interface SettingsSheetProps extends SettingsContentProps {
@@ -69,13 +68,13 @@ export function SettingsContent({
   onSelectDefaultQari,
   onResetStabilityHeatmap,
   onOpenOnboarding,
-  onOpenPhase1Diagnostics,
 }: SettingsContentProps) {
   const tok = getRatilTokens(theme);
   const { language, isRTL, dirStyle, textAlign, t, setLanguage } = useI18n();
   const normalizedTheme = normalizeThemeId(themeId);
   const [confirmReset, setConfirmReset] = useState(false);
   const [reciterExpanded, setReciterExpanded] = useState(false);
+  const [aboutExpanded, setAboutExpanded] = useState(false);
 
   const selectedQari = getQariById(defaultQariId);
   const selectedQariLabel = language === 'ar' ? selectedQari.nameAr : selectedQari.shortName;
@@ -452,17 +451,132 @@ export function SettingsContent({
           </View>
         ) : null}
 
-        {__DEV__ && onOpenPhase1Diagnostics ? (
-          <View style={styles.devActionWrap}>
-            <RatilButton
-              label={t('settings.devCheck')}
-              theme={theme}
-              variant="outline"
-              onPress={onOpenPhase1Diagnostics}
-              fullWidth
-            />
+        {/* Section 4: About & Credits */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.groupTitle, { color: tok.textMuted, textAlign }]}>
+            {t('settings.groupAbout')}
+          </Text>
+          <View
+            style={[
+              styles.insetGroupCard,
+              { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('settings.aboutCredits')} v1.0.0`}
+              accessibilityState={{ expanded: aboutExpanded }}
+              onPress={() => {
+                triggerRatilHaptic('selection');
+                setAboutExpanded((prev) => !prev);
+              }}
+              style={({ pressed }) => [
+                styles.row,
+                pressed && { backgroundColor: tok.roseVeil },
+              ]}
+            >
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.aboutCredits')}
+              </Text>
+              <View style={styles.trailingValueWrap}>
+                <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
+                  v1.0.0
+                </Text>
+                <ChevronDown
+                  size={16}
+                  strokeWidth={1.85}
+                  color={tok.textMuted}
+                  style={{ transform: [{ rotate: aboutExpanded ? '180deg' : '0deg' }] }}
+                />
+              </View>
+            </Pressable>
+
+            {aboutExpanded ? (
+              <View style={[styles.qariAccordion, { backgroundColor: tok.surfaceChrome }]}>
+                <View style={[styles.fullHairline, { backgroundColor: tok.hairline }]} />
+                <View style={styles.aboutCreditRow}>
+                  <Text style={[styles.aboutCreditLabel, { color: tok.textMuted, textAlign }]}>
+                    {t('settings.aboutVersionLabel')}
+                  </Text>
+                  <Text
+                    selectable
+                    style={[
+                      styles.aboutCreditValue,
+                      { color: tok.mushafInk, textAlign: isRTL ? 'left' : 'right' },
+                    ]}
+                  >
+                    1.0.0
+                  </Text>
+                </View>
+
+                {[
+                  {
+                    label: t('settings.aboutRecitationLabel'),
+                    value: t('settings.aboutCreditTilawa'),
+                    url: 'https://tilawa.dev',
+                  },
+                  {
+                    label: t('settings.aboutQuranScriptLabel'),
+                    value: t('settings.aboutCreditQul'),
+                    url: 'https://qul.tarteel.com',
+                  },
+                  {
+                    label: t('settings.aboutAudioLabel'),
+                    value: t('settings.aboutCreditEveryAyah'),
+                    url: 'https://everyayah.com',
+                  },
+                  {
+                    label: t('settings.aboutTranslationLabel'),
+                    value: t('settings.aboutCreditTranslation'),
+                    url: 'https://theclearquran.org',
+                  },
+                  {
+                    label: t('settings.aboutTafsirLabel'),
+                    value: t('settings.aboutCreditTafsir'),
+                    url: 'https://quran.com',
+                  },
+                  {
+                    label: t('settings.aboutDevelopedBy'),
+                    value: 'zubeyr.pro',
+                    url: 'https://zubeyr.pro',
+                  },
+                ].map((item) => (
+                  <React.Fragment key={item.url}>
+                    <View style={[styles.qariSubHairline, { backgroundColor: tok.hairline }]} />
+                    <Pressable
+                      accessibilityRole="link"
+                      accessibilityLabel={`${item.label}: ${item.value}`}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        void Linking.openURL(item.url);
+                      }}
+                      style={({ pressed }) => [
+                        styles.aboutCreditRow,
+                        pressed && { backgroundColor: tok.roseVeil },
+                      ]}
+                    >
+                      <Text style={[styles.aboutCreditLabel, { color: tok.textMuted, textAlign }]}>
+                        {item.label}
+                      </Text>
+                      <View style={styles.aboutLinkWrap}>
+                        <Text
+                          numberOfLines={2}
+                          style={[
+                            styles.aboutLinkText,
+                            { color: tok.accentText, textAlign: isRTL ? 'left' : 'right' },
+                          ]}
+                        >
+                          {item.value}
+                        </Text>
+                        <ArrowUpRight size={13.5} strokeWidth={2} color={tok.accentText} />
+                      </View>
+                    </Pressable>
+                  </React.Fragment>
+                ))}
+              </View>
+            ) : null}
           </View>
-        ) : null}
+        </View>
       </View>
     </ScrollView>
   );
@@ -585,5 +699,39 @@ const styles = StyleSheet.create({
   },
   devActionWrap: {
     paddingTop: 2,
+  },
+  aboutCreditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 10.5,
+    gap: 12,
+  },
+  aboutCreditLabel: {
+    fontFamily: FONT_FAMILIES.uiMedium,
+    fontSize: 12.5,
+    lineHeight: 18,
+    flexShrink: 0,
+  },
+  aboutCreditValue: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  aboutLinkWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+  },
+  aboutLinkText: {
+    flexShrink: 1,
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12.5,
+    lineHeight: 18,
+    textDecorationLine: 'underline',
   },
 });

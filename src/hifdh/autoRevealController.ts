@@ -1,12 +1,12 @@
 import { getMushafPage, type MushafPageData } from '@/data/mushafRepository';
 
-export type RevealUnit = 'word' | 'ayah';
+export type RevealUnit = 'word';
 
 export interface AutoRevealConfig {
   unit: RevealUnit;
-  /** Milliseconds per word when `unit === 'word'` (clamped 400..3000ms). */
+  /** Milliseconds per word (clamped 300..3000ms in 100ms increments). */
   wordIntervalMs: number;
-  /** Milliseconds per ayah when `unit === 'ayah'` (clamped 2000..15000ms). */
+  /** Legacy unused ayah interval kept for persisted state compatibility. */
   ayahIntervalMs: number;
 }
 
@@ -23,8 +23,9 @@ export interface AutoRevealState extends AutoRevealConfig {
   peekingWordIds: Record<string, true>;
 }
 
-export const WORD_INTERVAL_MIN_MS = 400;
+export const WORD_INTERVAL_MIN_MS = 300;
 export const WORD_INTERVAL_MAX_MS = 3000;
+export const WORD_INTERVAL_STEP_MS = 100;
 export const AYAH_INTERVAL_MIN_MS = 2000;
 export const AYAH_INTERVAL_MAX_MS = 15000;
 export const PEEK_DURATION_MS = 1500;
@@ -45,7 +46,7 @@ export function createInitialAutoRevealState(
     active: false,
     playing: false,
     page: pageData.page,
-    unit: overrides?.unit ?? 'ayah',
+    unit: 'word',
     wordIntervalMs: clampWordIntervalMs(overrides?.wordIntervalMs ?? 1000),
     ayahIntervalMs: clampAyahIntervalMs(overrides?.ayahIntervalMs ?? 4500),
     revealedWordCount: 0,
@@ -56,31 +57,27 @@ export function createInitialAutoRevealState(
 }
 
 export function activeIntervalMs(state: AutoRevealState): number {
-  return state.unit === 'word' ? state.wordIntervalMs : state.ayahIntervalMs;
+  return state.wordIntervalMs;
 }
 
 export function stepRevealTick(
   state: AutoRevealState,
-  pageData: MushafPageData
+  pageData: MushafPageData,
+  options?: { keepPlayingAtEnd?: boolean }
 ): AutoRevealState {
   if (!state.active || !state.playing) {
     return state;
   }
-  if (state.revealedWordCount >= pageData.recitableTokens.length) {
-    return { ...state, playing: false };
+  const total = pageData.recitableTokens.length;
+  if (state.revealedWordCount >= total) {
+    return options?.keepPlayingAtEnd ? state : { ...state, playing: false };
   }
-  if (state.unit === 'word') {
-    const nextCount = Math.min(
-      pageData.recitableTokens.length,
-      state.revealedWordCount + 1
-    );
-    return {
-      ...state,
-      revealedWordCount: nextCount,
-      playing: nextCount < pageData.recitableTokens.length,
-    };
-  }
-  return stepRevealNextAyah(state, pageData);
+  const nextCount = Math.min(total, state.revealedWordCount + 1);
+  return {
+    ...state,
+    revealedWordCount: nextCount,
+    playing: options?.keepPlayingAtEnd ? true : nextCount < total,
+  };
 }
 
 /**

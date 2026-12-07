@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import {
@@ -12,10 +12,6 @@ import { useI18n } from '@/i18n/useI18n';
 import { loadUxStateSync } from '@/state/uxPersistence';
 import { DEFAULT_THEME, FONT_FAMILIES, THEMES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
-
-const DevPhase1DebugScreen = __DEV__
-  ? (require('@/ui/screens/Phase1DebugScreen') as typeof import('@/ui/screens/Phase1DebugScreen')).Phase1DebugScreen
-  : null;
 
 export default function App() {
   return (
@@ -32,7 +28,6 @@ function ReaderApp() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const handleSplashComplete = useCallback(() => setSplashDone(true), []);
 
   useEffect(() => {
@@ -63,29 +58,6 @@ function ReaderApp() {
     return () => clearTimeout(timer);
   }, [initialUx.activePage, splashDone]);
 
-  if (__DEV__ && showDiagnostics && DevPhase1DebugScreen) {
-    return (
-      <View style={[styles.root, { backgroundColor: initialTheme.background }]}>
-        <DevPhase1DebugScreen />
-        <Pressable
-          onPress={() => setShowDiagnostics(false)}
-          style={[
-            styles.backButton,
-            {
-              backgroundColor: initialTheme.surface,
-              borderColor: initialTheme.border,
-            },
-          ]}
-        >
-          <Text style={[styles.backText, { color: initialTheme.accentText }]}>
-            {t('common.backToMushafReader')}
-          </Text>
-        </Pressable>
-        <StatusBar style={initialTheme.tokens.isDark ? 'light' : 'dark'} />
-      </View>
-    );
-  }
-
   return (
     <View style={[styles.root, { backgroundColor: initialTheme.background }]}>
       {fontsLoaded ? (
@@ -97,7 +69,7 @@ function ReaderApp() {
               </Text>
             </View>
           ) : null}
-          <MushafScreen onOpenPhase1Diagnostics={__DEV__ ? () => setShowDiagnostics(true) : undefined} />
+          <MushafScreen />
         </>
       ) : null}
       {!splashDone ? (
@@ -113,19 +85,6 @@ function ReaderApp() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  backButton: {
-    position: 'absolute',
-    top: 42,
-    right: 16,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  backText: {
-    fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 12,
   },
   fontWarn: {
     paddingHorizontal: 12,

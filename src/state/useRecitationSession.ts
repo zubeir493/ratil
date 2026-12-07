@@ -2008,6 +2008,23 @@ export function useRecitationSession({
   ]);
   stopListeningRef.current = stopListening;
 
+  const createInterruptionHandler = useCallback(
+    (sessionToken: number) =>
+      (event: { reason: string; isPaused: boolean }) => {
+        if (
+          !unmountedRef.current &&
+          activeSessionTokenRef.current === sessionToken &&
+          (event.isPaused ||
+            event.reason === 'audioFocusLoss' ||
+            event.reason === 'phoneCall' ||
+            event.reason === 'recordingStopped')
+        ) {
+          void stopListeningRef.current?.();
+        }
+      },
+    []
+  );
+
   const createSessionAudioPump = useCallback(
     (sessionToken: number, onPumpError: (message: string) => void) =>
       new AudioCoalescingPump({
@@ -2188,6 +2205,7 @@ export function useRecitationSession({
             if (!activeSession || activeSession.state !== 'active') return;
             pump.enqueue(chunk.samples);
           },
+          onInterruption: createInterruptionHandler(sessionToken),
           onError: (err) => {
             if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
               setEngineError(err.message);
@@ -2252,6 +2270,7 @@ export function useRecitationSession({
     clearSurahRotateTimer,
     clearTakrarEndTimer,
     clearToast,
+    createInterruptionHandler,
     createSessionAudioPump,
     engineAdapterRef,
     ensureEngineReady,
@@ -2387,6 +2406,7 @@ export function useRecitationSession({
               if (!active || active !== voiceSession || active.state !== 'active') return;
               pump.enqueue(chunk.samples);
             },
+            onInterruption: createInterruptionHandler(sessionToken),
             onError: (err) => {
               if (activeSessionTokenRef.current === sessionToken) {
                 onError?.(err.message);
@@ -2423,7 +2443,7 @@ export function useRecitationSession({
         return false;
       }
     },
-    [engineAdapterRef, ensureEngineReady, stopListening]
+    [createInterruptionHandler, engineAdapterRef, ensureEngineReady, stopListening]
   );
 
   const beginExternalTelemetry = useCallback(
@@ -2735,6 +2755,7 @@ export function useRecitationSession({
               if (!activeSession || activeSession.state !== 'active') return;
               pump.enqueue(chunk.samples);
             },
+            onInterruption: createInterruptionHandler(sessionToken),
             onError: (err) => {
               if (!unmountedRef.current && activeSessionTokenRef.current === sessionToken) {
                 setEngineError(err.message);
@@ -2795,6 +2816,7 @@ export function useRecitationSession({
       clearSurahRotateTimer,
       clearTakrarEndTimer,
       clearToast,
+      createInterruptionHandler,
       createSessionAudioPump,
       engineAdapterRef,
       ensureEngineReady,
@@ -2959,7 +2981,6 @@ export function useRecitationSession({
       onSelectTheme: (id: MushafThemeId) => void;
       onSelectDefaultQari?: (id: string) => void;
       onOpenOnboarding?: () => void;
-      onOpenPhase1Diagnostics?: () => void;
     }): SettingsContentProps => ({
       ...ui,
       vibrateOnMistake,

@@ -81,6 +81,7 @@ export interface PersistedUxState {
   revealUnit: RevealUnit;
   wordIntervalMs: number;
   ayahIntervalMs: number;
+  revealAutoNextPage: boolean;
 
   turnSize: AlternateTurnUnit;
   starter: AlternateStarter;
@@ -197,8 +198,8 @@ function validateRepeatCount(val: unknown, fallback: AyahRepeatOption): AyahRepe
   return val === 1 || val === 3 || val === 5 || val === 0 ? val : fallback;
 }
 
-function validateRevealUnit(val: unknown, fallback: RevealUnit): RevealUnit {
-  return val === 'word' || val === 'ayah' ? val : fallback;
+function validateRevealUnit(_val: unknown, _fallback: RevealUnit): RevealUnit {
+  return 'word';
 }
 
 function validateTurnSize(val: unknown, fallback: AlternateTurnUnit): AlternateTurnUnit {
@@ -286,9 +287,10 @@ export function createDefaultUxState(activePage = 1): PersistedUxState {
     listenAyahRange: null,
     listenSurahId: null,
 
-    revealUnit: 'ayah',
+    revealUnit: 'word',
     wordIntervalMs: 1000,
     ayahIntervalMs: 4500,
+    revealAutoNextPage: false,
 
     turnSize: 1,
     starter: 'qari',
@@ -372,6 +374,7 @@ export function validatePersistedUxState(raw: unknown): PersistedUxState {
         ? input.ayahIntervalMs
         : defaults.ayahIntervalMs
     ),
+    revealAutoNextPage: asBool(input.revealAutoNextPage, defaults.revealAutoNextPage),
 
     turnSize: validateTurnSize(input.turnSize, defaults.turnSize),
     starter: validateStarter(input.starter, defaults.starter),

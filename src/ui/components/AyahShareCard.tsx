@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { WebView } from 'react-native-webview';
@@ -176,6 +176,7 @@ interface AyahSharePngExporterProps {
   commentaryText?: string | null;
   commentaryRtl: boolean;
   footerLabel: string;
+  footerRtl?: boolean;
   dialogTitle: string;
   onDone: () => void;
   onError: () => void;
@@ -191,11 +192,34 @@ export function AyahSharePngExporter({
   commentaryText,
   commentaryRtl,
   footerLabel,
+  footerRtl = false,
   dialogTitle,
   onDone,
   onError,
 }: AyahSharePngExporterProps) {
   const [fontsByPage, setFontsByPage] = useState<Record<number, string> | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settledRef = useRef(false);
+
+  const clearSafetyTimer = () => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    settledRef.current = false;
+    clearSafetyTimer();
+    timeoutRef.current = setTimeout(() => {
+      if (settledRef.current) return;
+      settledRef.current = true;
+      onError();
+    }, 8000);
+    return () => {
+      clearSafetyTimer();
+    };
+  }, [onError, requestKey]);
 
   const uniquePages = useMemo(() => {
     const set = new Set<number>();
@@ -218,7 +242,11 @@ export function AyahSharePngExporter({
         setFontsByPage(map);
       },
       () => {
-        if (active) onError();
+        if (active && !settledRef.current) {
+          settledRef.current = true;
+          clearSafetyTimer();
+          onError();
+        }
       }
     );
     return () => {
@@ -265,11 +293,12 @@ export function AyahSharePngExporter({
       commentaryRtl,
       refCaption: `${surahName} · ${surah}:${ayah}`,
       footerLabel,
+      footerRtl,
       pages: uniquePages,
     };
 
-    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'"><style>${fontFacesCss}body{margin:0;background:transparent}</style></head><body><canvas id="c"></canvas><script>(async function(){try{const P=${JSON.stringify(payload)};const canvas=document.getElementById('c');const ctx=canvas.getContext('2d');if(!ctx.roundRect){ctx.roundRect=function(x,y,w,h,r){this.moveTo(x+r,y);this.arcTo(x+w,y,x+w,y+h,r);this.arcTo(x+w,y+h,x,y+h,r);this.arcTo(x,y+h,x,y,r);this.arcTo(x,y,x+w,y,r);this.closePath();return this;};}for(const p of P.pages){await document.fonts.load('58px QpcP'+p);}const W=P.width;const padX=92;const maxW=W-padX*2;const vFontSize=58;const vLineH=104;ctx.font=vFontSize+'px QpcP'+(P.pages[0]||1);ctx.direction='ltr';ctx.textAlign='left';const wordGap=14;const lines=[];let cur=[];let curW=0;for(const t of P.tokens){ctx.font=vFontSize+'px QpcP'+t.page;const w=ctx.measureText(t.visualGlyphs).width;if(cur.length>0&&curW+wordGap+w>maxW){lines.push({items:cur,w:curW});cur=[{...t,w}];curW=w;}else{cur.push({...t,w});curW+=(cur.length>1?wordGap:0)+w;}}if(cur.length>0)lines.push({items:cur,w:curW});const commLines=[];const cFontSize=28;const cLineH=44;if(P.commentary){ctx.font=cFontSize+'px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';const words=P.commentary.split(/\\s+/).filter(Boolean);let cl='';for(const cw of words){const cand=cl?cl+' '+cw:cw;if(ctx.measureText(cand).width>880){if(cl)commLines.push(cl);cl=cw;}else{cl=cand;}}if(cl)commLines.push(cl);if(commLines.length>8){commLines.length=8;commLines[7]=commLines[7].replace(/\\s+\\S*$/,'')+'…';}}const topY=74;const bannerH=72;const verseTopY=topY+bannerH+72;const verseTotalH=Math.max(110,lines.length*vLineH);const commGap=commLines.length>0?56:0;const commTotalH=commLines.length>0?(commLines.length*cLineH+54):0;const footerTop=verseTopY+verseTotalH+commGap+commTotalH+52;const H=Math.max(675,footerTop+148);canvas.width=W;canvas.height=H;ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);const midY=topY+bannerH/2;let titleW=0;if(P.artPath){const scale=Math.min(410/P.vb.vbW,56/P.vb.vbH);const dw=P.vb.vbW*scale;const dh=P.vb.vbH*scale;titleW=dw;ctx.save();ctx.translate(W/2-dw/2-P.vb.minX*scale,midY-dh/2-P.vb.minY*scale);ctx.scale(scale,scale);ctx.fillStyle=P.brandPrimary;ctx.fill(new Path2D(P.artPath));ctx.restore();}const ruleGap=28;ctx.strokeStyle=P.hairline;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(padX,midY);ctx.lineTo(W/2-titleW/2-ruleGap,midY);ctx.moveTo(W/2+titleW/2+ruleGap,midY);ctx.lineTo(W-padX,midY);ctx.stroke();ctx.textBaseline='alphabetic';for(let li=0;li<lines.length;li++){const line=lines[li];const baseY=verseTopY+li*vLineH+68;let xCursor=W/2+line.w/2;for(let wi=0;wi<line.items.length;wi++){const item=line.items[wi];xCursor-=item.w;canvas.style.fontPalette='--share-p'+item.page;ctx.font=vFontSize+'px QpcP'+item.page;ctx.fillStyle=P.ink;ctx.fillText(item.visualGlyphs,xCursor,baseY);xCursor-=wordGap;}}if(commLines.length>0){const divY=verseTopY+verseTotalH+18;ctx.strokeStyle=P.hairline;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(W/2-90,divY);ctx.lineTo(W/2+90,divY);ctx.stroke();ctx.fillStyle=P.secondary;ctx.font=cFontSize+'px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';ctx.textAlign='center';ctx.direction=P.commentaryRtl?'rtl':'ltr';for(let ci=0;ci<commLines.length;ci++){ctx.fillText(commLines[ci],W/2,divY+44+ci*cLineH);}ctx.fillStyle=P.muted;ctx.font='600 22px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';ctx.direction='ltr';ctx.fillText(P.refCaption,W/2,divY+44+commLines.length*cLineH+16);}const badgeS=66;const badgeX=W/2-badgeS/2;const badgeY=footerTop;ctx.fillStyle=P.brandPrimary;ctx.beginPath();ctx.roundRect(badgeX,badgeY,badgeS,badgeS,16);ctx.fill();const lScale=Math.min(44/456,36/352);ctx.save();ctx.translate(W/2-(456*lScale)/2,badgeY+(badgeS-352*lScale)/2);ctx.scale(lScale,lScale);ctx.fillStyle=P.onBrand;for(const ld of P.logoContours){ctx.fill(new Path2D(ld));}ctx.restore();ctx.fillStyle=P.muted;ctx.textAlign='center';ctx.direction='ltr';ctx.font='600 20px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';ctx.fillText(P.footerLabel,W/2,badgeY+badgeS+34);const url=canvas.toDataURL('image/png');window.ReactNativeWebView.postMessage(JSON.stringify({type:'png',dataUrl:url}));}catch(e){window.ReactNativeWebView.postMessage(JSON.stringify({type:'error',msg:String(e)}));}})();</script></body></html>`;
-  }, [ayah, cardTheme, commentaryRtl, commentaryText, fontsByPage, footerLabel, qpcTokens, surah, surahName, uniquePages]);
+    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'"><style>${fontFacesCss}body{margin:0;background:transparent}</style></head><body><canvas id="c"></canvas><script>(async function(){try{const P=${JSON.stringify(payload)};const canvas=document.getElementById('c');const ctx=canvas.getContext('2d');if(!ctx.roundRect){ctx.roundRect=function(x,y,w,h,r){this.moveTo(x+r,y);this.arcTo(x+w,y,x+w,y+h,r);this.arcTo(x+w,y+h,x,y+h,r);this.arcTo(x,y+h,x,y,r);this.arcTo(x,y,x+w,y,r);this.closePath();return this;};}for(const p of P.pages){await document.fonts.load('58px QpcP'+p);}const W=P.width;const padX=92;const maxW=W-padX*2;const vFontSize=58;const vLineH=104;ctx.font=vFontSize+'px QpcP'+(P.pages[0]||1);ctx.direction='ltr';ctx.textAlign='left';const wordGap=14;const lines=[];let cur=[];let curW=0;for(const t of P.tokens){ctx.font=vFontSize+'px QpcP'+t.page;const w=ctx.measureText(t.visualGlyphs).width;if(cur.length>0&&curW+wordGap+w>maxW){lines.push({items:cur,w:curW});cur=[{...t,w}];curW=w;}else{cur.push({...t,w});curW+=(cur.length>1?wordGap:0)+w;}}if(cur.length>0)lines.push({items:cur,w:curW});const commLines=[];const cFontSize=28;const cLineH=44;if(P.commentary){ctx.font=cFontSize+'px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';const words=P.commentary.split(/\\s+/).filter(Boolean);let cl='';for(const cw of words){const cand=cl?cl+' '+cw:cw;if(ctx.measureText(cand).width>880){if(cl)commLines.push(cl);cl=cw;}else{cl=cand;}}if(cl)commLines.push(cl);if(commLines.length>8){commLines.length=8;commLines[7]=commLines[7].replace(/\\s+\\S*$/,'')+'…';}}const topY=74;const bannerH=72;const verseTopY=topY+bannerH+72;const verseTotalH=Math.max(110,lines.length*vLineH);const commGap=commLines.length>0?56:0;const commTotalH=commLines.length>0?(commLines.length*cLineH+54):0;const footerTop=verseTopY+verseTotalH+commGap+commTotalH+52;const H=Math.max(675,footerTop+148);canvas.width=W;canvas.height=H;ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);const midY=topY+bannerH/2;let titleW=0;if(P.artPath){const scale=Math.min(410/P.vb.vbW,56/P.vb.vbH);const dw=P.vb.vbW*scale;const dh=P.vb.vbH*scale;titleW=dw;ctx.save();ctx.translate(W/2-dw/2-P.vb.minX*scale,midY-dh/2-P.vb.minY*scale);ctx.scale(scale,scale);ctx.fillStyle=P.brandPrimary;ctx.fill(new Path2D(P.artPath));ctx.restore();}const ruleGap=28;ctx.strokeStyle=P.hairline;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(padX,midY);ctx.lineTo(W/2-titleW/2-ruleGap,midY);ctx.moveTo(W/2+titleW/2+ruleGap,midY);ctx.lineTo(W-padX,midY);ctx.stroke();ctx.textBaseline='alphabetic';for(let li=0;li<lines.length;li++){const line=lines[li];const baseY=verseTopY+li*vLineH+68;let xCursor=W/2+line.w/2;for(let wi=0;wi<line.items.length;wi++){const item=line.items[wi];xCursor-=item.w;canvas.style.fontPalette='--share-p'+item.page;ctx.font=vFontSize+'px QpcP'+item.page;ctx.fillStyle=P.ink;ctx.fillText(item.visualGlyphs,xCursor,baseY);xCursor-=wordGap;}}if(commLines.length>0){const divY=verseTopY+verseTotalH+18;ctx.strokeStyle=P.hairline;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(W/2-90,divY);ctx.lineTo(W/2+90,divY);ctx.stroke();ctx.fillStyle=P.secondary;ctx.font=cFontSize+'px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';ctx.textAlign='center';ctx.direction=P.commentaryRtl?'rtl':'ltr';for(let ci=0;ci<commLines.length;ci++){ctx.fillText(commLines[ci],W/2,divY+44+ci*cLineH);}ctx.fillStyle=P.muted;ctx.font='600 22px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';ctx.direction='ltr';ctx.fillText(P.refCaption,W/2,divY+44+commLines.length*cLineH+16);}const badgeS=66;const badgeX=W/2-badgeS/2;const badgeY=footerTop;ctx.fillStyle=P.brandPrimary;ctx.beginPath();ctx.roundRect(badgeX,badgeY,badgeS,badgeS,16);ctx.fill();const lScale=Math.min(44/456,36/352);ctx.save();ctx.translate(W/2-(456*lScale)/2,badgeY+(badgeS-352*lScale)/2);ctx.scale(lScale,lScale);ctx.fillStyle=P.onBrand;for(const ld of P.logoContours){ctx.fill(new Path2D(ld));}ctx.restore();ctx.fillStyle=P.muted;ctx.textAlign='center';ctx.direction=P.footerRtl?'rtl':'ltr';ctx.font='600 20px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';ctx.fillText(P.footerLabel,W/2,badgeY+badgeS+34);const url=canvas.toDataURL('image/png');window.ReactNativeWebView.postMessage(JSON.stringify({type:'png',dataUrl:url}));}catch(e){window.ReactNativeWebView.postMessage(JSON.stringify({type:'error',msg:String(e)}));}})();</script></body></html>`;
+  }, [ayah, cardTheme, commentaryRtl, commentaryText, fontsByPage, footerLabel, footerRtl, qpcTokens, surah, surahName, uniquePages]);
 
   if (!html) return null;
 
@@ -280,8 +309,16 @@ export function AyahSharePngExporter({
         source={{ html }}
         originWhitelist={['about:blank']}
         scrollEnabled={false}
-        onError={onError}
+        onError={() => {
+          if (settledRef.current) return;
+          settledRef.current = true;
+          clearSafetyTimer();
+          onError();
+        }}
         onMessage={({ nativeEvent }) => {
+          if (settledRef.current) return;
+          settledRef.current = true;
+          clearSafetyTimer();
           void (async () => {
             try {
               const parsed = JSON.parse(nativeEvent.data) as {
@@ -297,10 +334,7 @@ export function AyahSharePngExporter({
                 ? parsed.dataUrl.slice(prefix.length)
                 : parsed.dataUrl;
               const bytes = decodeBase64ToBytes(b64);
-              const outFile = new File(
-                Paths.cache,
-                `ratil-ayah-${surah}-${ayah}-${Date.now()}.png`
-              );
+              const outFile = new File(Paths.cache, 'ratil-ayah-share.png');
               outFile.create({ intermediates: true, overwrite: true });
               outFile.write(bytes);
               await Sharing.shareAsync(outFile.uri, {

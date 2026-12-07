@@ -23,7 +23,7 @@ import {
   RefreshCw,
   Share2,
 } from 'lucide-react-native';
-import { RatilButton } from '@/components/ui';
+import { RatilButton, RatilSwitch } from '@/components/ui';
 import {
   getAyahCommentary,
   getCommentaryResourceIdForKind,
@@ -75,8 +75,6 @@ function toMutashabihatSlip(entry: MutashabihatCatalogEntry): MutashabihatSlip {
 
 const COMMENTARY_KINDS: readonly AyahCommentaryKind[] = ['translation', 'tafsir'];
 
-type ShareCaptionMode = 'none' | AyahCommentaryKind;
-
 function makeInitialFlags(): Record<AyahCommentaryKind, boolean> {
   return { translation: false, tafsir: false };
 }
@@ -105,7 +103,7 @@ export function AyahActionSheet({
   const [shareCardTheme, setShareCardTheme] = useState<AyahShareCardTheme>(() =>
     normalizeThemeId(theme.id)
   );
-  const [shareCaptionMode, setShareCaptionMode] = useState<ShareCaptionMode>('none');
+  const [includeTranslation, setIncludeTranslation] = useState(false);
   const [exportingImageKey, setExportingImageKey] = useState<number | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -126,7 +124,7 @@ export function AyahActionSheet({
     setCommentaryByKind({});
     setCopiedToast(false);
     setShareView(false);
-    setShareCaptionMode('none');
+    setIncludeTranslation(false);
     setExportingImageKey(null);
     setShareCardTheme(normalizeThemeId(theme.id));
 
@@ -283,20 +281,18 @@ export function AyahActionSheet({
     [commentaryByKind, loadCommentary, target]
   );
 
-  const handleSelectShareCaption = useCallback(
-    async (next: ShareCaptionMode) => {
-      triggerRatilHaptic('selection');
-      setShareCaptionMode(next);
-      if (next !== 'none' && !commentaryByKind[next] && !loadingByKind[next]) {
-        await loadCommentary(next);
+  const handleToggleShareTranslation = useCallback(
+    async (enabled: boolean) => {
+      setIncludeTranslation(enabled);
+      if (enabled && !commentaryByKind.translation && !loadingByKind.translation) {
+        await loadCommentary('translation');
       }
     },
     [commentaryByKind, loadCommentary, loadingByKind]
   );
 
-  const activeShareKind: AyahCommentaryKind | null =
-    shareCaptionMode === 'none' ? null : shareCaptionMode;
-  const activeShareText = activeShareKind ? commentaryByKind[activeShareKind]?.text ?? null : null;
+  const activeShareKind: AyahCommentaryKind | null = includeTranslation ? 'translation' : null;
+  const activeShareText = activeShareKind ? commentaryByKind.translation?.text ?? null : null;
 
   const handleShareAsText = useCallback(async () => {
     if (!target) return;
@@ -422,43 +418,14 @@ export function AyahActionSheet({
 
               <View style={styles.shareOptRow}>
                 <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                  {t('ayahSheet.includeCaptionLabel')}
+                  {t('ayahSheet.includeTranslationLabel')}
                 </Text>
-                <View style={styles.pillGroup}>
-                  {(['none', 'translation', 'tafsir'] as const).map((capMode) => {
-                    const active = shareCaptionMode === capMode;
-                    const labelKey =
-                      capMode === 'none'
-                        ? 'ayahSheet.captionNone'
-                        : capMode === 'translation'
-                          ? 'ayahSheet.captionTranslation'
-                          : 'ayahSheet.captionTafsir';
-                    return (
-                      <Pressable
-                        key={capMode}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
-                        onPress={() => void handleSelectShareCaption(capMode)}
-                        style={[
-                          styles.chip,
-                          {
-                            backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
-                            borderColor: active ? tok.brandPrimary : tok.hairline,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.chipText,
-                            { color: active ? tok.onBrand : tok.textSecondary },
-                          ]}
-                        >
-                          {t(labelKey)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                <RatilSwitch
+                  value={includeTranslation}
+                  theme={theme}
+                  accessibilityLabel={t('ayahSheet.includeTranslationLabel')}
+                  onValueChange={(enabled) => void handleToggleShareTranslation(enabled)}
+                />
               </View>
             </View>
 
@@ -500,8 +467,9 @@ export function AyahActionSheet({
                 cardTheme={shareCardTheme}
                 qpcTokens={qpcTokens}
                 commentaryText={activeShareText}
-                commentaryRtl={activeShareKind === 'tafsir'}
+                commentaryRtl={false}
                 footerLabel={t('ayahSheet.sharedWithRatil')}
+                footerRtl={isRTL}
                 dialogTitle={t('ayahSheet.title', { surah: surahLabel, ayah: target.ayah })}
                 onDone={() => setExportingImageKey(null)}
                 onError={() => {

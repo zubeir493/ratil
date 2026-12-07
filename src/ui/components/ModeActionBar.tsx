@@ -27,7 +27,7 @@ import {
   type AyahRepeatOption,
   type PlaybackSpeedOption,
 } from '@/audio/qariPlaybackEngine';
-import { ReciteFab, SegmentedControl } from '@/components/ui';
+import { RatilSwitch, ReciteFab, SegmentedControl } from '@/components/ui';
 import {
   type AlternatePhase,
   type AlternateStarter,
@@ -35,12 +35,10 @@ import {
   type AlternateTurnUnit,
 } from '@/hifdh/alternateEngine';
 import {
-  AYAH_INTERVAL_MAX_MS,
-  AYAH_INTERVAL_MIN_MS,
   WORD_INTERVAL_MAX_MS,
   WORD_INTERVAL_MIN_MS,
+  WORD_INTERVAL_STEP_MS,
   type AutoRevealState,
-  type RevealUnit,
 } from '@/hifdh/autoRevealController';
 import type {
   AyahRangeSelection,
@@ -88,6 +86,7 @@ export interface ModeActionBarProps {
   liveStatus: string | null;
   mistakeCount: number;
   autoReveal: AutoRevealState;
+  revealAutoNextPage: boolean;
   showModeHint: boolean;
   subscribeAudioLevel?: (listener: (level: number) => void) => () => void;
   // Listen mode state & callbacks
@@ -185,7 +184,7 @@ export interface ModeActionBarProps {
   onStepNextAyah: () => void;
   onHideAllPage: () => void;
   onRevealAllPage: () => void;
-  onChangeRevealUnit: (unit: RevealUnit) => void;
+  onToggleRevealAutoNextPage: (enabled: boolean) => void;
   onChangeRevealIntervalMs: (ms: number) => void;
   onPlaceholderAction: (mode: AppMode) => void;
 }
@@ -211,6 +210,7 @@ export function ModeActionBar({
   liveStatus,
   mistakeCount,
   autoReveal,
+  revealAutoNextPage,
   showModeHint,
   subscribeAudioLevel,
   listenStatus,
@@ -304,7 +304,7 @@ export function ModeActionBar({
   onStepNextAyah,
   onHideAllPage,
   onRevealAllPage,
-  onChangeRevealUnit,
+  onToggleRevealAutoNextPage,
   onChangeRevealIntervalMs,
   onPlaceholderAction,
 }: ModeActionBarProps) {
@@ -406,11 +406,10 @@ export function ModeActionBar({
     onListenChangeSpeed(next);
   };
 
-  const isWordUnit = autoReveal.unit === 'word';
-  const currentInterval = isWordUnit ? autoReveal.wordIntervalMs : autoReveal.ayahIntervalMs;
-  const intervalStep = isWordUnit ? 200 : 500;
-  const intervalMin = isWordUnit ? WORD_INTERVAL_MIN_MS : AYAH_INTERVAL_MIN_MS;
-  const intervalMax = isWordUnit ? WORD_INTERVAL_MAX_MS : AYAH_INTERVAL_MAX_MS;
+  const currentInterval = autoReveal.wordIntervalMs;
+  const intervalStep = WORD_INTERVAL_STEP_MS;
+  const intervalMin = WORD_INTERVAL_MIN_MS;
+  const intervalMax = WORD_INTERVAL_MAX_MS;
   const revealProgress =
     autoReveal.totalWords > 0 ? autoReveal.revealedWordCount / autoReveal.totalWords : 0;
 
@@ -436,7 +435,7 @@ export function ModeActionBar({
     (activeMode === 'alternate' &&
       (altPhase === 'qari_loading' || altPhase === 'user_starting' || preparing));
 
-  // Keep Recite, Listen & Alternate FABs solid filled burgundy (never outline when paused)
+  // Strict 2-state solid filled FABs across modes (never outline/3rd state)
   const fabState =
     (activeMode === 'recite' && listening) ||
     (activeMode === 'test' && testViewPhase === 'active' && listening) ||
@@ -444,12 +443,7 @@ export function ModeActionBar({
     (activeMode === 'alternate' && altIsUserMicActive) ||
     (activeMode === 'reveal' && autoReveal.playing)
       ? 'listening'
-      : activeMode === 'reveal' &&
-          !autoReveal.playing &&
-          autoReveal.revealedWordCount > 0 &&
-          autoReveal.revealedWordCount < autoReveal.totalWords
-        ? 'paused'
-        : 'idle';
+      : 'idle';
 
   const subModeOptions = [
     { id: 'free' as const, label: localize('modeBar.subModes.free') },
@@ -1312,45 +1306,53 @@ export function ModeActionBar({
                 )}
 
                 {activeMode === 'reveal' && (
-                  <View style={styles.revealPills}>
+                  <View style={styles.miniCircleCluster}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Hide previous ayah. Hold to hide entire page"
+                      accessibilityLabel={localize('modeBar.reveal.hideAyah')}
                       delayLongPress={320}
-                      onPress={onStepPrevAyah}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onStepPrevAyah();
+                      }}
                       onLongPress={() => {
                         triggerRatilHaptic('selection');
                         onHideAllPage();
                       }}
                       style={({ pressed }) => [
-                        styles.stepperPill,
-                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
-                        pressed && { backgroundColor: t.roseVeil },
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        {
+                          backgroundColor: pressed ? t.roseVeil : t.surfaceChrome,
+                          borderColor: t.pillBorder,
+                        },
                       ]}
                     >
-                      <Text style={[styles.contextText, { color: t.mushafInk }]}>
-                        {localize('modeBar.reveal.hideAyah')}
-                      </Text>
+                      <Minus size={17} strokeWidth={2} color={t.mushafInk} />
                     </Pressable>
 
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={localize('modeBar.reveal.showAyah')}
                       delayLongPress={320}
-                      onPress={onStepNextAyah}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onStepNextAyah();
+                      }}
                       onLongPress={() => {
                         triggerRatilHaptic('selection');
                         onRevealAllPage();
                       }}
                       style={({ pressed }) => [
-                        styles.stepperPill,
-                        { backgroundColor: t.surfaceChrome, borderColor: t.pillBorder },
-                        pressed && { backgroundColor: t.roseVeil },
+                        styles.miniCircleBtn,
+                        circleShadow,
+                        {
+                          backgroundColor: pressed ? t.roseVeil : t.surfaceChrome,
+                          borderColor: t.pillBorder,
+                        },
                       ]}
                     >
-                      <Text style={[styles.contextText, { color: t.mushafInk }]}>
-                        {localize('modeBar.reveal.showAyah')}
-                      </Text>
+                      <Plus size={17} strokeWidth={2} color={t.mushafInk} />
                     </Pressable>
                   </View>
                 )}
@@ -1567,51 +1569,27 @@ export function ModeActionBar({
             >
               <View style={styles.revealOptionRow}>
                 <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
-                  {localize('modeBar.reveal.unitLabel')}
-                </Text>
-                <View style={[styles.unitSegments, { backgroundColor: t.surfaceElevated }]}>
-                  {(['word', 'ayah'] as const).map((unit) => {
-                    const selected = autoReveal.unit === unit;
-                    return (
-                      <Pressable
-                        key={unit}
-                        onPress={() => onChangeRevealUnit(unit)}
-                        style={[
-                          styles.unitSegment,
-                          selected && { backgroundColor: t.surfaceChrome },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.miniChipText,
-                            { color: selected ? t.accentText : t.textMuted },
-                          ]}
-                        >
-                          {unit === 'word'
-                            ? localize('modeBar.reveal.word')
-                            : localize('modeBar.reveal.ayah')}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={[styles.revealHairline, { backgroundColor: t.hairline }]} />
-
-              <View style={styles.revealOptionRow}>
-                <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
                   {localize('modeBar.reveal.paceLabel')}
                 </Text>
                 <View style={styles.intervalControl}>
                   <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel={localize('modeBar.reveal.fasterA11y')}
-                    onPress={() =>
+                    accessibilityState={{ disabled: currentInterval <= intervalMin }}
+                    disabled={currentInterval <= intervalMin}
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
                       onChangeRevealIntervalMs(
                         Math.max(intervalMin, currentInterval - intervalStep)
-                      )
-                    }
-                    style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                      );
+                    }}
+                    style={[
+                      styles.nudgeBtn,
+                      {
+                        borderColor: t.borderStrong,
+                        opacity: currentInterval <= intervalMin ? 0.4 : 1,
+                      },
+                    ]}
                   >
                     <Minus size={14} strokeWidth={1.75} color={t.brandPrimary} />
                   </Pressable>
@@ -1619,17 +1597,41 @@ export function ModeActionBar({
                     {(currentInterval / 1000).toFixed(1)}s
                   </Text>
                   <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel={localize('modeBar.reveal.slowerA11y')}
-                    onPress={() =>
+                    accessibilityState={{ disabled: currentInterval >= intervalMax }}
+                    disabled={currentInterval >= intervalMax}
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
                       onChangeRevealIntervalMs(
                         Math.min(intervalMax, currentInterval + intervalStep)
-                      )
-                    }
-                    style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                      );
+                    }}
+                    style={[
+                      styles.nudgeBtn,
+                      {
+                        borderColor: t.borderStrong,
+                        opacity: currentInterval >= intervalMax ? 0.4 : 1,
+                      },
+                    ]}
                   >
                     <Plus size={14} strokeWidth={1.75} color={t.brandPrimary} />
                   </Pressable>
                 </View>
+              </View>
+
+              <View style={[styles.revealHairline, { backgroundColor: t.hairline }]} />
+
+              <View style={styles.revealOptionRow}>
+                <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
+                  {localize('modeBar.reveal.autoNextPageLabel')}
+                </Text>
+                <RatilSwitch
+                  value={revealAutoNextPage}
+                  theme={theme}
+                  accessibilityLabel={localize('modeBar.reveal.autoNextPageLabel')}
+                  onValueChange={onToggleRevealAutoNextPage}
+                />
               </View>
             </View>
           )}
@@ -1775,17 +1777,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontVariant: ['tabular-nums'],
   },
-  unitSegments: {
-    flexDirection: 'row',
-    borderRadius: RADII.segmented,
-    padding: 2,
-    gap: 2,
-  },
-  unitSegment: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: RADII.segmentItem,
-  },
   intervalControl: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1877,19 +1868,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12,
     fontVariant: ['tabular-nums'],
-  },
-  revealPills: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  stepperPill: {
-    minHeight: 36,
-    paddingHorizontal: 10,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   contextText: {
     fontFamily: FONT_FAMILIES.uiSemiBold,

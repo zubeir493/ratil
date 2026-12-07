@@ -534,8 +534,12 @@ class TilawaSessionWrapper implements RecitationSessionHandle {
       if (behind) {
         this.fallingBehindChunks += 1;
       }
-      // Log only at chunk #1 or every 50 chunks; frequent console.warn calls capture stack traces and stall Hermes.
-      if (this.chunksProcessed === 1 || this.chunksProcessed % 50 === 0) {
+      // Log only at chunk #1 or every 50 chunks in dev; frequent console.warn calls capture stack traces and stall Hermes.
+      if (
+        typeof __DEV__ !== 'undefined' &&
+        __DEV__ &&
+        (this.chunksProcessed === 1 || this.chunksProcessed % 50 === 0)
+      ) {
         console.info(
           `[Tilawa][Latency] chunk=#${this.chunksProcessed} chunkDurationMs=${audioDurationMs.toFixed(1)} pushAudioMs=${inferenceTimeMs.toFixed(1)} rtf=${chunkRtf.toFixed(2)}x cumRtf=${cumulativeRtf.toFixed(2)}x behind=${this.fallingBehindChunks} queue=${queueDepth}`
         );
@@ -823,9 +827,11 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
       fallbacks,
     };
 
-    console.info(
-      `[Tilawa][Init] model=${config.descriptor.id}@${config.descriptor.version} inventory=${config.descriptor.manifest.inventory} providers=${resolvedProviders.join('+')} threads=${threads} warmupMs=${warmupMs.toFixed(1)} fallbacks=${fallbacks.length}`
-    );
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.info(
+        `[Tilawa][Init] model=${config.descriptor.id}@${config.descriptor.version} inventory=${config.descriptor.manifest.inventory} providers=${resolvedProviders.join('+')} threads=${threads} warmupMs=${warmupMs.toFixed(1)} fallbacks=${fallbacks.length}`
+      );
+    }
 
     return this.info;
   }

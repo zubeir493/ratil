@@ -10,9 +10,7 @@ import {
 } from '@/data/mushafRepository';
 import {
   PEEK_DURATION_MS,
-  activeIntervalMs,
   advanceRecallFrontier,
-  clampAyahIntervalMs,
   clampWordIntervalMs,
   computePageStartFrontier,
   createInitialAutoRevealState,
@@ -26,7 +24,6 @@ import {
   stepRevealTick,
   type AutoRevealState,
   type RecallFrontier,
-  type RevealUnit,
 } from '@/hifdh/autoRevealController';
 import { clampFrontierForGate, clampMicProgressForGate } from '@/hifdh/errorGate';
 import { loadUxStateSync, patchUxState } from '@/state/uxPersistence';
@@ -36,6 +33,7 @@ const EMPTY_MIC_PROGRESS: Record<number, number> = {};
 export interface UseAutoRevealOptions {
   activePage: number;
   activePageData: MushafPageData;
+  requestPage?: (page: number) => void;
   initialBlindFloor?: RecallFrontier | null;
   initialRevealActive?: boolean;
 }
@@ -43,6 +41,7 @@ export interface UseAutoRevealOptions {
 export function useAutoReveal({
   activePage,
   activePageData,
+  requestPage,
   initialBlindFloor,
   initialRevealActive = false,
 }: UseAutoRevealOptions) {
@@ -67,9 +66,12 @@ export function useAutoReveal({
   );
   const [floorFrontier, setFloorFrontier] = useState<RecallFrontier | null>(initialSetup.floor);
   const [manuallyRevealedWords, setManuallyRevealedWords] = useState<Record<string, true>>({});
+  const [autoNextPage, setAutoNextPageState] = useState<boolean>(
+    initialSetup.ux.revealAutoNextPage
+  );
   const [autoReveal, setAutoReveal] = useState<AutoRevealState>(() => ({
     ...createInitialAutoRevealState(activePageData, {
-      unit: initialSetup.ux.revealUnit,
+      unit: 'word',
       wordIntervalMs: initialSetup.ux.wordIntervalMs,
       ayahIntervalMs: initialSetup.ux.ayahIntervalMs,
     }),
@@ -79,6 +81,15 @@ export function useAutoReveal({
 
   const autoRevealRef = useRef(autoReveal);
   autoRevealRef.current = autoReveal;
+  const autoNextPageRef = useRef(autoNextPage);
+  autoNextPageRef.current = autoNextPage;
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+  const activePageDataRef = useRef(activePageData);
+  activePageDataRef.current = activePageData;
+  const requestPageRef = useRef(requestPage);
+  requestPageRef.current = requestPage;
+  const autoTurnTargetRef = useRef<number | null>(null);
   const micProgressRef = useRef(micProgress);
   micProgressRef.current = micProgress;
   const recallFrontierRef = useRef(recallFrontier);
@@ -103,24 +114,49 @@ export function useAutoReveal({
     };
   }, [clearPeekTimers]);
 
-  // Timed Auto-Reveal ticker (100% mic-free).
+  // Timed Auto-Reveal ticker (100% mic-free, word-by-word).
   useEffect(() => {
     if (!autoReveal.active || !autoReveal.playing) {
       return;
     }
-    const interval = activeIntervalMs(autoReveal);
+    const interval = autoReveal.wordIntervalMs;
     const id = setInterval(() => {
-      setAutoReveal((prev) => stepRevealTick(prev, activePageData));
+      if (autoTurnTargetRef.current !== null) {
+        return;
+      }
+      const curr = autoRevealRef.current;
+      if (!curr.active || !curr.playing) {
+        return;
+      }
+      const pageData = activePageDataRef.current;
+      const currentPage = activePageRef.current;
+      const canAdvancePage = autoNextPageRef.current && currentPage < TOTAL_MUSHAF_PAGES;
+
+      if (curr.revealedWordCount >= pageData.recitableTokens.length) {
+        if (canAdvancePage) {
+          const nextPage = currentPage + 1;
+          autoTurnTargetRef.current = nextPage;
+          setRecallFrontier((prev) =>
+            advanceRecallFrontier(prev, pageData.page, pageData.recitableTokens.length)
+          );
+          if (requestPageRef.current) {
+            requestPageRef.current(nextPage);
+          } else {
+            autoTurnTargetRef.current = null;
+            setAutoReveal((prev) => (prev.playing ? { ...prev, playing: false } : prev));
+          }
+        } else {
+          setAutoReveal((prev) => (prev.playing ? { ...prev, playing: false } : prev));
+        }
+        return;
+      }
+
+      setAutoReveal((prev) =>
+        stepRevealTick(prev, pageData, { keepPlayingAtEnd: canAdvancePage })
+      );
     }, interval);
     return () => clearInterval(id);
-  }, [
-    activePageData,
-    autoReveal.active,
-    autoReveal.ayahIntervalMs,
-    autoReveal.playing,
-    autoReveal.unit,
-    autoReveal.wordIntervalMs,
-  ]);
+  }, [activePage, activePageData, autoReveal.active, autoReveal.playing, autoReveal.wordIntervalMs]);
 
   useEffect(() => {
     if (autoReveal.active && autoReveal.revealedWordCount > 0) {
@@ -133,6 +169,7 @@ export function useAutoReveal({
   const enterRevealMode = useCallback(
     (pageData: MushafPageData) => {
       clearPeekTimers();
+      autoTurnTargetRef.current = null;
       setBlindMode(false);
       patchUxState({ blindMode: false });
       setManuallyRevealedWords({});
@@ -141,7 +178,7 @@ export function useAutoReveal({
       setFloorFrontier(null);
       setAutoReveal((prev) => ({
         ...createInitialAutoRevealState(pageData, {
-          unit: prev.unit,
+          unit: 'word',
           wordIntervalMs: prev.wordIntervalMs,
           ayahIntervalMs: prev.ayahIntervalMs,
         }),
@@ -155,6 +192,7 @@ export function useAutoReveal({
 
   const stopAndClearReveal = useCallback(() => {
     clearPeekTimers();
+    autoTurnTargetRef.current = null;
     setBlindMode(false);
     patchUxState({ blindMode: false });
     setManuallyRevealedWords({});
@@ -169,36 +207,43 @@ export function useAutoReveal({
   }, [clearPeekTimers]);
 
   const pauseRevealTimer = useCallback(() => {
+    autoTurnTargetRef.current = null;
     setAutoReveal((prev) => (prev.playing ? { ...prev, playing: false } : prev));
   }, []);
 
   const toggleRevealPlay = useCallback(() => {
     clearPeekTimers();
-    const prev = autoRevealRef.current;
-    if (!prev.playing && prev.revealedWordCount >= activePageData.recitableTokens.length) {
+    autoTurnTargetRef.current = null;
+    const snapshot = autoRevealRef.current;
+    if (snapshot.playing) {
+      setAutoReveal((prev) => (prev.playing ? { ...prev, active: true, playing: false } : prev));
+      return;
+    }
+    if (snapshot.revealedWordCount >= activePageData.recitableTokens.length) {
       const prevTotal =
         activePageData.page > 1
           ? getMushafPage(activePageData.page - 1).recitableTokens.length
           : 0;
       setMicProgress((m) => ({ ...m, [activePageData.page]: 0 }));
       setRecallFrontier(setRecallFrontierForPage(activePageData.page, 0, prevTotal));
-      setAutoReveal({
+      setAutoReveal((prev) => ({
         ...hideEntirePage(prev),
         active: true,
         playing: true,
         page: activePageData.page,
         totalWords: activePageData.recitableTokens.length,
-      });
+      }));
       return;
     }
-    setAutoReveal({
+    setAutoReveal((prev) => ({
       ...prev,
       active: true,
-      playing: !prev.playing,
-    });
+      playing: true,
+    }));
   }, [activePageData, clearPeekTimers]);
 
   const stepNextAyah = useCallback(() => {
+    autoTurnTargetRef.current = null;
     const next = stepRevealNextAyah(autoRevealRef.current, activePageData);
     setAutoReveal(next);
     if (next.revealedWordCount > 0) {
@@ -209,6 +254,7 @@ export function useAutoReveal({
   }, [activePageData]);
 
   const stepPrevAyah = useCallback(() => {
+    autoTurnTargetRef.current = null;
     const prevTotal =
       activePageData.page > 1
         ? getMushafPage(activePageData.page - 1).recitableTokens.length
@@ -222,6 +268,7 @@ export function useAutoReveal({
   }, [activePageData]);
 
   const revealAllPage = useCallback(() => {
+    autoTurnTargetRef.current = null;
     const next = revealEntirePage(autoRevealRef.current, activePageData);
     setAutoReveal(next);
     setRecallFrontier((rf) =>
@@ -233,6 +280,7 @@ export function useAutoReveal({
     const prevTotal =
       activePage > 1 ? getMushafPage(activePage - 1).recitableTokens.length : 0;
     clearPeekTimers();
+    autoTurnTargetRef.current = null;
     setAutoReveal((prev) => ({
       ...hideEntirePage(prev),
       active: prev.active,
@@ -243,41 +291,28 @@ export function useAutoReveal({
     setRecallFrontier(setRecallFrontierForPage(activePage, 0, prevTotal));
   }, [activePage, clearPeekTimers]);
 
-  const setRevealUnit = useCallback((unit: RevealUnit) => {
-    setAutoReveal((prev) => ({ ...prev, unit }));
-    patchUxState({ revealUnit: unit });
+  const setAutoNextPage = useCallback((enabled: boolean) => {
+    setAutoNextPageState(enabled);
+    autoNextPageRef.current = enabled;
+    if (!enabled) {
+      autoTurnTargetRef.current = null;
+    }
+    patchUxState({ revealAutoNextPage: enabled });
   }, []);
 
   const setRevealIntervalMs = useCallback((ms: number) => {
-    const unit = autoRevealRef.current.unit;
-    const clamped = unit === 'word' ? clampWordIntervalMs(ms) : clampAyahIntervalMs(ms);
-    setAutoReveal((prev) =>
-      prev.unit === 'word'
-        ? { ...prev, wordIntervalMs: clampWordIntervalMs(ms) }
-        : { ...prev, ayahIntervalMs: clampAyahIntervalMs(ms) }
-    );
-    patchUxState(
-      unit === 'word' ? { wordIntervalMs: clamped } : { ayahIntervalMs: clamped }
-    );
+    const clamped = clampWordIntervalMs(ms);
+    setAutoReveal((prev) => ({ ...prev, unit: 'word', wordIntervalMs: clamped }));
+    patchUxState({ wordIntervalMs: clamped });
   }, []);
 
   const cycleRevealPace = useCallback(() => {
     const curr = autoRevealRef.current;
-    const presets =
-      curr.unit === 'word' ? [600, 1000, 1400, 2000] : [2500, 4500, 7000, 10000];
-    const current = curr.unit === 'word' ? curr.wordIntervalMs : curr.ayahIntervalMs;
-    const idx = presets.findIndex((p) => p > current + 50);
-    const nextRaw = presets[idx >= 0 ? idx : 0]!;
-    const nextMs =
-      curr.unit === 'word' ? clampWordIntervalMs(nextRaw) : clampAyahIntervalMs(nextRaw);
-    setAutoReveal((prev) =>
-      prev.unit === 'word'
-        ? { ...prev, wordIntervalMs: clampWordIntervalMs(nextMs) }
-        : { ...prev, ayahIntervalMs: clampAyahIntervalMs(nextMs) }
-    );
-    patchUxState(
-      curr.unit === 'word' ? { wordIntervalMs: nextMs } : { ayahIntervalMs: nextMs }
-    );
+    const presets = [600, 1000, 1400, 2000];
+    const idx = presets.findIndex((p) => p > curr.wordIntervalMs + 50);
+    const nextMs = clampWordIntervalMs(presets[idx >= 0 ? idx : 0]!);
+    setAutoReveal((prev) => ({ ...prev, unit: 'word', wordIntervalMs: nextMs }));
+    patchUxState({ wordIntervalMs: nextMs });
   }, []);
 
   const toggleBlindMode = useCallback(
@@ -471,6 +506,8 @@ export function useAutoReveal({
 
   const onPageCommitted = useCallback((targetData: MushafPageData) => {
     clearPeekTimers();
+    const isAutoTurnLanding = autoTurnTargetRef.current === targetData.page;
+    autoTurnTargetRef.current = null;
     const baseCount = getEffectiveMicRevealedCount({
       page: targetData.page,
       pageTotalWords: targetData.recitableTokens.length,
@@ -486,15 +523,21 @@ export function useAutoReveal({
         })
       : 0;
     const frontierCount = Math.max(baseCount, floorCount);
-    setAutoReveal((previous) => ({
-      ...createInitialAutoRevealState(targetData, {
-        unit: previous.unit,
-        wordIntervalMs: previous.wordIntervalMs,
-        ayahIntervalMs: previous.ayahIntervalMs,
-      }),
-      active: previous.active,
-      revealedWordCount: frontierCount,
-    }));
+    setAutoReveal((previous) => {
+      const continuePlaying =
+        isAutoTurnLanding && previous.playing && previous.active && autoNextPageRef.current;
+      return {
+        ...createInitialAutoRevealState(targetData, {
+          unit: 'word',
+          wordIntervalMs: previous.wordIntervalMs,
+          ayahIntervalMs: previous.ayahIntervalMs,
+        }),
+        active: previous.active,
+        playing: continuePlaying,
+        revealedWordCount:
+          continuePlaying && targetData.recitableTokens.length > 0 ? 1 : frontierCount,
+      };
+    });
   }, [clearPeekTimers]);
 
   const getEffectiveRevealedCount = useCallback(
@@ -562,6 +605,7 @@ export function useAutoReveal({
   return {
     blindMode,
     autoReveal,
+    autoNextPage,
     masked: blindMode || autoReveal.active,
     micProgress,
     recallFrontier,
@@ -577,7 +621,7 @@ export function useAutoReveal({
     stepPrevAyah,
     revealAllPage,
     hideAllPage,
-    setRevealUnit,
+    setAutoNextPage,
     setRevealIntervalMs,
     cycleRevealPace,
     toggleBlindMode,

@@ -70,6 +70,7 @@ describe('uxPersistence synchronous store', () => {
       revealUnit: 'word',
       wordIntervalMs: 1400,
       ayahIntervalMs: 7000,
+      revealAutoNextPage: true,
       turnSize: 'half-page',
       starter: 'user',
       altScope: 'ayah-range',
@@ -123,6 +124,7 @@ describe('uxPersistence synchronous store', () => {
       revealUnit: 'word',
       wordIntervalMs: 1400,
       ayahIntervalMs: 7000,
+      revealAutoNextPage: true,
       turnSize: 'half-page',
       starter: 'user',
       altScope: 'ayah-range',
@@ -153,6 +155,8 @@ describe('uxPersistence synchronous store', () => {
       takrarGoal: 500,
       wordIntervalMs: 50,
       ayahIntervalMs: 99999,
+      revealUnit: 'ayah',
+      revealAutoNextPage: 'yes',
       turnSize: 99,
       playbackSpeed: 9,
       repeatCount: 99,
@@ -165,8 +169,10 @@ describe('uxPersistence synchronous store', () => {
 
     expect(validated.activePage).toBe(604);
     expect(validated.takrarGoal).toBe(99);
-    expect(validated.wordIntervalMs).toBe(400);
+    expect(validated.wordIntervalMs).toBe(300);
     expect(validated.ayahIntervalMs).toBe(15000);
+    expect(validated.revealUnit).toBe('word');
+    expect(validated.revealAutoNextPage).toBe(false);
     expect(validated.turnSize).toBe(30);
     expect(validated.playbackSpeed).toBe(1);
     expect(validated.repeatCount).toBe(1);

@@ -78,11 +78,7 @@ const EMPTY_BOOKMARKS: Record<string, true> = {};
 const NOOP_PAINT = (_ready: boolean) => {};
 const NOOP_AYAH_PRESS = () => {};
 
-export interface MushafScreenProps {
-  onOpenPhase1Diagnostics?: () => void;
-}
-
-export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
+export function MushafScreen() {
   const insets = useSafeAreaInsets();
   const { dirStyle, textAlign, t, formatSurahName } = useI18n();
   const [initialUx] = useState(() => loadUxStateSync());
@@ -213,6 +209,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const reveal = useAutoReveal({
     activePage,
     activePageData,
+    requestPage,
     initialBlindFloor: initialBlindSetup.blindFloor,
     initialRevealActive: initialBlindSetup.revealActive,
   });
@@ -617,11 +614,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onSelectTheme: selectPalette,
         onSelectDefaultQari: qari.selectQari,
         onOpenOnboarding: openOnboardingEditor,
-        onOpenPhase1Diagnostics: __DEV__ ? onOpenPhase1Diagnostics : undefined,
       }),
     [
       burgundyAyahMarks,
-      onOpenPhase1Diagnostics,
       openOnboardingEditor,
       qari.qariProfile.id,
       qari.selectQari,
@@ -839,7 +834,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         listening={recitation.isListening} preparing={recitation.isPreparingModel || recitation.startingMic}
         takrarCount={recitation.takrarCount} takrarGoal={recitation.takrarGoal}
         liveStatus={recitation.liveStatus} mistakeCount={recitation.liveConfirmedErrorCount}
-        autoReveal={reveal.autoReveal} showModeHint={showModeHint}
+        autoReveal={reveal.autoReveal}
+        revealAutoNextPage={reveal.autoNextPage}
+        showModeHint={showModeHint}
         subscribeAudioLevel={recitation.subscribeAudioLevel}
         listenStatus={qari.status}
         listenQari={qari.qariProfile}
@@ -944,7 +941,8 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onChangeTakrarGoal={recitation.setTakrarGoal}
         onToggleRevealPlay={reveal.toggleRevealPlay} onStepPrevAyah={reveal.stepPrevAyah}
         onStepNextAyah={reveal.stepNextAyah} onHideAllPage={reveal.hideAllPage}
-        onRevealAllPage={reveal.revealAllPage} onChangeRevealUnit={reveal.setRevealUnit}
+        onRevealAllPage={reveal.revealAllPage}
+        onToggleRevealAutoNextPage={reveal.setAutoNextPage}
         onChangeRevealIntervalMs={reveal.setRevealIntervalMs} onPlaceholderAction={handlePlaceholderAction}
       />
 

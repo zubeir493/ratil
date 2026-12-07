@@ -10,7 +10,7 @@ import {
   type MushafPageData,
   type MushafWordToken,
 } from '@/data/mushafRepository';
-import { loadMushafPageFont } from '@/data/QcfFontManager';
+import { getCachedMushafPageFontSync, loadMushafPageFont } from '@/data/QcfFontManager';
 import decorations from '@/data/mushafDecoration.json';
 import { isWordVisibleInMask, type AutoRevealState } from '@/hifdh/autoRevealController';
 import { useI18n } from '@/i18n/useI18n';
@@ -127,6 +127,22 @@ function GlyphCanvas({ html, layout, appearance, onReady, onError }: GlyphCanvas
   );
 }
 
+export function resolveCachedMushafFontsSync(
+  nativePage: number,
+  fontPages: readonly number[]
+): string | Readonly<Record<number, string>> | null {
+  if (fontPages.length === 1 && fontPages[0] === nativePage) {
+    return getCachedMushafPageFontSync(nativePage);
+  }
+  const map: Record<number, string> = {};
+  for (const p of fontPages) {
+    const cached = getCachedMushafPageFontSync(p);
+    if (cached === null) return null;
+    map[p] = cached;
+  }
+  return map;
+}
+
 export const MushafPage = React.memo(function MushafPage({
   pageData,
   isCurrent,
@@ -160,11 +176,6 @@ export const MushafPage = React.memo(function MushafPage({
   onLongPressAyah,
 }: MushafPageProps) {
   const { t } = useI18n();
-  const [font, setFont] = useState<string | Readonly<Record<number, string>> | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
-  const [rendered, setRendered] = useState(false);
-
   const uniqueFontPages = useMemo(() => {
     const pages = new Set<number>();
     pages.add(pageData.page);
@@ -180,15 +191,39 @@ export const MushafPage = React.memo(function MushafPage({
   }, [pageData]);
 
   const fontPagesKey = uniqueFontPages.join(',');
+  const [font, setFont] = useState<string | Readonly<Record<number, string>> | null>(() =>
+    resolveCachedMushafFontsSync(pageData.page, uniqueFontPages)
+  );
+  const loadedFontSignatureRef = useRef<string | null>(
+    font !== null ? `${pageData.page}:${fontPagesKey}:0` : null
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [rendered, setRendered] = useState(false);
 
   useEffect(() => {
+    const signature = `${pageData.page}:${fontPagesKey}:${attempt}`;
+    if (loadedFontSignatureRef.current === signature) {
+      return;
+    }
+    if (attempt === 0) {
+      const syncFonts = resolveCachedMushafFontsSync(pageData.page, uniqueFontPages);
+      if (syncFonts !== null) {
+        loadedFontSignatureRef.current = signature;
+        setFont(syncFonts);
+        return;
+      }
+    }
+
     let active = true;
     const isSingleNativePage =
       uniqueFontPages.length === 1 && uniqueFontPages[0] === pageData.page;
     if (isSingleNativePage) {
       void loadMushafPageFont(pageData.page).then(
         (data) => {
-          if (active) setFont(data);
+          if (!active) return;
+          loadedFontSignatureRef.current = signature;
+          setFont(data);
         },
         () => {
           if (active) {
@@ -207,6 +242,7 @@ export const MushafPage = React.memo(function MushafPage({
           for (const [p, b64] of entries) {
             map[p] = b64;
           }
+          loadedFontSignatureRef.current = signature;
           setFont(map);
         },
         () => {

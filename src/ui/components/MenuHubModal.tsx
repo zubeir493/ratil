@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ArrowLeft, Flame, LayoutGrid, SlidersHorizontal, X } from 'lucide-react-native';
+import { ArrowLeft, BookOpenCheck, SlidersHorizontal, TrendingUp, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SegmentedControl } from '@/components/ui';
 import { useI18n, type TranslationKey } from '@/i18n/useI18n';
@@ -29,10 +29,10 @@ interface MenuHubModalProps {
 const SECTIONS: {
   id: HubSection;
   labelKey: TranslationKey;
-  Icon: typeof LayoutGrid;
+  Icon: typeof BookOpenCheck;
 }[] = [
-  { id: 'dashboard', labelKey: 'menuHub.tabHifdh', Icon: LayoutGrid },
-  { id: 'heatmap', labelKey: 'menuHub.tabReview', Icon: Flame },
+  { id: 'dashboard', labelKey: 'menuHub.tabHifdh', Icon: BookOpenCheck },
+  { id: 'heatmap', labelKey: 'menuHub.tabReview', Icon: TrendingUp },
   { id: 'settings', labelKey: 'menuHub.tabSettings', Icon: SlidersHorizontal },
 ];
 
@@ -90,7 +90,6 @@ export function MenuHubModal({
             styles.header,
             {
               paddingTop: Math.max(12, insets.top + 6),
-              borderBottomColor: tok.hairline,
               backgroundColor: tok.surfaceChrome,
             },
           ]}
@@ -186,14 +185,6 @@ export function MenuHubModal({
                       }
                     : undefined
                 }
-                onOpenPhase1Diagnostics={
-                  __DEV__ && settings.onOpenPhase1Diagnostics
-                    ? () => {
-                        onClose();
-                        settings.onOpenPhase1Diagnostics?.();
-                      }
-                    : undefined
-                }
               />
             </View>
           )}
@@ -206,7 +197,6 @@ export function MenuHubModal({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
-    borderBottomWidth: 1,
     paddingHorizontal: 16,
     paddingBottom: 12,
     gap: 12,

@@ -856,14 +856,12 @@ export function HeatmapScreen({
                   >
                     <Text
                       numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.76}
                       style={[
                         styles.periodPillText,
                         { color: active ? tok.onBrand : tok.textMuted },
                       ]}
                     >
-                      {t(opt.labelKey).toUpperCase()}
+                      {t(opt.labelKey)}
                     </Text>
                   </Pressable>
                 );
@@ -1388,19 +1386,19 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   periodPill: {
-    flex: 1,
-    paddingHorizontal: 6,
-    paddingVertical: 7,
-    borderRadius: 8,
+    flexGrow: 1,
+    flexBasis: 'auto',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   periodPillText: {
     fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 16,
-    letterSpacing: 0.3,
   },
   gridRow: {
     flexDirection: 'row',

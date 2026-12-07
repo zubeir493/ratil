@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadReferenceIndex, type CheckerEvent } from '@tilawa/core';
 import refV3 from '../../../node_modules/@tilawa/core/assets/ref-v3.json';
@@ -28,6 +30,7 @@ import {
   AYAH_INTERVAL_MIN_MS,
   WORD_INTERVAL_MAX_MS,
   WORD_INTERVAL_MIN_MS,
+  WORD_INTERVAL_STEP_MS,
   advanceRecallFrontier,
   clampAyahIntervalMs,
   clampWordIntervalMs,
@@ -183,7 +186,10 @@ describe('Phase 2: 604-page Madani Mushaf repository & Tilawa coordinate parity'
 });
 
 describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () => {
-  it('clamps word and ayah intervals within safe bounds', () => {
+  it('clamps word and ayah intervals within safe bounds and uses 100ms Reveal pace steps', () => {
+    expect(WORD_INTERVAL_MIN_MS).toBe(300);
+    expect(WORD_INTERVAL_MAX_MS).toBe(3000);
+    expect(WORD_INTERVAL_STEP_MS).toBe(100);
     expect(clampWordIntervalMs(100)).toBe(WORD_INTERVAL_MIN_MS);
     expect(clampWordIntervalMs(5000)).toBe(WORD_INTERVAL_MAX_MS);
     expect(clampWordIntervalMs(1250.4)).toBe(1250);
@@ -193,9 +199,10 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
     expect(clampAyahIntervalMs(4500)).toBe(4500);
   });
 
-  it('steps word-by-word and stops playing when the page completes', () => {
+  it('locks timed stepping to word-by-word and stops playing when the page completes unless auto-next-page keeps beat alive', () => {
     const page1 = getMushafPage(1);
-    let state = createInitialAutoRevealState(page1, { unit: 'word', wordIntervalMs: 800 });
+    let state = createInitialAutoRevealState(page1, { wordIntervalMs: 800 });
+    expect(state.unit).toBe('word');
     state = { ...state, active: true, playing: true };
 
     for (let i = 0; i < page1.recitableTokens.length; i++) {
@@ -204,18 +211,56 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
 
     expect(state.revealedWordCount).toBe(page1.recitableTokens.length);
     expect(state.playing).toBe(false);
+
+    let keepAlive = { ...createInitialAutoRevealState(page1), active: true, playing: true };
+    for (let i = 0; i < page1.recitableTokens.length; i++) {
+      keepAlive = stepRevealTick(keepAlive, page1, { keepPlayingAtEnd: true });
+    }
+    expect(keepAlive.revealedWordCount).toBe(page1.recitableTokens.length);
+    expect(keepAlive.playing).toBe(true);
+    // An extra beat with keepPlayingAtEnd stays ready for useAutoReveal page turn, while turning it off stops cleanly
+    expect(stepRevealTick(keepAlive, page1, { keepPlayingAtEnd: true }).playing).toBe(true);
+    expect(stepRevealTick(keepAlive, page1, { keepPlayingAtEnd: false }).playing).toBe(false);
   });
 
-  it('steps ayah-by-ayah and rewinds manually with + / - steppers and long-press actions', () => {
+  it('enforces strict 2-state Start/Stop FAB, word-only stepping, and auto-next-page wiring in Reveal UI', () => {
+    const fabSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ui/ReciteFab.tsx'),
+      'utf8'
+    );
+    const barSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/components/ModeActionBar.tsx'),
+      'utf8'
+    );
+    // Active FAB never renders a Mic icon when running
+    const listeningBranch = fabSrc.match(/if \(state === 'listening'\) \{[\s\S]*?\}/)?.[0] ?? '';
+    expect(listeningBranch).toContain('<Square');
+    expect(listeningBranch).not.toContain('<Mic');
+
+    // Reveal mode never uses 'paused' outline state and never renders the Word/Ayah unit switcher
+    const fabStateBlock = barSrc.match(/const fabState =[\s\S]*?;/)?.[0] ?? '';
+    expect(fabStateBlock).toContain("'listening'");
+    expect(fabStateBlock).toContain("'idle'");
+    expect(fabStateBlock).not.toContain("'paused'");
+    expect(barSrc).not.toContain('onChangeRevealUnit');
+    expect(barSrc).not.toContain('modeBar.reveal.unitLabel');
+    expect(barSrc).toContain('WORD_INTERVAL_STEP_MS');
+    expect(barSrc).toContain('modeBar.reveal.autoNextPageLabel');
+  });
+
+  it('steps manually with + / - ayah steppers and long-press actions while timed ticks remain word-by-word', () => {
     const page1 = getMushafPage(1);
-    let state = createInitialAutoRevealState(page1, { unit: 'ayah' });
+    let state = createInitialAutoRevealState(page1);
     state = { ...state, active: true, playing: true };
 
-    // First ayah on page 1 (1:1) has 4 words
+    // Timed tick reveals 1 word even when reveal is locked to word mode
     state = stepRevealTick(state, page1);
+    expect(state.revealedWordCount).toBe(1);
+
+    // Manual + Ayah completes the first ayah (1:1 -> 4 words), then 1:2
+    state = stepRevealNextAyah(state, page1);
     expect(state.revealedWordCount).toBe(page1.ayahWordBounds[0]!.endWordIdx + 1);
 
-    // Step forward one more ayah manually (1:2)
     state = stepRevealNextAyah(state, page1);
     expect(state.revealedWordCount).toBe(page1.ayahWordBounds[1]!.endWordIdx + 1);
 

@@ -4,7 +4,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Ratil',
   slug: 'ratil',
-  version: '0.1.0',
+  version: '1.0.0',
   extra: {
     eas: {
       projectId: '85bbc1a7-c530-47f7-8280-e4369aa98244',
@@ -17,6 +17,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supportsTablet: true,
     bundleIdentifier: 'com.ratil.app',
     infoPlist: {
+      ITSAppUsesNonExemptEncryption: false,
       NSMicrophoneUsageDescription:
         'Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.',
     },

@@ -1,7 +1,7 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Bookmark, Calendar, Check, Search, X } from 'lucide-react-native';
+import { Bookmark, Check, Search, X } from 'lucide-react-native';
 import { getRatilDatabase, type AyahBookmarkRecord } from '@/data/db';
 import decorations from '@/data/mushafDecoration.json';
 import {
@@ -266,108 +266,111 @@ export function JumpSheet({
           style={styles.list}
           data={bookmarks}
           keyExtractor={(bm) => bm.ayahKey}
-          contentContainerStyle={styles.bookmarksListPad}
           ListEmptyComponent={
             <View style={styles.emptyBookmarks}>
-              <Text style={[styles.detail, { color: theme.textMuted, textAlign }]}>
+              <View style={[styles.emptyBookmarkIcon, { backgroundColor: tok.roseVeil }]}>
+                <Bookmark size={20} strokeWidth={1.85} color={tok.brandPrimary} />
+              </View>
+              <Text style={[styles.emptyBookmarkText, { color: theme.textMuted }]}>
                 {t('jumpSheet.bookmarksEmpty')}
               </Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${formatSurahName(item.surah)}, ${t('common.ayahNum', { ayah: item.ayah })}, ${t('common.pageNum', { page: item.pageNumber })}`}
-              onPress={() => jump(item.pageNumber)}
-              style={({ pressed }) => [
-                styles.bookmarkCard,
-                dirStyle,
-                {
-                  backgroundColor: pressed ? tok.roseVeil : tok.mushafPaper,
-                  borderColor: tok.hairline,
-                },
-              ]}
-            >
-              {/* Leading Folio Page Anchor */}
-              <View
-                style={[
-                  styles.bookmarkFolioBadge,
-                  { backgroundColor: tok.roseVeil, borderColor: tok.roseVeilBorder },
-                ]}
-              >
-                <View style={styles.bookmarkPinCorner}>
-                  <Bookmark
-                    size={10}
-                    strokeWidth={2}
-                    color={tok.brandPrimary}
-                    fill={tok.brandPrimary}
-                  />
-                </View>
-                <Text style={[styles.bookmarkPageNum, { color: tok.brandPrimary }]}>
-                  {item.pageNumber}
-                </Text>
-                <Text style={[styles.bookmarkPageCaption, { color: tok.accentText }]}>
-                  {t('common.page').toUpperCase()}
-                </Text>
-              </View>
+          renderItem={({ item }) => {
+            const onCurrentPage = item.pageNumber === currentPage;
+            const titleArt = decorations.titles[item.surah - 1];
+            const artPath = titleArt?.[0];
+            const artViewBox = titleArt?.[1];
+            const dims = artViewBox ? parseTitleDimensions(artViewBox) : null;
+            const artW = dims ? dims.w * 0.82 : 0;
+            const artH = dims ? dims.h * 0.82 : 0;
 
-              {/* Structured Chapter / Ayah / Saved Date Hierarchy */}
-              <View style={styles.bookmarkBody}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.bookmarkSurahTitle, { color: tok.mushafInk, textAlign }]}
-                >
-                  {formatSurahName(item.surah)}
-                </Text>
-
-                <View style={styles.bookmarkMetaChips}>
-                  <View
-                    style={[
-                      styles.bookmarkChip,
-                      { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
-                    ]}
-                  >
-                    <Text style={[styles.bookmarkChipText, { color: tok.textSecondary }]}>
-                      {t('jumpSheet.bookmarkChapterNum', { surah: item.surah })}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.bookmarkChip,
-                      { backgroundColor: tok.goldTintBg, borderColor: tok.goldTintBorder },
-                    ]}
-                  >
-                    <Text style={[styles.bookmarkChipText, { color: tok.brandGoldText }]}>
-                      {t('common.ayahNum', { ayah: item.ayah })}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.bookmarkDateRow}>
-                  <Calendar size={11} strokeWidth={1.85} color={tok.textMuted} />
-                  <Text style={[styles.bookmarkDateText, { color: tok.textMuted, textAlign }]}>
-                    {formatBookmarkDate(item.createdAt, language)}
-                  </Text>
-                </View>
-              </View>
-
+            return (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={t('jumpSheet.removeBookmark')}
-                hitSlop={10}
-                onPress={(evt) => {
-                  evt.stopPropagation?.();
-                  void handleRemoveBookmark(item);
-                }}
+                accessibilityState={{ selected: onCurrentPage }}
+                accessibilityLabel={`${formatSurahName(item.surah)}, ${t('common.ayahNum', { ayah: item.ayah })}, ${t('common.pageNum', { page: item.pageNumber })}`}
+                onPress={() => jump(item.pageNumber)}
                 style={({ pressed }) => [
-                  styles.removeBmBtn,
-                  { backgroundColor: pressed ? tok.roseVeilStrong : tok.surfaceChrome, borderColor: tok.hairline },
+                  styles.item,
+                  dirStyle,
+                  { borderBottomColor: theme.border },
+                  pressed && { backgroundColor: theme.accentSoft },
                 ]}
               >
-                <X size={14} strokeWidth={1.85} color={tok.textMuted} />
+                <View
+                  style={[
+                    styles.index,
+                    { backgroundColor: onCurrentPage ? tok.brandPrimary : tok.roseVeil },
+                  ]}
+                >
+                  <Bookmark
+                    size={15}
+                    strokeWidth={2}
+                    color={onCurrentPage ? tok.onBrand : tok.brandPrimary}
+                    fill={onCurrentPage ? tok.onBrand : tok.brandPrimary}
+                  />
+                </View>
+
+                <View style={styles.fill}>
+                  <View style={styles.bookmarkTitleRow}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.itemTitle, styles.bookmarkTitleText, { color: theme.textPrimary, textAlign }]}
+                    >
+                      {formatSurahName(item.surah)}
+                    </Text>
+                    <View
+                      style={[
+                        styles.bookmarkCoordBadge,
+                        { backgroundColor: tok.roseVeil, borderColor: tok.roseVeilBorder },
+                      ]}
+                    >
+                      <Text style={[styles.bookmarkCoordText, { color: tok.accentText }]}>
+                        {item.surah}:{item.ayah}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text numberOfLines={1} style={[styles.detail, { color: theme.textMuted, textAlign }]}>
+                    {t('common.pageNum', { page: item.pageNumber })} · {formatBookmarkDate(item.createdAt, language)}
+                  </Text>
+                </View>
+
+                {artPath && artViewBox && artW > 0 && artH > 0 ? (
+                  <View style={styles.surahArtSlot}>
+                    <Svg
+                      width={artW}
+                      height={artH}
+                      viewBox={artViewBox}
+                      preserveAspectRatio="xMidYMid meet"
+                    >
+                      <Path
+                        d={artPath}
+                        fill={onCurrentPage ? tok.brandPrimary : theme.textPrimary}
+                      />
+                    </Svg>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('jumpSheet.removeBookmark')}
+                  hitSlop={10}
+                  onPress={(evt) => {
+                    evt.stopPropagation?.();
+                    void handleRemoveBookmark(item);
+                  }}
+                  style={({ pressed }) => [
+                    styles.removeBmBtn,
+                    pressed && { backgroundColor: tok.roseVeilStrong },
+                  ]}
+                >
+                  <X size={15} strokeWidth={1.85} color={theme.textMuted} />
+                </Pressable>
               </Pressable>
-            </Pressable>
-          )}
+            );
+          }}
         />
       )}
     </ReaderSheet>
@@ -389,88 +392,49 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 2,
   },
-  bookmarksListPad: {
-    paddingTop: 4,
-    paddingBottom: 12,
-    gap: 10,
-  },
-  emptyBookmarks: { paddingVertical: 28, paddingHorizontal: 8 },
-  bookmarkCard: {
-    flexDirection: 'row',
+  emptyBookmarks: {
+    paddingVertical: 40,
+    paddingHorizontal: 20,
     alignItems: 'center',
     gap: 12,
-    padding: 12,
-    borderRadius: RADII.card,
-    borderWidth: 1,
   },
-  bookmarkFolioBadge: {
-    width: 56,
-    height: 58,
-    borderRadius: 13,
-    borderWidth: 1,
+  emptyBookmarkIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
-  bookmarkPinCorner: {
-    position: 'absolute',
-    top: 4,
-    right: 5,
+  emptyBookmarkText: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: 'center',
   },
-  bookmarkPageNum: {
-    fontFamily: FONT_FAMILIES.displaySemiBold,
-    fontSize: 20,
-    lineHeight: 23,
-    fontVariant: ['tabular-nums'],
-  },
-  bookmarkPageCaption: {
-    fontFamily: FONT_FAMILIES.uiBold,
-    fontSize: 9,
-    lineHeight: 11,
-    letterSpacing: 0.6,
-  },
-  bookmarkBody: {
-    flex: 1,
-    minWidth: 0,
-    gap: 5,
-  },
-  bookmarkSurahTitle: {
-    fontFamily: FONT_FAMILIES.displaySemiBold,
-    fontSize: 16.5,
-    lineHeight: 22,
-  },
-  bookmarkMetaChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  bookmarkChip: {
-    borderRadius: RADII.chip,
-    borderWidth: 1,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-  },
-  bookmarkChipText: {
-    fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 11,
-    lineHeight: 15,
-    fontVariant: ['tabular-nums'],
-  },
-  bookmarkDateRow: {
+  bookmarkTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 7,
   },
-  bookmarkDateText: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
-    lineHeight: 15,
+  bookmarkTitleText: {
+    flexShrink: 1,
+  },
+  bookmarkCoordBadge: {
+    borderRadius: 7,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  bookmarkCoordText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 11,
+    lineHeight: 14,
+    fontVariant: ['tabular-nums'],
   },
   removeBmBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 1,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },

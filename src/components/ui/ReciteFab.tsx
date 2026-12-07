@@ -118,11 +118,7 @@ export function ReciteFab({
       return <Pause size={20} strokeWidth={2.2} color={t.brandPrimary} fill={t.brandPrimary} />;
     }
     if (state === 'listening') {
-      return iconKind === 'mic' ? (
-        <Square size={17} strokeWidth={2} color={t.fabIconColor} fill={t.fabIconColor} />
-      ) : (
-        <Mic size={21} strokeWidth={2} color={t.fabIconColor} />
-      );
+      return <Square size={17} strokeWidth={2} color={t.fabIconColor} fill={t.fabIconColor} />;
     }
     if (iconKind === 'mic') {
       return <Mic size={22} strokeWidth={1.9} color={t.fabIconColor} />;
