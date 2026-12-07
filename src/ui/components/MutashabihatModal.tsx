@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ArrowRightLeft, ExternalLink } from 'lucide-react-native';
 import { getQpcTokensForAyah } from '@/data/mushafRepository';
 import { type MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { QpcGlyphText, type QpcGlyphItem } from './QpcGlyphText';
 import { ReaderSheet } from './ReaderSheet';
@@ -75,26 +76,28 @@ export function MutashabihatModal({
     return { expectedItems, siblingItems, sharedContextItems };
   }, [slip, theme.errorConfirmed, theme.errorConfirmedSoft, theme.errorResolved, theme.hesitationSoft]);
 
+  const { dirStyle, textAlign, t, formatSurahName } = useI18n();
   if (!slip || !qpcData) {
     return null;
   }
 
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
 
   return (
     <ReaderSheet
       visible={visible}
-      title="Similar verse (Mutashabihat)"
+      title={t('mutashabihat.title')}
       theme={theme}
       large
       onClose={onClose}
     >
-      <ScrollView bounces={false} contentContainerStyle={styles.content}>
-        <View style={[styles.contextBanner, { backgroundColor: t.roseVeil, borderColor: t.hairline }]}>
-          <ArrowRightLeft size={16} strokeWidth={1.75} color={t.brandPrimary} />
+      <ScrollView bounces={false} contentContainerStyle={styles.scrollPad}>
+        <View style={[styles.content, dirStyle]}>
+        <View style={[styles.contextBanner, { backgroundColor: tok.roseVeil, borderColor: tok.hairline }]}>
+          <ArrowRightLeft size={16} strokeWidth={1.75} color={tok.brandPrimary} />
           <View style={styles.contextCol}>
-            <Text style={[styles.contextLabel, { color: t.accentText }]}>
-              Shared phrase context
+            <Text style={[styles.contextLabel, { color: tok.accentText, textAlign }]}>
+              {t('mutashabihat.sharedPhrase')}
             </Text>
             {qpcData.sharedContextItems.length > 0 ? (
               <QpcGlyphText
@@ -115,11 +118,14 @@ export function MutashabihatModal({
           ]}
         >
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: theme.errorConfirmed }]}>
-              Expected · {slip.expected.surahName} ({slip.expected.surah}:{slip.expected.ayah})
+            <Text style={[styles.cardTitle, { color: theme.errorConfirmed, textAlign }]}>
+              {t('mutashabihat.expected', {
+                surah: formatSurahName(slip.expected.surah),
+                ref: `${slip.expected.surah}:${slip.expected.ayah}`,
+              })}
             </Text>
             <Text style={[styles.pageTag, { color: theme.textMuted }]}>
-              Page {slip.expected.page}
+              {t('common.pageNum', { page: slip.expected.page })}
             </Text>
           </View>
           <QpcGlyphText
@@ -138,11 +144,14 @@ export function MutashabihatModal({
           ]}
         >
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: theme.errorResolved }]}>
-              Confused with · {slip.sibling.surahName} ({slip.sibling.surah}:{slip.sibling.ayah})
+            <Text style={[styles.cardTitle, { color: theme.errorResolved, textAlign }]}>
+              {t('mutashabihat.confusedWith', {
+                surah: formatSurahName(slip.sibling.surah),
+                ref: `${slip.sibling.surah}:${slip.sibling.ayah}`,
+              })}
             </Text>
             <Text style={[styles.pageTag, { color: theme.textMuted }]}>
-              Page {slip.sibling.page}
+              {t('common.pageNum', { page: slip.sibling.page })}
             </Text>
           </View>
           <QpcGlyphText
@@ -161,15 +170,16 @@ export function MutashabihatModal({
               }}
               style={[
                 styles.jumpBtn,
-                { backgroundColor: t.roseVeil, borderColor: t.roseVeilBorder },
+                { backgroundColor: tok.roseVeil, borderColor: tok.roseVeilBorder },
               ]}
             >
-              <ExternalLink size={15} strokeWidth={1.75} color={t.accentText} />
-              <Text style={[styles.jumpText, { color: t.accentText }]}>
-                Open sibling page {slip.sibling.page}
+              <ExternalLink size={15} strokeWidth={1.75} color={tok.accentText} />
+              <Text style={[styles.jumpText, { color: tok.accentText }]}>
+                {t('mutashabihat.openSiblingPage', { page: slip.sibling.page })}
               </Text>
             </Pressable>
           )}
+        </View>
         </View>
       </ScrollView>
     </ReaderSheet>
@@ -177,7 +187,8 @@ export function MutashabihatModal({
 }
 
 const styles = StyleSheet.create({
-  content: { gap: 12, paddingBottom: 8 },
+  scrollPad: { paddingBottom: 8 },
+  content: { gap: 12 },
   contextBanner: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -36,6 +36,8 @@ import {
 import { normalizeThemeId, type MushafThemeId } from '@/theme/tokens';
 
 export const UX_STATE_VERSION = 1 as const;
+export type AppLanguage = 'en' | 'ar';
+export const DEFAULT_APP_LANGUAGE: AppLanguage = 'en';
 export const UX_STATE_FILENAME = 'ratil-ux-state.json';
 export const UX_STATE_DEBOUNCE_MS = 300;
 export const MAX_RECENT_SEARCHES = 5;
@@ -49,6 +51,8 @@ export const LEGACY_SPEED_PREF_FILE = 'ratil-listen-speed.txt';
 
 export interface PersistedUxState {
   version: number;
+  language: AppLanguage;
+  hasCompletedOnboarding: boolean;
   activePage: number;
   activeMode: AppMode;
   blindMode: boolean;
@@ -157,6 +161,10 @@ function validateReciteSubMode(val: unknown, fallback: ReciteSubMode): ReciteSub
   return val === 'free' || val === 'memorize' || val === 'takrar' ? val : fallback;
 }
 
+export function validateAppLanguage(val: unknown, fallback: AppLanguage = DEFAULT_APP_LANGUAGE): AppLanguage {
+  return val === 'ar' || val === 'en' ? val : fallback;
+}
+
 function validateAyahRange(val: unknown): AyahRangeSelection | null {
   if (!isPlainRecord(val)) return null;
   if (
@@ -251,6 +259,8 @@ export function createDefaultUxState(activePage = 1): PersistedUxState {
 
   return {
     version: UX_STATE_VERSION,
+    language: DEFAULT_APP_LANGUAGE,
+    hasCompletedOnboarding: false,
     activePage: page,
     activeMode: DEFAULT_APP_MODE,
     blindMode: false,
@@ -324,6 +334,8 @@ export function validatePersistedUxState(raw: unknown): PersistedUxState {
 
   return {
     version: UX_STATE_VERSION,
+    language: validateAppLanguage(input.language, defaults.language),
+    hasCompletedOnboarding: asBool(input.hasCompletedOnboarding, defaults.hasCompletedOnboarding),
     activePage,
     activeMode: rawMode ? parsePersistedAppMode(rawMode) : defaults.activeMode,
     blindMode: asBool(input.blindMode, defaults.blindMode),

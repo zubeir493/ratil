@@ -56,7 +56,7 @@ export const TEST_SCOPE_META: Record<
   },
   'weak-spots': {
     label: 'Weak Spots',
-    subtitle: 'Prioritize FSRS due pages & heatmap mistakes',
+    subtitle: 'Prioritize due pages & flagged mistakes',
   },
 };
 
@@ -486,7 +486,7 @@ export function buildWeakSpotPool(weak: WeakSpotDatabaseSnapshot): {
     const dueCount = weak.dueCards.length;
     const flaggedPagesCount = fragilePages.length;
     const parts: string[] = [];
-    if (dueCount > 0) parts.push(`${dueCount} FSRS due`);
+    if (dueCount > 0) parts.push(`${dueCount} due`);
     if (flaggedPagesCount > 0) parts.push(`${flaggedPagesCount} weak page${flaggedPagesCount === 1 ? '' : 's'}`);
     if (weak.wordEvents.length > 0) parts.push(`${dedupedWeak.length} ayahs`);
     return {
@@ -515,8 +515,8 @@ export function buildWeakSpotPool(weak: WeakSpotDatabaseSnapshot): {
     usedFallback: true,
     summary:
       weak.ranges.length > 0
-        ? 'No FSRS/heatmap flags yet · using your active Hifdh range'
-        : `No FSRS/heatmap flags yet · sampling Page ${weak.fallbackPage}`,
+        ? 'Using your active revision plan'
+        : `Sampling Page ${weak.fallbackPage}`,
   };
 }
 

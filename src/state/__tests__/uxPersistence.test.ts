@@ -43,6 +43,8 @@ describe('uxPersistence synchronous store', () => {
     const storeA = createUxPersistenceStore(mem.adapter);
 
     storeA.patchUxState({
+      language: 'ar',
+      hasCompletedOnboarding: true,
       activePage: 282,
       activeMode: 'alternate',
       blindMode: true,
@@ -94,6 +96,8 @@ describe('uxPersistence synchronous store', () => {
 
     expect(loaded).toEqual({
       version: UX_STATE_VERSION,
+      language: 'ar',
+      hasCompletedOnboarding: true,
       activePage: 282,
       activeMode: 'alternate',
       blindMode: true,

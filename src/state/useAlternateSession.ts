@@ -38,6 +38,7 @@ import {
   type ReciteTargetScope,
   type ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
+import { tCurrent } from '@/i18n/useI18n';
 import type { useAutoReveal } from '@/state/useAutoReveal';
 import type { useQariPlayer } from '@/state/useQariPlayer';
 import type { useRecitationSession } from '@/state/useRecitationSession';
@@ -283,7 +284,9 @@ export function useAlternateSession({
       setActiveQariTurnWord(null);
       const nextState = commitMachine({ type: 'QARI_AUDIO_FINISHED' });
       if (nextState.phase === 'completed') {
-        void handleSessionCompleted(`Alternate complete · ${nextState.turns.length} turns`);
+        void handleSessionCompleted(
+          tCurrent('modeBar.alternate.completeNotice', { turns: nextState.turns.length })
+        );
         return;
       }
 
@@ -334,7 +337,9 @@ export function useAlternateSession({
         if (unmountedRef.current || sessionTokenRef.current !== expectedToken) return;
 
         if (nextState.phase === 'completed') {
-          await handleSessionCompleted(`Alternate complete · ${nextState.turns.length} turns`);
+          await handleSessionCompleted(
+            tCurrent('modeBar.alternate.completeNotice', { turns: nextState.turns.length })
+          );
           return;
         }
 
@@ -640,7 +645,9 @@ export function useAlternateSession({
     void Haptics.selectionAsync().catch(() => {});
     const next = commitMachine({ type: 'SKIP_TURN' });
     if (next.phase === 'completed') {
-      await handleSessionCompleted(`Alternate complete · ${next.turns.length} turns`);
+      await handleSessionCompleted(
+        tCurrent('modeBar.alternate.completeNotice', { turns: next.turns.length })
+      );
       return;
     }
     await executeTurn(next.currentTurnIndex, token);

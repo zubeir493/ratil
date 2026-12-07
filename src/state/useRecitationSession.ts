@@ -44,6 +44,11 @@ import {
   tapErrorGateWord,
   type RecitationErrorGate,
 } from '@/hifdh/errorGate';
+import {
+  formatGradeLabel,
+  formatSurahName,
+  tCurrent,
+} from '@/i18n/useI18n';
 import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
 import {
   computeTargetProgress,
@@ -1197,21 +1202,34 @@ export function useRecitationSession({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
             () => {}
           );
-          showLiveStatus(`Takrar complete · ${cleanCount}/${goal}`, 3600);
+          showLiveStatus(
+            tCurrent('modeBar.repeatComplete', { clean: cleanCount, goal }),
+            3600
+          );
           void stopListeningRef.current?.();
           return;
         }
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        const targetLabel =
+          activeTargetRef.current.scope === 'surah'
+            ? formatSurahName(activeTargetRef.current.primaryPassage.surah)
+            : activeTargetRef.current.scope === 'page'
+              ? tCurrent('common.pageNum', { page: activeTargetRef.current.startPage })
+              : activeTargetRef.current.shortLabel;
         showLiveStatus(
-          `Rep ${cleanCount}/${goal} · Repeat ${activeTargetRef.current.shortLabel}`,
+          tCurrent('modeBar.repeatRepStatus', {
+            clean: cleanCount,
+            goal,
+            target: targetLabel,
+          }),
           2600
         );
       } else {
         setTakrarStumbleCount(stumbleCount);
         showLiveStatus(
           fromPauseTimer
-            ? `Mistake in pass · Repeat cleanly to count (${cleanCount}/${goal})`
-            : `Mistake flagged · Restart pass cleanly (${cleanCount}/${goal})`,
+            ? tCurrent('modeBar.repeatMistakePause', { clean: cleanCount, goal })
+            : tCurrent('modeBar.repeatMistakeRestart', { clean: cleanCount, goal }),
           3000
         );
       }
@@ -1321,7 +1339,16 @@ export function useRecitationSession({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
             () => {}
           );
-          showLiveStatus(`Completed ${activeTargetRef.current.shortLabel} cleanly!`, 3600);
+          const targetLabel =
+            activeTargetRef.current.scope === 'surah'
+              ? formatSurahName(activeTargetRef.current.primaryPassage.surah)
+              : activeTargetRef.current.scope === 'page'
+                ? tCurrent('common.pageNum', { page: activeTargetRef.current.startPage })
+                : activeTargetRef.current.shortLabel;
+          showLiveStatus(
+            tCurrent('modeBar.cleanCompleted', { target: targetLabel }),
+            3600
+          );
         }
       }
 
@@ -1933,14 +1960,23 @@ export function useRecitationSession({
               const firstCard = saved.updatedCards[0];
               const intervalLabel =
                 firstCard && firstCard.scheduledDays > 0
-                  ? `Next in ${firstCard.scheduledDays}d`
-                  : 'Review logged';
-              const takrarPrefix =
-                modeSnapshot === 'takrar' && summarySnapshot.takrarCleanCount > 0
-                  ? `Takrar ${summarySnapshot.takrarCleanCount}/${goalSnapshot} · `
-                  : '';
+                  ? tCurrent('modeBar.nextInDays', { days: firstCard.scheduledDays })
+                  : tCurrent('modeBar.reviewLogged');
+              const gradeText = formatGradeLabel(saved.outcome.label);
               setReviewNotice(
-                `${takrarPrefix}Page ${primaryPage} · ${saved.outcome.label} · ${intervalLabel}`
+                modeSnapshot === 'takrar' && summarySnapshot.takrarCleanCount > 0
+                  ? tCurrent('modeBar.reviewNoticeWithRepeat', {
+                      clean: summarySnapshot.takrarCleanCount,
+                      goal: goalSnapshot,
+                      page: primaryPage,
+                      grade: gradeText,
+                      interval: intervalLabel,
+                    })
+                  : tCurrent('modeBar.reviewNotice', {
+                      page: primaryPage,
+                      grade: gradeText,
+                      interval: intervalLabel,
+                    })
               );
               if (reviewNoticeTimerRef.current) {
                 clearTimeout(reviewNoticeTimerRef.current);
@@ -2028,7 +2064,7 @@ export function useRecitationSession({
         return;
       }
       if (!ready) {
-        showLiveStatus('Speech engine unavailable', 3200);
+        showLiveStatus(tCurrent('modeBar.speechUnavailable'), 3200);
         return;
       }
 
@@ -2918,6 +2954,7 @@ export function useRecitationSession({
       burgundyAyahMarks: boolean;
       onToggleBurgundyAyahMarks: (enabled: boolean) => void;
       onSelectTheme: (id: MushafThemeId) => void;
+      onOpenOnboarding?: () => void;
       onOpenPhase1Diagnostics?: () => void;
     }): SettingsContentProps => ({
       ...ui,

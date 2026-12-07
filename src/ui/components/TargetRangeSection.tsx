@@ -13,13 +13,8 @@ import type {
   ReciteTargetScope,
   ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
-
-const SCOPE_OPTIONS = [
-  { id: 'ayah-range' as const, label: 'Ayah Range' },
-  { id: 'page' as const, label: 'Full Page' },
-  { id: 'surah' as const, label: 'Full Surah' },
-];
 
 export interface TargetRangeSectionProps {
   theme: ThemePalette;
@@ -46,7 +41,15 @@ export function TargetRangeSection({
   onChangeAyahRange,
   onChangeTargetSurah,
 }: TargetRangeSectionProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { dirStyle, textAlign, t, formatSurahName } = useI18n();
+
+  const scopeOptions = [
+    { id: 'ayah-range' as const, label: t('targetRange.ayahRange') },
+    { id: 'page' as const, label: t('targetRange.fullPage') },
+    { id: 'surah' as const, label: t('targetRange.fullSurah') },
+  ];
+
   const rangeSurahMeta = getSurahMeta(ayahRange.surah);
   const rangeSurahMax = rangeSurahMeta?.versesCount ?? 286;
   const rangeSurahEndPage = rangeSurahMeta?.endPage ?? 604;
@@ -69,42 +72,42 @@ export function TargetRangeSection({
   const quickSpans: { key: string; label: string; toAyah: number }[] = [
     {
       key: '3',
-      label: '3 Ayahs',
+      label: t('targetRange.threeAyahs'),
       toAyah: Math.min(rangeSurahMax, ayahRange.fromAyah + 2),
     },
   ];
   if (rangeSurahMax - ayahRange.fromAyah + 1 >= 5) {
     quickSpans.push({
       key: '5',
-      label: '5 Ayahs',
+      label: t('targetRange.fiveAyahs'),
       toAyah: Math.min(rangeSurahMax, ayahRange.fromAyah + 4),
     });
   }
   if (rangeSurahMax - ayahRange.fromAyah + 1 >= 10) {
     quickSpans.push({
       key: '10',
-      label: '10 Ayahs',
+      label: t('targetRange.tenAyahs'),
       toAyah: Math.min(rangeSurahMax, ayahRange.fromAyah + 9),
     });
   }
   if (restOfPageTo > ayahRange.fromAyah) {
     quickSpans.push({
       key: 'page-end',
-      label: 'End of Page',
+      label: t('targetRange.endOfPage'),
       toAyah: restOfPageTo,
     });
   }
   if (twoPagesTo > restOfPageTo) {
     quickSpans.push({
       key: 'two-pages',
-      label: '2 Pages',
+      label: t('targetRange.twoPages'),
       toAyah: twoPagesTo,
     });
   }
   if (rangeSurahMax > restOfPageTo) {
     quickSpans.push({
       key: 'surah-end',
-      label: 'Surah End',
+      label: t('targetRange.surahEnd'),
       toAyah: rangeSurahMax,
     });
   }
@@ -131,10 +134,53 @@ export function TargetRangeSection({
     });
   };
 
+  const unitLabel = target.totalAyahs === 1 ? t('common.ayahSingular') : t('common.ayahPlural');
+  const localizedTargetDesc = (() => {
+    const primary = target.primaryPassage;
+    const surahTitle = formatSurahName(primary.surah);
+    const refSpan =
+      primary.fromAyah === primary.toAyah
+        ? `${primary.surah}:${primary.fromAyah}`
+        : `${primary.surah}:${primary.fromAyah}–${primary.toAyah}`;
+
+    if (target.scope === 'ayah-range') {
+      return `${surahTitle} ${refSpan} · ${target.totalAyahs} ${unitLabel}`;
+    }
+    if (target.scope === 'surah') {
+      const pageSpan =
+        target.startPage === target.endPage
+          ? t('common.pageNum', { page: target.startPage })
+          : t('common.pagesRange', { from: target.startPage, to: target.endPage });
+      return t('targetRange.surahDesc', {
+        surah: surahTitle,
+        count: target.totalAyahs,
+        pages: pageSpan,
+      });
+    }
+    if (target.segments.length <= 1) {
+      return t('targetRange.pageSurahDesc', {
+        page: target.startPage,
+        surah: surahTitle,
+        range: refSpan,
+        count: target.totalAyahs,
+        unit: unitLabel,
+      });
+    }
+    const first = target.segments[0]!;
+    const last = target.segments[target.segments.length - 1]!;
+    return t('targetRange.pageMultiSurahDesc', {
+      page: target.startPage,
+      from: first.surah,
+      to: last.surah,
+      count: target.totalAyahs,
+      unit: unitLabel,
+    });
+  })();
+
   return (
-    <View style={styles.section}>
+    <View style={[styles.section, dirStyle]}>
       <SegmentedControl
-        options={SCOPE_OPTIONS}
+        options={scopeOptions}
         selectedId={scope}
         theme={theme}
         disabled={disabled}
@@ -146,7 +192,6 @@ export function TargetRangeSection({
           {pageSurahs.map((sId) => {
             const activeId = scope === 'ayah-range' ? ayahRange.surah : targetSurahId;
             const selected = activeId === sId;
-            const sName = getSurahMeta(sId)?.nameSimple ?? `Surah ${sId}`;
             return (
               <Pressable
                 key={sId}
@@ -157,18 +202,18 @@ export function TargetRangeSection({
                 style={[
                   styles.miniChip,
                   {
-                    backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                    borderColor: selected ? t.brandPrimary : t.hairline,
+                    backgroundColor: selected ? tok.roseVeil : tok.surfaceChrome,
+                    borderColor: selected ? tok.brandPrimary : tok.hairline,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.miniChipText,
-                    { color: selected ? t.accentText : t.mushafInk },
+                    { color: selected ? tok.accentText : tok.mushafInk },
                   ]}
                 >
-                  {sId}. {sName}
+                  {sId}. {formatSurahName(sId)}
                 </Text>
               </Pressable>
             );
@@ -180,53 +225,57 @@ export function TargetRangeSection({
         <View
           style={[
             styles.rangeCard,
-            { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+            { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
           ]}
         >
           <View style={styles.rangeRow}>
             <View style={styles.rangeGroup}>
-              <Text style={[styles.rangeLabel, { color: t.textMuted }]}>From</Text>
+              <Text style={[styles.rangeLabel, { color: tok.textMuted }]}>
+                {t('targetRange.from')}
+              </Text>
               <Pressable
-                accessibilityLabel="Decrease start ayah"
+                accessibilityLabel={t('targetRange.from')}
                 disabled={disabled}
                 onPress={() => nudgeFromAyah(-1)}
-                style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                style={[styles.nudgeBtn, { borderColor: tok.borderStrong }]}
               >
-                <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                <Minus size={13} strokeWidth={1.75} color={tok.brandPrimary} />
               </Pressable>
-              <Text style={[styles.rangeNum, { color: t.mushafInk }]}>
+              <Text style={[styles.rangeNum, { color: tok.mushafInk }]}>
                 {ayahRange.fromAyah}
               </Text>
               <Pressable
-                accessibilityLabel="Increase start ayah"
+                accessibilityLabel={t('targetRange.from')}
                 disabled={disabled}
                 onPress={() => nudgeFromAyah(1)}
-                style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                style={[styles.nudgeBtn, { borderColor: tok.borderStrong }]}
               >
-                <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                <Plus size={13} strokeWidth={1.75} color={tok.brandPrimary} />
               </Pressable>
             </View>
 
             <View style={styles.rangeGroup}>
-              <Text style={[styles.rangeLabel, { color: t.textMuted }]}>To</Text>
+              <Text style={[styles.rangeLabel, { color: tok.textMuted }]}>
+                {t('targetRange.to')}
+              </Text>
               <Pressable
-                accessibilityLabel="Decrease end ayah"
+                accessibilityLabel={t('targetRange.to')}
                 disabled={disabled}
                 onPress={() => nudgeToAyah(-1)}
-                style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                style={[styles.nudgeBtn, { borderColor: tok.borderStrong }]}
               >
-                <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                <Minus size={13} strokeWidth={1.75} color={tok.brandPrimary} />
               </Pressable>
-              <Text style={[styles.rangeNum, { color: t.mushafInk }]}>
+              <Text style={[styles.rangeNum, { color: tok.mushafInk }]}>
                 {ayahRange.toAyah}
               </Text>
               <Pressable
-                accessibilityLabel="Increase end ayah"
+                accessibilityLabel={t('targetRange.to')}
                 disabled={disabled}
                 onPress={() => nudgeToAyah(1)}
-                style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                style={[styles.nudgeBtn, { borderColor: tok.borderStrong }]}
               >
-                <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                <Plus size={13} strokeWidth={1.75} color={tok.brandPrimary} />
               </Pressable>
             </View>
           </View>
@@ -239,7 +288,7 @@ export function TargetRangeSection({
                   key={preset.key}
                   disabled={disabled}
                   accessibilityRole="button"
-                  accessibilityLabel={`Set range to ${preset.label}`}
+                  accessibilityLabel={preset.label}
                   onPress={() =>
                     onChangeAyahRange({
                       surah: ayahRange.surah,
@@ -250,8 +299,8 @@ export function TargetRangeSection({
                   style={({ pressed }) => [
                     styles.miniChip,
                     {
-                      backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                      borderColor: selected ? t.brandPrimary : t.hairline,
+                      backgroundColor: selected ? tok.roseVeil : tok.surfaceChrome,
+                      borderColor: selected ? tok.brandPrimary : tok.hairline,
                     },
                     pressed && { opacity: 0.8 },
                   ]}
@@ -259,7 +308,7 @@ export function TargetRangeSection({
                   <Text
                     style={[
                       styles.miniChipText,
-                      { color: selected ? t.accentText : t.textMuted },
+                      { color: selected ? tok.accentText : tok.textMuted },
                     ]}
                   >
                     {preset.label}
@@ -271,8 +320,8 @@ export function TargetRangeSection({
         </View>
       )}
 
-      <Text style={[styles.targetSummary, { color: t.accentText }]}>
-        Target: {target.description}
+      <Text style={[styles.targetSummary, { color: tok.accentText, textAlign }]}>
+        {t('targetRange.targetPrefix', { desc: localizedTargetDesc })}
       </Text>
     </View>
   );
@@ -319,7 +368,7 @@ const styles = StyleSheet.create({
   rangeLabel: {
     fontFamily: FONT_FAMILIES.uiMedium,
     fontSize: 12,
-    marginRight: 2,
+    marginEnd: 2,
   },
   rangeNum: {
     minWidth: 28,

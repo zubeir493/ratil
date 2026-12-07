@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useI18n } from '@/i18n/useI18n';
 import { useReducedMotion } from '@/ui/useReducedMotion';
 import { FONT_FAMILIES, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 
@@ -21,6 +22,7 @@ export function ReaderSheet({ visible, title, theme, onClose, large, children }:
   const progress = useRef(new Animated.Value(0)).current;
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
+  const { dirStyle, textAlign, t } = useI18n();
 
   useEffect(() => {
     if (visible && !mounted) {
@@ -70,6 +72,7 @@ export function ReaderSheet({ visible, title, theme, onClose, large, children }:
             accessibilityViewIsModal
             style={[
               styles.sheet,
+              dirStyle,
               large && styles.large,
               {
                 backgroundColor: theme.surface,
@@ -86,10 +89,10 @@ export function ReaderSheet({ visible, title, theme, onClose, large, children }:
             ]}
           >
             <View style={styles.header}>
-              <Text accessibilityRole="header" style={[styles.title, { color: theme.textPrimary }]}>{title}</Text>
+              <Text accessibilityRole="header" style={[styles.title, { color: theme.textPrimary, textAlign }]}>{title}</Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Close ${title.toLowerCase()}`}
+                accessibilityLabel={t('common.close')}
                 onPress={onClose}
                 style={({ pressed }) => [
                   styles.close, { backgroundColor: pressed ? theme.accentSoft : theme.surfaceElevated },

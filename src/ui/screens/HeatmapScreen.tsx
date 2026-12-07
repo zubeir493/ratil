@@ -19,15 +19,14 @@ import {
   type WordEventLogEntry,
 } from '@/data/db';
 import {
-  getArabicTextForLocation,
   getQpcTokenForWord,
-  getSurahMeta,
 } from '@/data/mushafRepository';
 import {
   getMutashabihatByPairId,
   type MutashabihatSlip,
 } from '@/hifdh/mutashabihatDetector';
 import type { PersistedWordEventType } from '@/hifdh/sessionReducer';
+import { useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
 import { QpcGlyphText } from '@/ui/components/QpcGlyphText';
@@ -48,14 +47,21 @@ interface HeatmapScreenProps {
 
 type LogFilter = 'all' | PersistedWordEventType;
 
-const LOG_FILTERS: { id: LogFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'confirmed', label: 'Mistakes' },
-  { id: 'mutashabihat', label: 'Mutashabihat' },
-  { id: 'resolved', label: 'Self-Corrected' },
-  { id: 'hesitation', label: 'Hesitations' },
-  { id: 'manual_mark', label: 'Marked' },
+const LOG_FILTER_KEYS: { id: LogFilter; labelKey: TranslationKey }[] = [
+  { id: 'all', labelKey: 'heatmap.filterAll' },
+  { id: 'confirmed', labelKey: 'heatmap.filterMistakes' },
+  { id: 'mutashabihat', labelKey: 'heatmap.filterSimilar' },
+  { id: 'resolved', labelKey: 'heatmap.filterSelfCorrected' },
+  { id: 'hesitation', labelKey: 'heatmap.filterHesitations' },
+  { id: 'manual_mark', labelKey: 'heatmap.filterMarked' },
 ];
+
+const TIER_LABEL_KEYS: Record<'mastered' | 'review' | 'fragile' | 'unseen', TranslationKey> = {
+  mastered: 'heatmap.tierMastered',
+  review: 'heatmap.tierReview',
+  fragile: 'heatmap.tierFragile',
+  unseen: 'heatmap.tierUnseen',
+};
 
 export function HeatmapScreen({
   theme,
@@ -65,8 +71,9 @@ export function HeatmapScreen({
   onDatabaseChanged,
   onResetHeatmap,
 }: HeatmapScreenProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
+  const { isRTL, dirStyle, textAlign, t, formatSurahName, formatErrorClassLabel } = useI18n();
   const [loading, setLoading] = useState(true);
   const [pages, setPages] = useState<PageHeatmapSummary[]>([]);
   const [selectedJuz, setSelectedJuz] = useState<number>(1);
@@ -116,27 +123,27 @@ export function HeatmapScreen({
   const tierColors = useMemo(
     () => ({
       mastered: {
-        bg: t.correctSoft,
-        border: t.correctBorder,
-        text: t.correctText,
+        bg: tok.correctSoft,
+        border: tok.correctBorder,
+        text: tok.correctText,
       },
       review: {
-        bg: t.hesitationSoft,
-        border: t.hesitationBorder,
-        text: t.hesitationText,
+        bg: tok.hesitationSoft,
+        border: tok.hesitationBorder,
+        text: tok.hesitationText,
       },
       fragile: {
-        bg: t.mistakeSoft,
-        border: t.mistakeBorder,
-        text: t.mistakeText,
+        bg: tok.mistakeSoft,
+        border: tok.mistakeBorder,
+        text: tok.mistakeText,
       },
       unseen: {
-        bg: t.surfaceElevated,
-        border: t.hairline,
-        text: t.textMuted,
+        bg: tok.surfaceElevated,
+        border: tok.hairline,
+        text: tok.textMuted,
       },
     }),
-    [t]
+    [tok]
   );
 
   const handleClearEntry = useCallback(
@@ -185,32 +192,30 @@ export function HeatmapScreen({
       <View
         style={[
           styles.centered,
-          { backgroundColor: t.surfaceChrome, paddingTop: insets.top },
+          { backgroundColor: tok.surfaceChrome, paddingTop: insets.top },
         ]}
       >
-        <ActivityIndicator color={t.brandPrimary} />
+        <ActivityIndicator color={tok.brandPrimary} />
       </View>
     );
   }
 
   return (
     <ScrollView
-      style={[styles.root, { backgroundColor: t.surfaceChrome }]}
+      style={[styles.root, { backgroundColor: tok.surfaceChrome }]}
       contentContainerStyle={[
-        styles.content,
+        styles.scrollPad,
         {
           paddingTop: embedded ? 12 : insets.top + 14,
           paddingBottom: Math.max(24, insets.bottom + 12),
         },
       ]}
     >
+      <View style={[styles.content, dirStyle]}>
       {!embedded && (
         <View>
-          <Text style={[styles.title, { color: t.mushafInk }]}>
-            Stability Heatmap &amp; Mistakes
-          </Text>
-          <Text style={[styles.subtitle, { color: t.textMuted }]}>
-            604-page memorization health across all 30 Juz
+          <Text style={[styles.title, { color: tok.mushafInk, textAlign }]}>
+            {t('heatmap.title')}
           </Text>
         </View>
       )}
@@ -228,21 +233,21 @@ export function HeatmapScreen({
                   },
                 ]}
               />
-              <Text style={[styles.legendLabel, { color: t.textMuted }]}>
-                {tier[0]!.toUpperCase() + tier.slice(1)}
+              <Text style={[styles.legendLabel, { color: tok.textMuted }]}>
+                {t(TIER_LABEL_KEYS[tier])}
               </Text>
             </View>
           ))}
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={confirmReset ? 'Confirm reset heatmap' : 'Reset stability heatmap'}
+          accessibilityLabel={confirmReset ? t('common.tapToReset') : t('common.reset')}
           onPress={() => void handleResetHeatmap()}
           style={({ pressed }) => [
             styles.logBtn,
             {
-              backgroundColor: confirmReset ? t.mistakeSoft : t.surfaceElevated,
-              borderColor: confirmReset ? t.mistake : t.hairline,
+              backgroundColor: confirmReset ? tok.mistakeSoft : tok.surfaceElevated,
+              borderColor: confirmReset ? tok.mistake : tok.hairline,
               borderWidth: 1,
             },
             pressed && { opacity: 0.78 },
@@ -251,25 +256,26 @@ export function HeatmapScreen({
           <RotateCcw
             size={12}
             strokeWidth={1.85}
-            color={confirmReset ? t.mistakeText : t.accentText}
+            color={confirmReset ? tok.mistakeText : tok.accentText}
           />
           <Text
             style={[
               styles.logBtnText,
-              { color: confirmReset ? t.mistakeText : t.accentText },
+              { color: confirmReset ? tok.mistakeText : tok.accentText },
             ]}
           >
-            {confirmReset ? 'Tap to reset' : 'Reset'}
+            {confirmReset ? t('common.tapToReset') : t('common.reset')}
           </Text>
         </Pressable>
       </View>
 
       <ScrollView
         horizontal
+        style={{ direction: 'ltr' }}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.juzStrip}
       >
-        {Array.from({ length: 30 }, (_, idx) => idx + 1).map((juz) => {
+        {(isRTL ? Array.from({ length: 30 }, (_, idx) => 30 - idx) : Array.from({ length: 30 }, (_, idx) => idx + 1)).map((juz) => {
           const juzPages = pagesByJuz.get(juz) ?? [];
           const hasFragile = juzPages.some((p) => p.tier === 'fragile');
           const hasDue = juzPages.some((p) => p.isDue);
@@ -284,25 +290,25 @@ export function HeatmapScreen({
               style={[
                 styles.juzPill,
                 {
-                  backgroundColor: selected ? t.brandPrimary : t.mushafPaper,
+                  backgroundColor: selected ? tok.brandPrimary : tok.mushafPaper,
                   borderColor: selected
-                    ? t.brandPrimary
+                    ? tok.brandPrimary
                     : hasFragile
-                      ? t.mistake
-                      : t.hairline,
+                      ? tok.mistake
+                      : tok.hairline,
                 },
               ]}
             >
               <Text
                 style={[
                   styles.juzPillText,
-                  { color: selected ? t.onBrand : t.mushafInk },
+                  { color: selected ? tok.onBrand : tok.mushafInk },
                 ]}
               >
-                Juz {juz}
+                {t('common.juzNum', { juz })}
               </Text>
               {hasDue && !selected && (
-                <View style={[styles.dueMini, { backgroundColor: t.hesitation }]} />
+                <View style={[styles.dueMini, { backgroundColor: tok.hesitation }]} />
               )}
             </Pressable>
           );
@@ -312,17 +318,17 @@ export function HeatmapScreen({
       <View
         style={[
           styles.gridCard,
-          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+          { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
         ]}
       >
         <View style={styles.gridHeader}>
-          <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
-            Juz {selectedJuz} Pages
+          <Text style={[styles.sectionTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('heatmap.juzPages', { juz: selectedJuz })}
           </Text>
           {selectedPage !== null && (
             <Pressable onPress={() => setSelectedPage(null)}>
-              <Text style={[styles.clearPageFilter, { color: t.accentText }]}>
-                Show all pages
+              <Text style={[styles.clearPageFilter, { color: tok.accentText }]}>
+                {t('heatmap.showAllPages')}
               </Text>
             </Pressable>
           )}
@@ -341,7 +347,7 @@ export function HeatmapScreen({
                   styles.pageTile,
                   {
                     backgroundColor: palette.bg,
-                    borderColor: isSelected ? t.mushafInk : palette.border,
+                    borderColor: isSelected ? tok.mushafInk : palette.border,
                     borderWidth: isSelected ? 2 : 1,
                   },
                 ]}
@@ -351,7 +357,7 @@ export function HeatmapScreen({
                 </Text>
                 {item.isDue && (
                   <View
-                    style={[styles.dueCornerDot, { backgroundColor: t.mistake }]}
+                    style={[styles.dueCornerDot, { backgroundColor: tok.mistake }]}
                   />
                 )}
               </Pressable>
@@ -360,16 +366,21 @@ export function HeatmapScreen({
         </View>
 
         {inspectedPage && (
-          <View style={[styles.inspectBar, { borderTopColor: t.hairline }]}>
+          <View style={[styles.inspectBar, { borderTopColor: tok.hairline }]}>
             <View style={styles.fill}>
-              <Text style={[styles.inspectTitle, { color: t.mushafInk }]}>
-                Page {inspectedPage.page} ·{' '}
-                {getSurahMeta(inspectedPage.surah)?.nameSimple ?? 'Mushaf'} · Stability{' '}
-                {inspectedPage.stabilityScore}%
+              <Text style={[styles.inspectTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('heatmap.pageInspectTitle', {
+                  page: inspectedPage.page,
+                  surah: formatSurahName(inspectedPage.surah),
+                  score: inspectedPage.stabilityScore,
+                })}
               </Text>
-              <Text style={[styles.inspectMeta, { color: t.textMuted }]}>
-                {inspectedPage.confirmedCount} errors · {inspectedPage.resolvedCount}{' '}
-                self-corrections · {inspectedPage.hesitationCount} hesitations
+              <Text style={[styles.inspectMeta, { color: tok.textMuted, textAlign }]}>
+                {t('heatmap.pageInspectMeta', {
+                  errors: inspectedPage.confirmedCount,
+                  resolved: inspectedPage.resolvedCount,
+                  hesitations: inspectedPage.hesitationCount,
+                })}
               </Text>
             </View>
             <Pressable
@@ -380,10 +391,10 @@ export function HeatmapScreen({
                   blindMode: true,
                 })
               }
-              style={[styles.drillBtn, { backgroundColor: t.brandPrimary }]}
+              style={[styles.drillBtn, { backgroundColor: tok.brandPrimary }]}
             >
-              <Text style={[styles.drillBtnText, { color: t.onBrand }]}>
-                Drill Page
+              <Text style={[styles.drillBtnText, { color: tok.onBrand }]}>
+                {t('heatmap.practicePage')}
               </Text>
             </Pressable>
           </View>
@@ -391,15 +402,13 @@ export function HeatmapScreen({
       </View>
 
       <View style={styles.logSection}>
-        <Text style={[styles.sectionTitle, { color: t.mushafInk }]}>
-          Mistake &amp; Mutashabihat Log {selectedPage ? `(Page ${selectedPage})` : ''}
+        <Text style={[styles.sectionTitle, { color: tok.mushafInk, textAlign }]}>
+          {selectedPage
+            ? t('heatmap.mistakeLogPage', { page: selectedPage })
+            : t('heatmap.mistakeLog')}
         </Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
-        >
-          {LOG_FILTERS.map((flt) => {
+        <View style={styles.filterRowWrap}>
+          {LOG_FILTER_KEYS.map((flt) => {
             const active = logFilter === flt.id;
             return (
               <Pressable
@@ -408,43 +417,38 @@ export function HeatmapScreen({
                 style={[
                   styles.filterChip,
                   {
-                    backgroundColor: active ? t.roseVeil : t.mushafPaper,
-                    borderColor: active ? t.brandPrimary : t.hairline,
+                    backgroundColor: active ? tok.roseVeil : tok.mushafPaper,
+                    borderColor: active ? tok.brandPrimary : tok.hairline,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.filterLabel,
-                    { color: active ? t.accentText : t.textMuted },
+                    { color: active ? tok.accentText : tok.textMuted },
                   ]}
                 >
-                  {flt.label}
+                  {t(flt.labelKey)}
                 </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
 
         {logs.length === 0 ? (
           <View
             style={[
               styles.emptyCard,
-              { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+              { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
             ]}
           >
-            <Text style={[styles.emptyText, { color: t.textMuted }]}>
-              No matching events recorded yet. Complete a recitation session or double-tap any word on the Mushaf to flag spots for review.
+            <Text style={[styles.emptyText, { color: tok.textMuted, textAlign }]}>
+              {t('heatmap.emptyLogs')}
             </Text>
           </View>
         ) : (
           <View style={styles.logList}>
             {logs.map((entry) => {
-              const wordLookup = getArabicTextForLocation({
-                surah: entry.surah,
-                ayah: entry.ayah,
-                word: entry.word,
-              });
               const qpcToken = getQpcTokenForWord({
                 surah: entry.surah,
                 ayah: entry.ayah,
@@ -452,38 +456,49 @@ export function HeatmapScreen({
               });
               const accentColor =
                 entry.eventType === 'confirmed'
-                  ? t.mistakeText
+                  ? tok.mistakeText
                   : entry.eventType === 'mutashabihat' ||
                       entry.eventType === 'resolved'
-                    ? t.hesitationText
+                    ? tok.hesitationText
                     : entry.eventType === 'hesitation'
-                      ? t.brandGoldText
-                      : t.accentText;
+                      ? tok.brandGoldText
+                      : tok.accentText;
+              const eventTag =
+                entry.eventType === 'mutashabihat'
+                  ? t('heatmap.tagSimilar')
+                  : entry.eventType === 'hesitation'
+                    ? t('heatmap.tagHesitation', {
+                        sec: ((entry.latencyMs ?? 0) / 1000).toFixed(1),
+                      })
+                    : entry.eventType === 'resolved'
+                      ? t('heatmap.tagSelfCorrected')
+                      : entry.eventType === 'manual_mark'
+                        ? t('heatmap.tagBookmark')
+                        : entry.errorClass
+                          ? formatErrorClassLabel(entry.errorClass)
+                          : t('heatmap.tagMistake');
+
               return (
                 <View
                   key={entry.id}
                   style={[
                     styles.logCard,
-                    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                    { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
                   ]}
                 >
                   <View style={styles.logTop}>
                     <View style={styles.fill}>
-                      <Text style={[styles.logTag, { color: accentColor }]}>
-                        {entry.eventType === 'mutashabihat'
-                          ? 'Mutashabihat Slip'
-                          : entry.eventType === 'hesitation'
-                            ? `Hesitation (${((entry.latencyMs ?? 0) / 1000).toFixed(1)}s)`
-                            : entry.eventType === 'resolved'
-                              ? 'Self-Corrected'
-                              : entry.eventType === 'manual_mark'
-                                ? 'Manual Bookmark'
-                                : entry.errorClass ?? 'Confirmed Mistake'}
+                      <Text style={[styles.logTag, { color: accentColor, textAlign }]}>
+                        {eventTag}
                         {entry.occurrences > 1 ? ` · ×${entry.occurrences}` : ''}
                       </Text>
-                      <Text style={[styles.logCoord, { color: t.textMuted }]}>
-                        {wordLookup?.surahName ?? `Surah ${entry.surah}`} {entry.ayah}:
-                        {entry.word} · Page {entry.pageNumber}
+                      <Text style={[styles.logCoord, { color: tok.textMuted, textAlign }]}>
+                        {t('heatmap.logCoord', {
+                          surah: formatSurahName(entry.surah),
+                          ayah: entry.ayah,
+                          word: entry.word,
+                          page: entry.pageNumber,
+                        })}
                       </Text>
                     </View>
                     {qpcToken ? (
@@ -505,16 +520,16 @@ export function HeatmapScreen({
                         onPress={() => handleOpenMutashabihatLog(entry)}
                         style={[
                           styles.logBtn,
-                          { backgroundColor: t.hesitationSoft },
+                          { backgroundColor: tok.hesitationSoft },
                         ]}
                       >
                         <ArrowRightLeft
                           size={13}
                           strokeWidth={1.75}
-                          color={t.hesitationText}
+                          color={tok.hesitationText}
                         />
-                        <Text style={[styles.logBtnText, { color: t.hesitationText }]}>
-                          Compare Sibling
+                        <Text style={[styles.logBtnText, { color: tok.hesitationText }]}>
+                          {t('heatmap.compareSimilar')}
                         </Text>
                       </Pressable>
                     )}
@@ -526,21 +541,21 @@ export function HeatmapScreen({
                           blindMode: true,
                         })
                       }
-                      style={[styles.logBtn, { backgroundColor: t.roseVeil }]}
+                      style={[styles.logBtn, { backgroundColor: tok.roseVeil }]}
                     >
-                      <ExternalLink size={13} strokeWidth={1.75} color={t.accentText} />
-                      <Text style={[styles.logBtnText, { color: t.accentText }]}>
-                        Drill This Passage
+                      <ExternalLink size={13} strokeWidth={1.75} color={tok.accentText} />
+                      <Text style={[styles.logBtnText, { color: tok.accentText }]}>
+                        {t('heatmap.practicePassage')}
                       </Text>
                     </Pressable>
                     <Pressable
                       onPress={() => void handleClearEntry(entry)}
                       hitSlop={8}
-                      style={[styles.logBtn, { backgroundColor: t.surfaceElevated }]}
+                      style={[styles.logBtn, { backgroundColor: tok.surfaceElevated }]}
                     >
-                      <RotateCcw size={13} strokeWidth={1.6} color={t.textMuted} />
-                      <Text style={[styles.logBtnText, { color: t.textMuted }]}>
-                        Clear
+                      <RotateCcw size={13} strokeWidth={1.6} color={tok.textMuted} />
+                      <Text style={[styles.logBtnText, { color: tok.textMuted }]}>
+                        {t('common.clear')}
                       </Text>
                     </Pressable>
                   </View>
@@ -561,6 +576,7 @@ export function HeatmapScreen({
           onJumpToMushaf({ page, mode: 'free', blindMode: false });
         }}
       />
+      </View>
     </ScrollView>
   );
 }
@@ -568,9 +584,9 @@ export function HeatmapScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  content: { paddingHorizontal: 16, gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
+  scrollPad: { paddingHorizontal: 16 },
+  content: { gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
   title: { fontFamily: FONT_FAMILIES.displayMedium, fontSize: 25, lineHeight: 29, letterSpacing: -0.4 },
-  subtitle: { fontFamily: FONT_FAMILIES.uiRegular, fontSize: 13, marginTop: 2 },
   legendBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -637,7 +653,7 @@ const styles = StyleSheet.create({
   drillBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADII.pill },
   drillBtnText: { fontFamily: FONT_FAMILIES.uiSemiBold, fontSize: 12 },
   logSection: { gap: 10 },
-  filterRow: { gap: 8 },
+  filterRowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   filterChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

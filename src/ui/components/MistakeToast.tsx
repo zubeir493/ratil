@@ -2,8 +2,9 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AlertCircle, ArrowRightLeft, X } from 'lucide-react-native';
 import type { CheckerEvent } from '@tilawa/core';
-import { getArabicTextForLocation, getQpcTokenForWord } from '@/data/mushafRepository';
+import { getQpcTokenForWord } from '@/data/mushafRepository';
 import type { MutashabihatSlip } from '@/hifdh/mutashabihatDetector';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
 import { QpcGlyphText } from './QpcGlyphText';
 
@@ -17,13 +18,6 @@ export interface MistakeToastProps {
   onDismiss: (id: string) => void;
 }
 
-const ERROR_LABELS: Record<string, string> = {
-  wrong_word: 'Wrong Word',
-  omitted_word: 'Missed Word',
-  added_word: 'Extra Word',
-  skipped_passage: 'Skipped Ayah',
-};
-
 export function MistakeToast({
   theme,
   mistake,
@@ -33,20 +27,25 @@ export function MistakeToast({
   onOpenMutashabihat,
   onDismiss,
 }: MistakeToastProps) {
+  const { dirStyle, textAlign, t, formatSurahName, formatErrorClassLabel } = useI18n();
+
   if (!mistake) {
     return null;
   }
 
   const label = mutashabihatSlip
-    ? `Mutashabihat (${mutashabihatSlip.sibling.surah}:${mutashabihatSlip.sibling.ayah})`
-    : ERROR_LABELS[mistake.errorClass] ?? 'Correction';
-  const lookup = getArabicTextForLocation(mistake.location);
+    ? t('mistakes.similarVerse', {
+        surah: mutashabihatSlip.sibling.surah,
+        ayah: mutashabihatSlip.sibling.ayah,
+      })
+    : formatErrorClassLabel(mistake.errorClass);
   const qpcToken = hideExpectedWord ? null : getQpcTokenForWord(mistake.location);
-  const coordLabel = `${lookup?.surahName ?? `Surah ${mistake.location.surah}`} ${mistake.location.ayah}:${mistake.location.word}`;
+  const surahLabel = formatSurahName(mistake.location.surah);
+  const coordLabel = `${surahLabel} ${mistake.location.ayah}:${mistake.location.word}`;
   const locLabel = hideExpectedWord
-    ? `${coordLabel} · Recite or tap to reveal`
+    ? t('mistakes.reciteOrTapReveal', { coord: coordLabel })
     : mutashabihatSlip
-      ? `${coordLabel} · Tap to compare verses`
+      ? t('mistakes.tapToCompare', { coord: coordLabel })
       : coordLabel;
 
   return (
@@ -60,6 +59,7 @@ export function MistakeToast({
         }}
         style={[
           styles.pill,
+          dirStyle,
           {
             backgroundColor: theme.surface,
             borderColor: mutashabihatSlip ? theme.errorResolved : theme.errorConfirmed,
@@ -88,12 +88,12 @@ export function MistakeToast({
             numberOfLines={1}
             style={[
               styles.errorKind,
-              { color: mutashabihatSlip ? theme.errorResolved : theme.errorConfirmed },
+              { color: mutashabihatSlip ? theme.errorResolved : theme.errorConfirmed, textAlign },
             ]}
           >
             {label}
           </Text>
-          <Text numberOfLines={1} style={[styles.locText, { color: theme.textMuted }]}>
+          <Text numberOfLines={1} style={[styles.locText, { color: theme.textMuted, textAlign }]}>
             {locLabel}
           </Text>
         </View>
@@ -111,6 +111,8 @@ export function MistakeToast({
         ) : null}
 
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('common.close')}
           onPress={() => onDismiss(mistake.id)}
           hitSlop={10}
           style={styles.dismissBtn}
@@ -139,8 +141,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     paddingVertical: 7,
-    paddingLeft: 9,
-    paddingRight: 12,
+    paddingStart: 9,
+    paddingEnd: 12,
     shadowColor: '#1A1718',
     shadowOpacity: 0.08,
     shadowRadius: 10,

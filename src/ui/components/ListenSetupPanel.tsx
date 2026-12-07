@@ -17,12 +17,12 @@ import {
   type PlaybackSpeedOption,
 } from '@/audio/qariPlaybackEngine';
 import { RatilSwitch, SegmentedControl } from '@/components/ui';
-import { getSurahMeta } from '@/data/mushafRepository';
 import type {
   AyahRangeSelection,
   ReciteTargetScope,
   ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { TargetRangeSection } from './TargetRangeSection';
 
@@ -105,15 +105,14 @@ export function ListenSetupPanel({
   onDeleteDownloads,
   onRefreshStats,
 }: ListenSetupPanelProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { language, dirStyle, textAlign, t, formatSurahName } = useI18n();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const selectedQari = getQariById(qariId);
-  const activeSurahMeta = getSurahMeta(activeSurahForDownload);
-  const activeSurahLabel = activeSurahMeta
-    ? `${activeSurahMeta.nameSimple} (${activeSurahMeta.id})`
-    : `Surah ${activeSurahForDownload}`;
+  const selectedQariName = language === 'ar' ? selectedQari.nameAr : selectedQari.shortName;
+  const activeSurahLabel = formatSurahName(activeSurahForDownload);
 
   useEffect(() => {
     setConfirmClear(false);
@@ -135,7 +134,7 @@ export function ListenSetupPanel({
       : 0;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, dirStyle]}>
       <TargetRangeSection
         theme={theme}
         scope={scope}
@@ -151,42 +150,34 @@ export function ListenSetupPanel({
       <View
         style={[
           styles.card,
-          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+          { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
         ]}
       >
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Reciter</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('listenSetup.reciter')}
+          </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Select reciter, currently ${selectedQari.shortName}`}
+            accessibilityLabel={selectedQariName}
             accessibilityState={{ expanded: pickerOpen }}
             onPress={() => setPickerOpen((open) => !open)}
             style={({ pressed }) => [
               styles.selectTrigger,
               {
-                backgroundColor: t.surfaceChrome,
-                borderColor: pickerOpen ? t.brandPrimary : t.borderStrong,
+                backgroundColor: tok.surfaceChrome,
+                borderColor: pickerOpen ? tok.brandPrimary : tok.borderStrong,
               },
-              pressed && { backgroundColor: t.roseVeil, borderColor: t.brandPrimary },
+              pressed && { backgroundColor: tok.roseVeil, borderColor: tok.brandPrimary },
             ]}
           >
-            <View style={styles.selectTextCol}>
-              <View style={styles.qariNameRow}>
-                <Text style={[styles.selectPrimary, { color: t.mushafInk }]}>
-                  {selectedQari.shortName}
-                </Text>
-                <Text style={[styles.qariAr, { color: t.textMuted }]}>
-                  · {selectedQari.nameAr}
-                </Text>
-              </View>
-              <Text numberOfLines={1} style={[styles.selectSub, { color: t.textMuted }]}>
-                {selectedQari.style}
-              </Text>
-            </View>
+            <Text style={[styles.selectPrimary, { color: tok.mushafInk, textAlign }]}>
+              {selectedQariName}
+            </Text>
             <ChevronDown
               size={18}
               strokeWidth={1.9}
-              color={t.brandPrimary}
+              color={tok.brandPrimary}
               style={{ transform: [{ rotate: pickerOpen ? '180deg' : '0deg' }] }}
             />
           </Pressable>
@@ -195,6 +186,7 @@ export function ListenSetupPanel({
             <View style={styles.dropdownList}>
               {QARI_CATALOG.map((reciter) => {
                 const selected = reciter.id === qariId;
+                const displayName = language === 'ar' ? reciter.nameAr : reciter.shortName;
                 return (
                   <Pressable
                     key={reciter.id}
@@ -207,37 +199,22 @@ export function ListenSetupPanel({
                     style={({ pressed }) => [
                       styles.qariRow,
                       {
-                        backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                        borderColor: selected ? t.brandPrimary : t.hairline,
+                        backgroundColor: selected ? tok.roseVeil : tok.surfaceChrome,
+                        borderColor: selected ? tok.brandPrimary : tok.hairline,
                       },
                       pressed && !selected && { opacity: 0.85 },
                     ]}
                   >
-                    <View style={styles.qariTextCol}>
-                      <View style={styles.qariNameRow}>
-                        <Text
-                          style={[
-                            styles.qariEn,
-                            { color: selected ? t.accentText : t.mushafInk },
-                          ]}
-                        >
-                          {reciter.shortName}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.qariAr,
-                            { color: selected ? t.accentText : t.textMuted },
-                          ]}
-                        >
-                          · {reciter.nameAr}
-                        </Text>
-                      </View>
-                      <Text style={[styles.qariStyle, { color: t.textMuted }]}>
-                        {reciter.style}
-                      </Text>
-                    </View>
+                    <Text
+                      style={[
+                        styles.qariEn,
+                        { color: selected ? tok.accentText : tok.mushafInk, textAlign },
+                      ]}
+                    >
+                      {displayName}
+                    </Text>
                     {selected ? (
-                      <Check size={17} strokeWidth={2.2} color={t.brandPrimary} />
+                      <Check size={17} strokeWidth={2.2} color={tok.brandPrimary} />
                     ) : null}
                   </Pressable>
                 );
@@ -246,20 +223,22 @@ export function ListenSetupPanel({
           ) : null}
 
           {selectedQari.supportsAyahTiming === false ? (
-            <Text style={[styles.qariNote, { color: t.textMuted }]}>
-              Plays full surah continuous audio without word/ayah cursor tracking.
+            <Text style={[styles.qariNote, { color: tok.textMuted, textAlign }]}>
+              {t('listenSetup.fullSurahNote')}
             </Text>
           ) : null}
         </View>
 
-        <View style={[styles.downloadSection, { borderTopColor: t.hairline }]}>
+        <View style={[styles.downloadSection, { borderTopColor: tok.hairline }]}>
           <View style={styles.downloadHeaderRow}>
-            <Text style={[styles.blockLabel, { color: t.textMuted }]}>
-              Offline Downloads · {selectedQari.shortName}
+            <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+              {t('listenSetup.offlineDownloads', { reciter: selectedQariName })}
             </Text>
             {wholeQuranDownloadStats.bytes > 0 ? (
-              <Text style={[styles.storageBadge, { color: t.accentText }]}>
-                {formatBytes(wholeQuranDownloadStats.bytes)} saved
+              <Text style={[styles.storageBadge, { color: tok.accentText }]}>
+                {t('listenSetup.savedBadge', {
+                  size: formatBytes(wholeQuranDownloadStats.bytes),
+                })}
               </Text>
             ) : null}
           </View>
@@ -268,25 +247,25 @@ export function ListenSetupPanel({
             <View
               style={[
                 styles.progressCard,
-                { backgroundColor: t.surfaceChrome, borderColor: t.brandPrimary },
+                { backgroundColor: tok.surfaceChrome, borderColor: tok.brandPrimary },
               ]}
             >
               <View style={styles.progressTopRow}>
-                <Text style={[styles.progressLabel, { color: t.mushafInk }]}>
+                <Text style={[styles.progressLabel, { color: tok.mushafInk, textAlign }]}>
                   {downloadProgress.scope === 'surah'
-                    ? `Downloading ${activeSurahLabel}…`
-                    : 'Downloading Whole Qur’an…'}
+                    ? t('listenSetup.downloadingSurah', { surah: activeSurahLabel })
+                    : t('listenSetup.downloadingAll')}
                 </Text>
-                <Text style={[styles.progressCount, { color: t.accentText }]}>
+                <Text style={[styles.progressCount, { color: tok.accentText }]}>
                   {downloadProgress.completed}/{downloadProgress.total} · {downloadPercent}%
                 </Text>
               </View>
-              <View style={[styles.progressBarBg, { backgroundColor: t.surfaceElevated }]}>
+              <View style={[styles.progressBarBg, { backgroundColor: tok.surfaceElevated }]}>
                 <View
                   style={[
                     styles.progressBarFill,
                     {
-                      backgroundColor: t.brandPrimary,
+                      backgroundColor: tok.brandPrimary,
                       width: `${Math.min(100, Math.max(2, downloadPercent))}%`,
                     },
                   ]}
@@ -297,12 +276,12 @@ export function ListenSetupPanel({
                 onPress={onCancelDownload}
                 style={({ pressed }) => [
                   styles.cancelBtn,
-                  { borderColor: t.borderStrong },
+                  { borderColor: tok.borderStrong },
                   pressed && { opacity: 0.75 },
                 ]}
               >
-                <Text style={[styles.cancelBtnText, { color: t.mushafInk }]}>
-                  Cancel Download
+                <Text style={[styles.cancelBtnText, { color: tok.mushafInk }]}>
+                  {t('listenSetup.cancelDownload')}
                 </Text>
               </Pressable>
             </View>
@@ -316,11 +295,11 @@ export function ListenSetupPanel({
                   styles.downloadCard,
                   {
                     backgroundColor: surahDownloadStats.isComplete
-                      ? t.roseVeil
-                      : t.surfaceChrome,
+                      ? tok.roseVeil
+                      : tok.surfaceChrome,
                     borderColor: surahDownloadStats.isComplete
-                      ? t.brandPrimary
-                      : t.borderStrong,
+                      ? tok.brandPrimary
+                      : tok.borderStrong,
                     opacity: !surahDownloadStats.supported ? 0.5 : 1,
                   },
                   pressed && !surahDownloadStats.isComplete && { opacity: 0.85 },
@@ -328,23 +307,25 @@ export function ListenSetupPanel({
               >
                 <View style={styles.downloadCardHead}>
                   {surahDownloadStats.isComplete ? (
-                    <Check size={15} strokeWidth={2.2} color={t.brandPrimary} />
+                    <Check size={15} strokeWidth={2.2} color={tok.brandPrimary} />
                   ) : (
-                    <Download size={15} strokeWidth={2} color={t.brandPrimary} />
+                    <Download size={15} strokeWidth={2} color={tok.brandPrimary} />
                   )}
                   <Text
                     numberOfLines={1}
                     style={[
                       styles.downloadTitle,
-                      { color: surahDownloadStats.isComplete ? t.accentText : t.mushafInk },
+                      { color: surahDownloadStats.isComplete ? tok.accentText : tok.mushafInk },
                     ]}
                   >
-                    {surahDownloadStats.isComplete ? 'Surah Ready' : 'Download Surah'}
+                    {surahDownloadStats.isComplete
+                      ? t('listenSetup.surahReady')
+                      : t('listenSetup.downloadSurah')}
                   </Text>
                 </View>
-                <Text numberOfLines={1} style={[styles.downloadSub, { color: t.textMuted }]}>
+                <Text numberOfLines={1} style={[styles.downloadSub, { color: tok.textMuted, textAlign }]}>
                   {!surahDownloadStats.supported
-                    ? `Not available for ${activeSurahLabel}`
+                    ? t('listenSetup.notAvailable', { surah: activeSurahLabel })
                     : `${activeSurahLabel} · ${surahDownloadStats.cachedTracks}/${surahDownloadStats.totalTracks}`}
                 </Text>
               </Pressable>
@@ -357,20 +338,20 @@ export function ListenSetupPanel({
                   styles.downloadCard,
                   {
                     backgroundColor: wholeQuranDownloadStats.isComplete
-                      ? t.roseVeil
-                      : t.surfaceChrome,
+                      ? tok.roseVeil
+                      : tok.surfaceChrome,
                     borderColor: wholeQuranDownloadStats.isComplete
-                      ? t.brandPrimary
-                      : t.borderStrong,
+                      ? tok.brandPrimary
+                      : tok.borderStrong,
                   },
                   pressed && !wholeQuranDownloadStats.isComplete && { opacity: 0.85 },
                 ]}
               >
                 <View style={styles.downloadCardHead}>
                   {wholeQuranDownloadStats.isComplete ? (
-                    <Check size={15} strokeWidth={2.2} color={t.brandPrimary} />
+                    <Check size={15} strokeWidth={2.2} color={tok.brandPrimary} />
                   ) : (
-                    <Download size={15} strokeWidth={2} color={t.brandPrimary} />
+                    <Download size={15} strokeWidth={2} color={tok.brandPrimary} />
                   )}
                   <Text
                     numberOfLines={1}
@@ -378,17 +359,21 @@ export function ListenSetupPanel({
                       styles.downloadTitle,
                       {
                         color: wholeQuranDownloadStats.isComplete
-                          ? t.accentText
-                          : t.mushafInk,
+                          ? tok.accentText
+                          : tok.mushafInk,
                       },
                     ]}
                   >
-                    {wholeQuranDownloadStats.isComplete ? 'Qur’an Ready' : 'Whole Qur’an'}
+                    {wholeQuranDownloadStats.isComplete
+                      ? t('listenSetup.quranReady')
+                      : t('listenSetup.wholeQuran')}
                   </Text>
                 </View>
-                <Text numberOfLines={1} style={[styles.downloadSub, { color: t.textMuted }]}>
-                  {wholeQuranDownloadStats.cachedSurahs}/{wholeQuranDownloadStats.totalSurahs}{' '}
-                  surahs offline
+                <Text numberOfLines={1} style={[styles.downloadSub, { color: tok.textMuted, textAlign }]}>
+                  {t('listenSetup.surahsOffline', {
+                    cached: wholeQuranDownloadStats.cachedSurahs,
+                    total: wholeQuranDownloadStats.totalSurahs,
+                  })}
                 </Text>
               </Pressable>
             </View>
@@ -399,9 +384,8 @@ export function ListenSetupPanel({
           downloadProgress.reciterId === qariId &&
           !downloadProgress.active &&
           downloadProgress.failed > 0 ? (
-            <Text style={[styles.warnText, { color: t.mistakeText }]}>
-              {downloadProgress.failed} file{downloadProgress.failed === 1 ? '' : 's'} couldn’t
-              download — tap again while online to resume.
+            <Text style={[styles.warnText, { color: tok.mistakeText, textAlign }]}>
+              {t('listenSetup.downloadFailed', { count: downloadProgress.failed })}
             </Text>
           ) : null}
 
@@ -419,8 +403,8 @@ export function ListenSetupPanel({
               style={({ pressed }) => [
                 styles.clearBtn,
                 {
-                  borderColor: confirmClear ? t.mistake : t.hairline,
-                  backgroundColor: confirmClear ? t.mistakeSoft : 'transparent',
+                  borderColor: confirmClear ? tok.mistake : tok.hairline,
+                  backgroundColor: confirmClear ? tok.mistakeSoft : 'transparent',
                 },
                 pressed && { opacity: 0.8 },
               ]}
@@ -428,17 +412,19 @@ export function ListenSetupPanel({
               <Trash2
                 size={13}
                 strokeWidth={1.9}
-                color={confirmClear ? t.mistakeText : t.textMuted}
+                color={confirmClear ? tok.mistakeText : tok.textMuted}
               />
               <Text
                 style={[
                   styles.clearBtnText,
-                  { color: confirmClear ? t.mistakeText : t.textMuted },
+                  { color: confirmClear ? tok.mistakeText : tok.textMuted },
                 ]}
               >
                 {confirmClear
-                  ? `Tap again to delete ${selectedQari.shortName} offline audio`
-                  : `Remove offline audio (${formatBytes(wholeQuranDownloadStats.bytes)})`}
+                  ? t('listenSetup.confirmDeleteAudio', { reciter: selectedQariName })
+                  : t('listenSetup.removeOfflineAudio', {
+                      size: formatBytes(wholeQuranDownloadStats.bytes),
+                    })}
               </Text>
             </Pressable>
           ) : null}
@@ -448,11 +434,13 @@ export function ListenSetupPanel({
       <View
         style={[
           styles.card,
-          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+          { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
         ]}
       >
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Playback Speed</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('listenSetup.playbackSpeed')}
+          </Text>
           <SegmentedControl
             options={SPEED_SEGMENTS}
             selectedId={String(playbackSpeed)}
@@ -462,7 +450,9 @@ export function ListenSetupPanel({
         </View>
 
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Repeat Each Ayah</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('listenSetup.repeatEachAyah')}
+          </Text>
           <SegmentedControl
             options={REPEAT_SEGMENTS}
             selectedId={String(repeatPerAyah)}
@@ -471,33 +461,27 @@ export function ListenSetupPanel({
           />
         </View>
 
-        <View style={[styles.toggleRow, { borderTopColor: t.hairline }]}>
-          <View style={styles.toggleTextCol}>
-            <Text style={[styles.toggleTitle, { color: t.mushafInk }]}>Loop Passage</Text>
-            <Text style={[styles.toggleSub, { color: t.textMuted }]}>
-              Restart selected range continuously after the final ayah.
-            </Text>
-          </View>
+        <View style={[styles.toggleRow, { borderTopColor: tok.hairline }]}>
+          <Text style={[styles.toggleTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('listenSetup.loopPassage')}
+          </Text>
           <RatilSwitch
             value={loopRange}
             onValueChange={() => onToggleLoopRange()}
             theme={theme}
-            accessibilityLabel="Loop selected passage continuously"
+            accessibilityLabel={t('listenSetup.loopPassage')}
           />
         </View>
 
-        <View style={[styles.toggleRow, { borderTopColor: t.hairline }]}>
-          <View style={styles.toggleTextCol}>
-            <Text style={[styles.toggleTitle, { color: t.mushafInk }]}>Echo Pause</Text>
-            <Text style={[styles.toggleSub, { color: t.textMuted }]}>
-              Pause cleanly after each ayah so you can repeat aloud.
-            </Text>
-          </View>
+        <View style={[styles.toggleRow, { borderTopColor: tok.hairline }]}>
+          <Text style={[styles.toggleTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('listenSetup.echoPause')}
+          </Text>
           <RatilSwitch
             value={echoPauseEnabled}
             onValueChange={() => onToggleEchoPause()}
             theme={theme}
-            accessibilityLabel="Echo pause after each ayah"
+            accessibilityLabel={t('listenSetup.echoPause')}
           />
         </View>
       </View>
@@ -532,17 +516,10 @@ const styles = StyleSheet.create({
     borderRadius: RADII.control,
     borderWidth: 1,
   },
-  selectTextCol: {
-    flex: 1,
-    gap: 2,
-  },
   selectPrimary: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 14,
-  },
-  selectSub: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
   },
   qariNote: {
     fontFamily: FONT_FAMILIES.uiRegular,
@@ -661,18 +638,10 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  toggleTextCol: {
-    flex: 1,
-    gap: 2,
-  },
   toggleTitle: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 13.5,
-  },
-  toggleSub: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
-    lineHeight: 16,
   },
   dropdownList: {
     gap: 6,
@@ -688,26 +657,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 10,
   },
-  qariTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  qariNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 5,
-  },
   qariEn: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 13.5,
-  },
-  qariAr: {
-    fontFamily: FONT_FAMILIES.arabicUiRegular,
-    fontSize: 12.5,
-  },
-  qariStyle: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
   },
 });

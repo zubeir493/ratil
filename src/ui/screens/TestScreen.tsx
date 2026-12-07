@@ -43,14 +43,11 @@ import {
   AUTO_NEXT_QUESTION_MS,
   CONTINUATION_LENGTH_OPTIONS,
   TEST_LENGTH_OPTIONS,
-  TEST_SCOPE_META,
   getJuzPageRange,
-  type ContinuationAyahsOption,
   type TestExamSummary,
-  type TestLengthOption,
-  type TestPromptType,
   type TestScopeType,
 } from '@/hifdh/testEngine';
+import { useI18n } from '@/i18n/useI18n';
 import type { useTestSession } from '@/state/useTestSession';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
@@ -63,20 +60,7 @@ export interface TestScreenProps {
   onOpenOnMushaf: (page: number) => void;
 }
 
-const SCOPE_OPTIONS: { id: Exclude<TestScopeType, 'weak-spots'>; label: string }[] = [
-  { id: 'surah', label: 'Surah' },
-  { id: 'juz', label: 'Juz' },
-  { id: 'page-range', label: 'Pages' },
-];
-
 const ALL_JUZ_NUMBERS = Array.from({ length: 30 }, (_, idx) => idx + 1);
-
-function formatDueShort(dueIso: string): string {
-  const diffHours = Math.round((new Date(dueIso).getTime() - Date.now()) / 3600000);
-  if (diffHours <= 0) return 'Due now';
-  if (diffHours < 24) return `${diffHours}h`;
-  return `${Math.round(diffHours / 24)}d`;
-}
 
 export function TestScreen({
   theme,
@@ -118,8 +102,10 @@ export function TestQuizTopBar({
   theme: ThemePalette;
   session: ReturnType<typeof useTestSession>;
 }) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const tTokens = tok;
   const insets = useSafeAreaInsets();
+  const { language, dirStyle, t, formatSurahName } = useI18n();
   const prompt = session.currentPrompt;
   const attempt = session.currentAttempt;
   if (!prompt || !attempt) return null;
@@ -128,41 +114,48 @@ export function TestQuizTopBar({
   const idx = session.currentPromptIndex;
   const isAudio = session.config.promptType === 'audio';
   const progressFraction = total > 0 ? Math.min(1, (idx + 1) / total) : 0;
+  const promptSurahName = formatSurahName(prompt.promptRef.surah);
 
   return (
     <View
       style={[
         styles.quizTopBar,
+        dirStyle,
         {
           paddingTop: Math.max(insets.top, 8),
-          backgroundColor: t.surfaceChrome,
-          borderBottomColor: t.hairline,
+          backgroundColor: tTokens.surfaceChrome,
+          borderBottomColor: tTokens.hairline,
         },
       ]}
     >
       <View style={styles.quizTopRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Exit test"
+          accessibilityLabel={t('common.close')}
           onPress={() => {
             triggerRatilHaptic('selection');
             void session.exitQuiz();
           }}
           style={({ pressed }) => [
             styles.quizExitCircle,
-            { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-            pressed && { backgroundColor: t.roseVeil },
+            { backgroundColor: tTokens.mushafPaper, borderColor: tTokens.hairline },
+            pressed && { backgroundColor: tTokens.roseVeil },
           ]}
         >
-          <X size={16} strokeWidth={1.9} color={t.mushafInk} />
+          <X size={16} strokeWidth={1.9} color={tTokens.mushafInk} />
         </Pressable>
 
         <View style={styles.quizTopCenter}>
-          <Text style={[styles.quizTopCounter, { color: t.mushafInk }]}>
-            Question {idx + 1} of {total}
+          <Text style={[styles.quizTopCounter, { color: tTokens.mushafInk }]}>
+            {t('test.questionCounter', { current: idx + 1, total })}
           </Text>
-          <Text numberOfLines={1} style={[styles.quizTopScope, { color: t.textMuted }]}>
-            {`${prompt.promptRef.surahName.toUpperCase()} ${prompt.promptRef.surah}:${prompt.promptRef.ayah} · CONTINUE ${prompt.continuationAyahs.length}`}
+          <Text numberOfLines={1} style={[styles.quizTopScope, { color: tTokens.textMuted }]}>
+            {t('test.topScopeContinue', {
+              surah: language === 'ar' ? promptSurahName : promptSurahName.toUpperCase(),
+              s: prompt.promptRef.surah,
+              a: prompt.promptRef.ayah,
+              count: prompt.continuationAyahs.length,
+            })}
           </Text>
         </View>
 
@@ -170,7 +163,7 @@ export function TestQuizTopBar({
           {isAudio ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Replay audio prompt"
+              accessibilityLabel={t('test.promptAudio')}
               onPress={() => {
                 triggerRatilHaptic('selection');
                 session.replayAudioPrompt();
@@ -178,18 +171,18 @@ export function TestQuizTopBar({
               style={({ pressed }) => [
                 styles.iconSquareBtn,
                 {
-                  backgroundColor: session.isPlayingAudioPrompt ? t.goldTintBg : t.roseVeil,
+                  backgroundColor: session.isPlayingAudioPrompt ? tTokens.goldTintBg : tTokens.roseVeil,
                   borderColor: session.isPlayingAudioPrompt
-                    ? t.goldTintBorder
-                    : t.brandPrimary,
+                    ? tTokens.goldTintBorder
+                    : tTokens.brandPrimary,
                 },
                 pressed && { opacity: 0.8 },
               ]}
             >
               {session.isPlayingAudioPrompt ? (
-                <ActivityIndicator size="small" color={t.brandGoldText} />
+                <ActivityIndicator size="small" color={tTokens.brandGoldText} />
               ) : (
-                <Headphones size={15} strokeWidth={1.9} color={t.brandPrimary} />
+                <Headphones size={15} strokeWidth={1.9} color={tTokens.brandPrimary} />
               )}
             </Pressable>
           ) : (
@@ -198,9 +191,9 @@ export function TestQuizTopBar({
                 styles.topProgressPill,
                 {
                   backgroundColor:
-                    attempt.confirmedCount > 0 ? t.mistakeSoft : t.mushafPaper,
+                    attempt.confirmedCount > 0 ? tTokens.mistakeSoft : tTokens.mushafPaper,
                   borderColor:
-                    attempt.confirmedCount > 0 ? t.mistakeBorder : t.hairline,
+                    attempt.confirmedCount > 0 ? tTokens.mistakeBorder : tTokens.hairline,
                 },
               ]}
             >
@@ -208,12 +201,12 @@ export function TestQuizTopBar({
                 style={[
                   styles.topStatText,
                   {
-                    color: attempt.confirmedCount > 0 ? t.mistakeText : t.mushafInk,
+                    color: attempt.confirmedCount > 0 ? tTokens.mistakeText : tTokens.mushafInk,
                   },
                 ]}
               >
                 {attempt.confirmedCount > 0
-                  ? `${attempt.confirmedCount} err`
+                  ? t('test.errShort', { count: attempt.confirmedCount })
                   : `${attempt.wordsCompletedCount}/${attempt.totalContinuationWords}`}
               </Text>
             </View>
@@ -221,12 +214,12 @@ export function TestQuizTopBar({
         </View>
       </View>
 
-      <View style={[styles.progressHairlineTrack, { backgroundColor: t.hairline }]}>
+      <View style={[styles.progressHairlineTrack, { backgroundColor: tTokens.hairline }]}>
         <View
           style={[
             styles.progressHairlineFill,
             {
-              backgroundColor: t.brandPrimary,
+              backgroundColor: tTokens.brandPrimary,
               width: `${Math.round(progressFraction * 100)}%`,
             },
           ]}
@@ -244,8 +237,9 @@ export function TestActiveOverlay({
   activePage?: number;
   session: ReturnType<typeof useTestSession>;
 }) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
+  const { language, dirStyle, t, formatSurahName } = useI18n();
   const [inspectingMushaf, setInspectingMushaf] = useState(false);
   const prompt = session.currentPrompt;
   const attempt = session.currentAttempt;
@@ -263,6 +257,10 @@ export function TestActiveOverlay({
   const isLast = idx + 1 >= total;
   const isAudio = session.config.promptType === 'audio';
   const nextPrompt = !isLast ? session.prompts[idx + 1] ?? null : null;
+  const qariName =
+    language === 'ar'
+      ? session.effectiveQariProfile.nameAr
+      : session.effectiveQariProfile.shortName;
 
   if (session.viewPhase === 'countdown') {
     return (
@@ -273,48 +271,55 @@ export function TestActiveOverlay({
         animationType="fade"
         onRequestClose={() => void session.exitQuiz()}
       >
-        <View style={[styles.countdownOverlay, { backgroundColor: t.scrim }]}>
+        <View style={[styles.countdownOverlay, dirStyle, { backgroundColor: tok.scrim }]}>
           <View
             style={[
               styles.countdownCard,
-              { backgroundColor: t.surfaceChrome, borderColor: t.goldTintBorder },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.goldTintBorder },
             ]}
           >
-            <Text style={[styles.countdownEyebrow, { color: t.brandGoldText }]}>
-              {session.scopeLabel.toUpperCase()}
+            <Text style={[styles.countdownEyebrow, { color: tok.brandGoldText }]}>
+              {language === 'ar' ? session.scopeLabel : session.scopeLabel.toUpperCase()}
             </Text>
             <View
               style={[
                 styles.countdownCircle,
-                { backgroundColor: t.roseVeil, borderColor: t.brandPrimary },
+                { backgroundColor: tok.roseVeil, borderColor: tok.brandPrimary },
               ]}
             >
-              <Text style={[styles.countdownDigit, { color: t.brandPrimary }]}>
+              <Text style={[styles.countdownDigit, { color: tok.brandPrimary }]}>
                 {session.introBeat}
               </Text>
             </View>
-            <Text style={[styles.countdownTitle, { color: t.mushafInk }]}>
-              Question {idx + 1} of {total}
+            <Text style={[styles.countdownTitle, { color: tok.mushafInk }]}>
+              {t('test.questionCounter', { current: idx + 1, total })}
             </Text>
-            <Text style={[styles.countdownSub, { color: t.textMuted }]}>
+            <Text style={[styles.countdownSub, { color: tok.textMuted }]}>
               {isAudio
-                ? `Audio Prompt · ${session.effectiveQariProfile.shortName}`
-                : `${prompt.promptRef.surahName} ${prompt.promptRef.surah}:${prompt.promptRef.ayah} · Continue ${session.config.continuationLength} ayahs`}
+                ? t('test.audioPromptSubtitle', { reciter: qariName })
+                : t('test.textPromptSubtitle', {
+                    surah: formatSurahName(prompt.promptRef.surah),
+                    s: prompt.promptRef.surah,
+                    a: prompt.promptRef.ayah,
+                    count: session.config.continuationLength,
+                  })}
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Skip countdown and begin immediately"
+              accessibilityLabel={t('test.startNow')}
               onPress={() => {
                 triggerRatilHaptic('selection');
                 session.skipIntroCountdown();
               }}
               style={({ pressed }) => [
                 styles.skipCountdownPill,
-                { backgroundColor: t.surfaceElevated, borderColor: t.borderStrong },
+                { backgroundColor: tok.surfaceElevated, borderColor: tok.borderStrong },
                 pressed && { opacity: 0.8 },
               ]}
             >
-              <Text style={[styles.skipCountdownText, { color: t.mushafInk }]}>Start Now</Text>
+              <Text style={[styles.skipCountdownText, { color: tok.mushafInk }]}>
+                {t('test.startNow')}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -331,29 +336,29 @@ export function TestActiveOverlay({
     session.promptCompletedWaitingNext && !inspectingMushaf;
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      {/* Compact resume pill ONLY if user paused and chose Inspect Mushaf */}
+    <View style={[StyleSheet.absoluteFill, dirStyle]} pointerEvents="box-none">
       {session.promptCompletedWaitingNext && inspectingMushaf && (
         <View style={styles.autoNextAnchor} pointerEvents="box-none">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Return to next question countdown"
+            accessibilityLabel={t('test.returnCountdown', { next: idx + 2 })}
             onPress={() => setInspectingMushaf(false)}
             style={({ pressed }) => [
               styles.floatingContextChip,
-              { backgroundColor: t.brandPrimary, borderColor: t.brandPrimary },
+              { backgroundColor: tok.brandPrimary, borderColor: tok.brandPrimary },
               pressed && { opacity: 0.88 },
             ]}
           >
-            <SkipForward size={14} strokeWidth={2.1} color={t.onBrand} />
-            <Text style={[styles.floatingContextText, { color: t.onBrand }]}>
-              {isLast ? 'Return to Summary Countdown' : `Return to Q${idx + 2} Countdown`}
+            <SkipForward size={14} strokeWidth={2.1} color={tok.onBrand} />
+            <Text style={[styles.floatingContextText, { color: tok.onBrand }]}>
+              {isLast
+                ? t('test.returnSummaryCountdown')
+                : t('test.returnCountdown', { next: idx + 2 })}
             </Text>
           </Pressable>
         </View>
       )}
 
-      {/* Full-Screen 5-Second Automatic Next Question Counter */}
       <Modal
         visible={showFullScreenBetweenQuestions}
         transparent={false}
@@ -369,8 +374,9 @@ export function TestActiveOverlay({
         <View
           style={[
             styles.betweenQuestionsRoot,
+            dirStyle,
             {
-              backgroundColor: t.mushafPaper,
+              backgroundColor: tok.mushafPaper,
               paddingTop: Math.max(insets.top, 16) + 8,
               paddingBottom: Math.max(insets.bottom, 20) + 8,
             },
@@ -380,16 +386,16 @@ export function TestActiveOverlay({
             <View
               style={[
                 styles.betweenStepPill,
-                { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+                { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
               ]}
             >
-              <Text style={[styles.betweenStepText, { color: t.textMuted }]}>
-                Question {idx + 1} of {total} Complete
+              <Text style={[styles.betweenStepText, { color: tok.textMuted }]}>
+                {t('test.questionComplete', { current: idx + 1, total })}
               </Text>
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Inspect highlighted Mushaf page"
+              accessibilityLabel={t('test.inspectPage')}
               onPress={() => {
                 if (!session.autoAdvancePaused) {
                   session.toggleAutoAdvancePause();
@@ -398,13 +404,13 @@ export function TestActiveOverlay({
               }}
               style={({ pressed }) => [
                 styles.betweenInspectBtn,
-                { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
+                { backgroundColor: tok.surfaceChrome, borderColor: tok.borderStrong },
                 pressed && { opacity: 0.78 },
               ]}
             >
-              <BookOpen size={14} strokeWidth={1.85} color={t.mushafInk} />
-              <Text style={[styles.betweenInspectLabel, { color: t.mushafInk }]}>
-                Inspect Page
+              <BookOpen size={14} strokeWidth={1.85} color={tok.mushafInk} />
+              <Text style={[styles.betweenInspectLabel, { color: tok.mushafInk }]}>
+                {t('test.inspectPage')}
               </Text>
             </Pressable>
           </View>
@@ -415,28 +421,30 @@ export function TestActiveOverlay({
                 styles.betweenOutcomePill,
                 {
                   backgroundColor:
-                    attempt.confirmedCount === 0 ? t.correctSoft : t.mistakeSoft,
+                    attempt.confirmedCount === 0 ? tok.correctSoft : tok.mistakeSoft,
                   borderColor:
-                    attempt.confirmedCount === 0 ? t.correctBorder : t.mistakeBorder,
+                    attempt.confirmedCount === 0 ? tok.correctBorder : tok.mistakeBorder,
                 },
               ]}
             >
               {attempt.confirmedCount === 0 ? (
-                <CheckCircle2 size={16} strokeWidth={2.2} color={t.correct} />
+                <CheckCircle2 size={16} strokeWidth={2.2} color={tok.correct} />
               ) : (
-                <AlertCircle size={16} strokeWidth={2.2} color={t.mistake} />
+                <AlertCircle size={16} strokeWidth={2.2} color={tok.mistake} />
               )}
               <Text
                 style={[
                   styles.betweenOutcomeText,
                   {
-                    color: attempt.confirmedCount === 0 ? t.correctText : t.mistakeText,
+                    color: attempt.confirmedCount === 0 ? tok.correctText : tok.mistakeText,
                   },
                 ]}
               >
                 {attempt.confirmedCount === 0
-                  ? 'Clean recitation'
-                  : `${attempt.confirmedCount} ${attempt.confirmedCount === 1 ? 'mistake' : 'mistakes'} noted`}
+                  ? t('test.cleanRecitation')
+                  : attempt.confirmedCount === 1
+                    ? t('test.mistakeSingle')
+                    : t('test.mistakesPlural', { count: attempt.confirmedCount })}
               </Text>
             </View>
 
@@ -444,41 +452,46 @@ export function TestActiveOverlay({
               style={[
                 styles.betweenDialCircle,
                 {
-                  backgroundColor: t.roseVeil,
-                  borderColor: session.autoAdvancePaused ? t.borderStrong : t.brandPrimary,
+                  backgroundColor: tok.roseVeil,
+                  borderColor: session.autoAdvancePaused ? tok.borderStrong : tok.brandPrimary,
                 },
               ]}
             >
-              <Text style={[styles.betweenDialDigit, { color: t.brandPrimary }]}>
+              <Text style={[styles.betweenDialDigit, { color: tok.brandPrimary }]}>
                 {remainingSec}
               </Text>
-              <Text style={[styles.betweenDialUnit, { color: t.textMuted }]}>
-                {session.autoAdvancePaused ? 'PAUSED' : 'SEC'}
+              <Text style={[styles.betweenDialUnit, { color: tok.textMuted }]}>
+                {session.autoAdvancePaused ? t('test.pausedUnit') : t('test.secUnit')}
               </Text>
             </View>
 
             <View style={styles.betweenHeadingCol}>
-              <Text style={[styles.betweenHeadline, { color: t.mushafInk }]}>
+              <Text style={[styles.betweenHeadline, { color: tok.mushafInk }]}>
                 {session.autoAdvancePaused
-                  ? 'Countdown on hold'
+                  ? t('test.countdownHold')
                   : isLast
-                    ? 'Preparing Exam Summary'
-                    : `Loading Question ${idx + 2}`}
+                    ? t('test.preparingSummary')
+                    : t('test.loadingQuestion', { next: idx + 2 })}
               </Text>
-              <Text style={[styles.betweenNextPreview, { color: t.textMuted }]}>
+              <Text style={[styles.betweenNextPreview, { color: tok.textMuted }]}>
                 {nextPrompt
-                  ? `Up next: ${nextPrompt.promptRef.surahName} ${nextPrompt.promptRef.surah}:${nextPrompt.promptRef.ayah} · ${nextPrompt.continuationAyahs.length} ayahs`
-                  : `All ${total} questions complete · View score & review`}
+                  ? t('test.upNext', {
+                      surah: formatSurahName(nextPrompt.promptRef.surah),
+                      s: nextPrompt.promptRef.surah,
+                      a: nextPrompt.promptRef.ayah,
+                      count: nextPrompt.continuationAyahs.length,
+                    })
+                  : t('test.summaryReadySub', { total })}
               </Text>
             </View>
 
-            <View style={[styles.betweenTrack, { backgroundColor: t.hairline }]}>
+            <View style={[styles.betweenTrack, { backgroundColor: tok.hairline }]}>
               <View
                 style={[
                   styles.autoNextFill,
                   {
                     backgroundColor:
-                      attempt.confirmedCount === 0 ? t.correct : t.brandPrimary,
+                      attempt.confirmedCount === 0 ? tok.correct : tok.brandPrimary,
                     width: `${autoFillPct}%`,
                   },
                 ]}
@@ -490,42 +503,42 @@ export function TestActiveOverlay({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                session.autoAdvancePaused ? 'Resume countdown' : 'Hold countdown'
+                session.autoAdvancePaused ? t('common.resume') : t('common.hold')
               }
               onPress={session.toggleAutoAdvancePause}
               style={({ pressed }) => [
                 styles.betweenHoldBtn,
-                { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
+                { backgroundColor: tok.surfaceChrome, borderColor: tok.borderStrong },
                 pressed && { opacity: 0.78 },
               ]}
             >
               {session.autoAdvancePaused ? (
-                <Play size={16} strokeWidth={2} color={t.mushafInk} fill={t.mushafInk} />
+                <Play size={16} strokeWidth={2} color={tok.mushafInk} fill={tok.mushafInk} />
               ) : (
-                <Pause size={16} strokeWidth={2} color={t.mushafInk} />
+                <Pause size={16} strokeWidth={2} color={tok.mushafInk} />
               )}
-              <Text style={[styles.betweenHoldText, { color: t.mushafInk }]}>
-                {session.autoAdvancePaused ? 'Resume' : 'Hold'}
+              <Text style={[styles.betweenHoldText, { color: tok.mushafInk }]}>
+                {session.autoAdvancePaused ? t('common.resume') : t('common.hold')}
               </Text>
             </Pressable>
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={isLast ? 'Open exam summary now' : 'Start next question now'}
+              accessibilityLabel={isLast ? t('test.viewSummary') : t('test.nextQuestion')}
               onPress={() => {
                 triggerRatilHaptic('selection');
                 void session.nextPrompt();
               }}
               style={({ pressed }) => [
                 styles.betweenGoBtn,
-                { backgroundColor: t.brandPrimary },
+                { backgroundColor: tok.brandPrimary },
                 pressed && { opacity: 0.88 },
               ]}
             >
-              <Text style={[styles.betweenGoText, { color: t.onBrand }]}>
-                {isLast ? 'View Summary' : 'Next Question'}
+              <Text style={[styles.betweenGoText, { color: tok.onBrand }]}>
+                {isLast ? t('test.viewSummary') : t('test.nextQuestion')}
               </Text>
-              <SkipForward size={17} strokeWidth={2.1} color={t.onBrand} />
+              <SkipForward size={17} strokeWidth={2.1} color={tok.onBrand} />
             </Pressable>
           </View>
         </View>
@@ -547,10 +560,20 @@ function TestHubSetupView({
   session,
   onOpenHistory,
 }: TestHubSetupViewProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
+  const { language, isRTL, dirStyle, textAlign, t, formatSurahName } = useI18n();
   const [surahModalOpen, setSurahModalOpen] = useState(false);
   const [qariDrawerOpen, setQariDrawerOpen] = useState(false);
+
+  const scopeOptions: { id: Exclude<TestScopeType, 'weak-spots'>; label: string }[] = useMemo(
+    () => [
+      { id: 'surah', label: t('test.scopeSurah') },
+      { id: 'juz', label: t('test.scopeJuz') },
+      { id: 'page-range', label: t('test.scopePages') },
+    ],
+    [t]
+  );
 
   const selectedSurahMeta = getSurahMeta(session.config.surahId);
   const pageSeedSurahId = session.getCurrentPageSeedSurah();
@@ -564,40 +587,45 @@ function TestHubSetupView({
   const weakCandidateCount = session.weakInfo.candidates.length;
   const hasTargetedWeak = !session.weakInfo.usedFallback && weakCandidateCount > 0;
   const isSurahPickerOpen = surahModalOpen || session.setupModalOpen;
+  const qariDisplayName =
+    language === 'ar'
+      ? session.effectiveQariProfile.nameAr
+      : session.effectiveQariProfile.shortName;
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }]}>
+    <View style={[styles.root, dirStyle, { backgroundColor: theme.background }]}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.hubScrollContent}
       >
         <View style={styles.hubHeaderRow}>
-          <View style={styles.hubTitlePair}>
-            <Text style={[styles.hubHeaderTitle, { color: t.mushafInk }]}>Test</Text>
-            <Text style={[styles.hubHeaderAr, { color: t.accentText }]}>الاختبار</Text>
-          </View>
+          <Text style={[styles.hubHeaderTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('test.title')}
+          </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Open test history and stability heatmap"
+            accessibilityLabel={t('test.historyA11y')}
             onPress={() => {
               triggerRatilHaptic('selection');
               onOpenHistory();
             }}
             style={({ pressed }) => [
               styles.historyCircle,
-              { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
               pressed && { opacity: 0.72 },
             ]}
           >
-            <History size={16} strokeWidth={1.8} color={t.accentText} />
+            <History size={16} strokeWidth={1.8} color={tok.accentText} />
           </Pressable>
         </View>
 
         {/* Passage Target */}
         <View style={styles.groupBlock}>
-          <Text style={[styles.groupCaption, { color: t.textMuted }]}>PASSAGE</Text>
+          <Text style={[styles.groupCaption, { color: tok.textMuted, textAlign }]}>
+            {t('test.passage')}
+          </Text>
           <SegmentedControl
-            options={SCOPE_OPTIONS}
+            options={scopeOptions}
             selectedId={session.config.scope === 'weak-spots' ? 'surah' : session.config.scope}
             theme={theme}
             onSelect={(id) => {
@@ -609,36 +637,42 @@ function TestHubSetupView({
           <View
             style={[
               styles.groupedSheet,
-              { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
             ]}
           >
             {session.config.scope === 'surah' && selectedSurahMeta && (
               <>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Select surah, currently ${selectedSurahMeta.nameSimple}`}
+                  accessibilityLabel={formatSurahName(selectedSurahMeta.id)}
                   onPress={() => {
                     triggerRatilHaptic('selection');
                     setSurahModalOpen(true);
                   }}
                   style={({ pressed }) => [
                     styles.listRow,
-                    pressed && { backgroundColor: t.roseVeil },
+                    pressed && { backgroundColor: tok.roseVeil },
                   ]}
                 >
-                  <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>Surah</Text>
+                  <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
+                    {t('test.surah')}
+                  </Text>
                   <View style={styles.listRowRight}>
-                    <Text style={[styles.listRowValue, { color: t.textMuted }]}>
-                      {selectedSurahMeta.id}. {selectedSurahMeta.nameSimple} ·{' '}
-                      {selectedSurahMeta.nameArabic}
+                    <Text style={[styles.listRowValue, { color: tok.textMuted }]}>
+                      {selectedSurahMeta.id}. {formatSurahName(selectedSurahMeta.id)}
                     </Text>
-                    <ChevronRight size={16} strokeWidth={1.8} color={t.textMuted} />
+                    <ChevronRight
+                      size={16}
+                      strokeWidth={1.8}
+                      color={tok.textMuted}
+                      style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                    />
                   </View>
                 </Pressable>
 
                 {pageSeedSurahMeta && pageSeedSurahMeta.id !== selectedSurahMeta.id && (
                   <>
-                    <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+                    <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
                     <Pressable
                       onPress={() => {
                         triggerRatilHaptic('selection');
@@ -649,11 +683,11 @@ function TestHubSetupView({
                         pressed && { opacity: 0.75 },
                       ]}
                     >
-                      <Text style={[styles.listRowSubAction, { color: t.accentText }]}>
-                        Use Current Page ({pageSeedSurahMeta.nameSimple})
+                      <Text style={[styles.listRowSubAction, { color: tok.accentText, textAlign }]}>
+                        {t('test.useCurrentPage', { surah: formatSurahName(pageSeedSurahMeta.id) })}
                       </Text>
-                      <Text style={[styles.listRowMeta, { color: t.textMuted }]}>
-                        p.{currentPage}
+                      <Text style={[styles.listRowMeta, { color: tok.textMuted }]}>
+                        {t('test.pageShort', { page: currentPage })}
                       </Text>
                     </Pressable>
                   </>
@@ -665,56 +699,57 @@ function TestHubSetupView({
               <>
                 <View style={styles.listRow}>
                   <View style={styles.rowTextStack}>
-                    <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>
-                      Juz {juzInfo.juz}
+                    <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
+                      {t('common.juzNum', { juz: juzInfo.juz })}
                     </Text>
-                    <Text style={[styles.listRowMeta, { color: t.textMuted }]}>
-                      Pages {juzInfo.fromPage}–{juzInfo.toPage}
+                    <Text style={[styles.listRowMeta, { color: tok.textMuted, textAlign }]}>
+                      {t('common.pagesRange', { from: juzInfo.fromPage, to: juzInfo.toPage })}
                     </Text>
                   </View>
                   <View style={styles.stepperButtons}>
                     <Pressable
-                      accessibilityLabel="Previous Juz"
+                      accessibilityLabel={t('jumpSheet.previous')}
                       disabled={session.config.juzNumber <= 1}
                       onPress={() => session.updateJuzNumber(session.config.juzNumber - 1)}
                       style={[
                         styles.roundStepperBtn,
                         {
-                          backgroundColor: t.mushafPaper,
-                          borderColor: t.borderStrong,
+                          backgroundColor: tok.mushafPaper,
+                          borderColor: tok.borderStrong,
                           opacity: session.config.juzNumber <= 1 ? 0.45 : 1,
                         },
                       ]}
                     >
-                      <Minus size={14} strokeWidth={1.9} color={t.brandPrimary} />
+                      <Minus size={14} strokeWidth={1.9} color={tok.brandPrimary} />
                     </Pressable>
-                    <Text style={[styles.stepperValue, { color: t.mushafInk }]}>
+                    <Text style={[styles.stepperValue, { color: tok.mushafInk }]}>
                       {juzInfo.juz}
                     </Text>
                     <Pressable
-                      accessibilityLabel="Next Juz"
+                      accessibilityLabel={t('jumpSheet.next')}
                       disabled={session.config.juzNumber >= 30}
                       onPress={() => session.updateJuzNumber(session.config.juzNumber + 1)}
                       style={[
                         styles.roundStepperBtn,
                         {
-                          backgroundColor: t.mushafPaper,
-                          borderColor: t.borderStrong,
+                          backgroundColor: tok.mushafPaper,
+                          borderColor: tok.borderStrong,
                           opacity: session.config.juzNumber >= 30 ? 0.45 : 1,
                         },
                       ]}
                     >
-                      <Plus size={14} strokeWidth={1.9} color={t.brandPrimary} />
+                      <Plus size={14} strokeWidth={1.9} color={tok.brandPrimary} />
                     </Pressable>
                   </View>
                 </View>
-                <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
                 <ScrollView
                   horizontal
+                  style={{ direction: 'ltr' }}
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.juzRailContent}
                 >
-                  {ALL_JUZ_NUMBERS.map((j) => {
+                  {(isRTL ? [...ALL_JUZ_NUMBERS].reverse() : ALL_JUZ_NUMBERS).map((j) => {
                     const active = session.config.juzNumber === j;
                     return (
                       <Pressable
@@ -726,15 +761,15 @@ function TestHubSetupView({
                         style={[
                           styles.juzPill,
                           {
-                            backgroundColor: active ? t.brandPrimary : t.mushafPaper,
-                            borderColor: active ? t.brandPrimary : t.hairline,
+                            backgroundColor: active ? tok.brandPrimary : tok.mushafPaper,
+                            borderColor: active ? tok.brandPrimary : tok.hairline,
                           },
                         ]}
                       >
                         <Text
                           style={[
                             styles.juzPillText,
-                            { color: active ? t.onBrand : t.mushafInk },
+                            { color: active ? tok.onBrand : tok.mushafInk },
                           ]}
                         >
                           {j}
@@ -749,43 +784,47 @@ function TestHubSetupView({
             {session.config.scope === 'page-range' && (
               <>
                 <View style={styles.listRow}>
-                  <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>Start Page</Text>
+                  <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
+                    {t('test.startPage')}
+                  </Text>
                   <View style={styles.stepperButtons}>
                     <Pressable
-                      accessibilityLabel="Decrease start page"
+                      accessibilityLabel={t('test.startPage')}
                       onPress={() =>
                         session.updatePageBounds(
                           Math.max(1, session.config.fromPage - 1),
                           session.config.toPage
                         )
                       }
-                      style={[styles.roundStepperBtn, { borderColor: t.borderStrong }]}
+                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
                     >
-                      <Minus size={14} strokeWidth={1.85} color={t.brandPrimary} />
+                      <Minus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
                     </Pressable>
-                    <Text style={[styles.stepperValue, { color: t.mushafInk }]}>
+                    <Text style={[styles.stepperValue, { color: tok.mushafInk }]}>
                       {session.config.fromPage}
                     </Text>
                     <Pressable
-                      accessibilityLabel="Increase start page"
+                      accessibilityLabel={t('test.startPage')}
                       onPress={() =>
                         session.updatePageBounds(
                           Math.min(TOTAL_MUSHAF_PAGES, session.config.fromPage + 1),
                           Math.max(session.config.toPage, session.config.fromPage + 1)
                         )
                       }
-                      style={[styles.roundStepperBtn, { borderColor: t.borderStrong }]}
+                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
                     >
-                      <Plus size={14} strokeWidth={1.85} color={t.brandPrimary} />
+                      <Plus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
                     </Pressable>
                   </View>
                 </View>
-                <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
                 <View style={styles.listRow}>
-                  <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>End Page</Text>
+                  <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
+                    {t('test.endPage')}
+                  </Text>
                   <View style={styles.stepperButtons}>
                     <Pressable
-                      accessibilityLabel="Decrease end page"
+                      accessibilityLabel={t('test.endPage')}
                       onPress={() => {
                         const nextTo = Math.max(1, session.config.toPage - 1);
                         session.updatePageBounds(
@@ -793,38 +832,38 @@ function TestHubSetupView({
                           nextTo
                         );
                       }}
-                      style={[styles.roundStepperBtn, { borderColor: t.borderStrong }]}
+                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
                     >
-                      <Minus size={14} strokeWidth={1.85} color={t.brandPrimary} />
+                      <Minus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
                     </Pressable>
-                    <Text style={[styles.stepperValue, { color: t.mushafInk }]}>
+                    <Text style={[styles.stepperValue, { color: tok.mushafInk }]}>
                       {session.config.toPage}
                     </Text>
                     <Pressable
-                      accessibilityLabel="Increase end page"
+                      accessibilityLabel={t('test.endPage')}
                       onPress={() =>
                         session.updatePageBounds(
                           session.config.fromPage,
                           Math.min(TOTAL_MUSHAF_PAGES, session.config.toPage + 1)
                         )
                       }
-                      style={[styles.roundStepperBtn, { borderColor: t.borderStrong }]}
+                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
                     >
-                      <Plus size={14} strokeWidth={1.85} color={t.brandPrimary} />
+                      <Plus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
                     </Pressable>
                   </View>
                 </View>
-                <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
                 <View style={styles.presetFooterRow}>
                   <Pressable
                     onPress={() => session.applySetupPresetRange(currentPage, currentPage)}
                     style={[
                       styles.miniChip,
-                      { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                      { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
                     ]}
                   >
-                    <Text style={[styles.miniChipText, { color: t.mushafInk }]}>
-                      Page {currentPage}
+                    <Text style={[styles.miniChipText, { color: tok.mushafInk }]}>
+                      {t('common.pageNum', { page: currentPage })}
                     </Text>
                   </Pressable>
                   <Pressable
@@ -836,11 +875,11 @@ function TestHubSetupView({
                     }
                     style={[
                       styles.miniChip,
-                      { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                      { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
                     ]}
                   >
-                    <Text style={[styles.miniChipText, { color: t.mushafInk }]}>
-                      +5 Pages
+                    <Text style={[styles.miniChipText, { color: tok.mushafInk }]}>
+                      {t('test.plus5Pages')}
                     </Text>
                   </Pressable>
                   {primaryRange && (
@@ -853,10 +892,10 @@ function TestHubSetupView({
                       }
                       style={[
                         styles.miniChip,
-                        { backgroundColor: t.goldTintBg, borderColor: t.goldTintBorder },
+                        { backgroundColor: tok.goldTintBg, borderColor: tok.goldTintBorder },
                       ]}
                     >
-                      <Text style={[styles.miniChipText, { color: t.brandGoldText }]}>
+                      <Text style={[styles.miniChipText, { color: tok.brandGoldText }]}>
                         {primaryRange.label}
                       </Text>
                     </Pressable>
@@ -869,15 +908,19 @@ function TestHubSetupView({
 
         {/* Options Grouped Table */}
         <View style={styles.groupBlock}>
-          <Text style={[styles.groupCaption, { color: t.textMuted }]}>OPTIONS</Text>
+          <Text style={[styles.groupCaption, { color: tok.textMuted, textAlign }]}>
+            {t('test.options')}
+          </Text>
           <View
             style={[
               styles.groupedSheet,
-              { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
             ]}
           >
             <View style={styles.listRow}>
-              <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>Questions</Text>
+              <Text style={[styles.listRowLabel, { color: tok.mushafInk }]}>
+                {t('test.questions')}
+              </Text>
               <View style={styles.inlineSegment}>
                 {TEST_LENGTH_OPTIONS.map((opt) => {
                   const selected = session.config.questionCount === opt;
@@ -891,15 +934,15 @@ function TestHubSetupView({
                       style={[
                         styles.inlineSegBtn,
                         {
-                          backgroundColor: selected ? t.brandPrimary : t.mushafPaper,
-                          borderColor: selected ? t.brandPrimary : t.hairline,
+                          backgroundColor: selected ? tok.brandPrimary : tok.mushafPaper,
+                          borderColor: selected ? tok.brandPrimary : tok.hairline,
                         },
                       ]}
                     >
                       <Text
                         style={[
                           styles.inlineSegText,
-                          { color: selected ? t.onBrand : t.mushafInk },
+                          { color: selected ? tok.onBrand : tok.mushafInk },
                         ]}
                       >
                         {opt}
@@ -910,11 +953,11 @@ function TestHubSetupView({
               </View>
             </View>
 
-            <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+            <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
 
             <View style={styles.listRow}>
-              <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>
-                Ayahs per Answer
+              <Text style={[styles.listRowLabel, { color: tok.mushafInk }]}>
+                {t('test.ayahsPerAnswer')}
               </Text>
               <View style={styles.inlineSegment}>
                 {CONTINUATION_LENGTH_OPTIONS.map((opt) => {
@@ -929,15 +972,15 @@ function TestHubSetupView({
                       style={[
                         styles.inlineSegBtn,
                         {
-                          backgroundColor: selected ? t.brandPrimary : t.mushafPaper,
-                          borderColor: selected ? t.brandPrimary : t.hairline,
+                          backgroundColor: selected ? tok.brandPrimary : tok.mushafPaper,
+                          borderColor: selected ? tok.brandPrimary : tok.hairline,
                         },
                       ]}
                     >
                       <Text
                         style={[
                           styles.inlineSegText,
-                          { color: selected ? t.onBrand : t.mushafInk },
+                          { color: selected ? tok.onBrand : tok.mushafInk },
                         ]}
                       >
                         {opt}
@@ -948,10 +991,12 @@ function TestHubSetupView({
               </View>
             </View>
 
-            <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+            <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
 
             <View style={styles.listRow}>
-              <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>Prompt</Text>
+              <Text style={[styles.listRowLabel, { color: tok.mushafInk }]}>
+                {t('test.prompt')}
+              </Text>
               <View style={styles.inlineSegment}>
                 {(['text', 'audio'] as const).map((mode) => {
                   const selected = session.config.promptType === mode;
@@ -966,8 +1011,8 @@ function TestHubSetupView({
                       style={[
                         styles.inlineSegBtnWide,
                         {
-                          backgroundColor: selected ? t.brandPrimary : t.mushafPaper,
-                          borderColor: selected ? t.brandPrimary : t.hairline,
+                          backgroundColor: selected ? tok.brandPrimary : tok.mushafPaper,
+                          borderColor: selected ? tok.brandPrimary : tok.hairline,
                         },
                       ]}
                     >
@@ -975,22 +1020,22 @@ function TestHubSetupView({
                         <BookOpen
                           size={13}
                           strokeWidth={1.9}
-                          color={selected ? t.onBrand : t.mushafInk}
+                          color={selected ? tok.onBrand : tok.mushafInk}
                         />
                       ) : (
                         <Headphones
                           size={13}
                           strokeWidth={1.9}
-                          color={selected ? t.onBrand : t.mushafInk}
+                          color={selected ? tok.onBrand : tok.mushafInk}
                         />
                       )}
                       <Text
                         style={[
                           styles.inlineSegText,
-                          { color: selected ? t.onBrand : t.mushafInk },
+                          { color: selected ? tok.onBrand : tok.mushafInk },
                         ]}
                       >
-                        {mode === 'text' ? 'Text' : 'Audio'}
+                        {mode === 'text' ? t('test.promptText') : t('test.promptAudio')}
                       </Text>
                     </Pressable>
                   );
@@ -1000,21 +1045,23 @@ function TestHubSetupView({
 
             {session.config.promptType === 'audio' && (
               <>
-                <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => setQariDrawerOpen((open) => !open)}
                   style={styles.listRow}
                 >
-                  <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>Reciter</Text>
+                  <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
+                    {t('test.reciter')}
+                  </Text>
                   <View style={styles.listRowRight}>
-                    <Text style={[styles.listRowValue, { color: t.textMuted }]}>
-                      {session.effectiveQariProfile.shortName}
+                    <Text style={[styles.listRowValue, { color: tok.textMuted }]}>
+                      {qariDisplayName}
                     </Text>
                     <ChevronDown
                       size={16}
                       strokeWidth={1.8}
-                      color={t.textMuted}
+                      color={tok.textMuted}
                       style={qariDrawerOpen ? { transform: [{ rotate: '180deg' }] } : undefined}
                     />
                   </View>
@@ -1023,9 +1070,10 @@ function TestHubSetupView({
                 {qariDrawerOpen &&
                   session.effectiveQariCatalog.map((rec) => {
                     const chosen = rec.id === session.effectiveQariProfile.id;
+                    const recName = language === 'ar' ? rec.nameAr : rec.shortName;
                     return (
                       <React.Fragment key={rec.id}>
-                        <View style={[styles.rowHairline, { backgroundColor: t.hairline }]} />
+                        <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
                         <Pressable
                           onPress={() => {
                             triggerRatilHaptic('selection');
@@ -1037,12 +1085,12 @@ function TestHubSetupView({
                           <Text
                             style={[
                               styles.listRowSubAction,
-                              { color: chosen ? t.accentText : t.mushafInk },
+                              { color: chosen ? tok.accentText : tok.mushafInk, textAlign },
                             ]}
                           >
-                            {rec.shortName}
+                            {recName}
                           </Text>
-                          {chosen && <Check size={15} strokeWidth={2.1} color={t.brandPrimary} />}
+                          {chosen && <Check size={15} strokeWidth={2.1} color={tok.brandPrimary} />}
                         </Pressable>
                       </React.Fragment>
                     );
@@ -1056,12 +1104,12 @@ function TestHubSetupView({
           <View
             style={[
               styles.groupedSheet,
-              { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
             ]}
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Practice ${weakCandidateCount} weak spots now`}
+              accessibilityLabel={t('test.practiceWeakSpots')}
               onPress={() => {
                 triggerRatilHaptic('fabPress');
                 void session.startQuiz({ scope: 'weak-spots' });
@@ -1069,23 +1117,28 @@ function TestHubSetupView({
               style={({ pressed }) => [styles.listRow, pressed && { opacity: 0.72 }]}
             >
               <View style={styles.listRowLeftIcon}>
-                <Target size={15} strokeWidth={1.9} color={t.brandPrimary} />
-                <Text style={[styles.listRowLabel, { color: t.mushafInk }]}>
-                  Practice Weak Spots
+                <Target size={15} strokeWidth={1.9} color={tok.brandPrimary} />
+                <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
+                  {t('test.practiceWeakSpots')}
                 </Text>
               </View>
               <View style={styles.listRowRight}>
-                <Text style={[styles.listRowMeta, { color: t.textMuted }]}>
-                  {weakCandidateCount} ayahs
+                <Text style={[styles.listRowMeta, { color: tok.textMuted }]}>
+                  {t('test.weakAyahsCount', { count: weakCandidateCount })}
                 </Text>
-                <ChevronRight size={16} strokeWidth={1.8} color={t.textMuted} />
+                <ChevronRight
+                  size={16}
+                  strokeWidth={1.8}
+                  color={tok.textMuted}
+                  style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                />
               </View>
             </Pressable>
           </View>
         )}
 
         {session.statusMessage && (
-          <Text style={[styles.hubNotice, { color: t.mistakeText }]}>
+          <Text style={[styles.hubNotice, { color: tok.mistakeText }]}>
             {session.statusMessage}
           </Text>
         )}
@@ -1129,7 +1182,8 @@ function SurahPickerModal({
   onSelect: (surahId: number) => void;
   onClose: () => void;
 }) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { language, dirStyle, textAlign, writingDirection, t, formatSurahName } = useI18n();
   const [surahQuery, setSurahQuery] = useState('');
   const surahs = useMemo(() => getSurahList(), []);
   const filteredSurahs = useMemo(() => {
@@ -1153,26 +1207,29 @@ function SurahPickerModal({
       <View
         style={[
           styles.modalRoot,
+          dirStyle,
           {
-            backgroundColor: t.mushafPaper,
+            backgroundColor: tok.mushafPaper,
             paddingTop: Math.max(topInset, 16),
             paddingBottom: Math.max(bottomInset, 16),
           },
         ]}
       >
-        <View style={[styles.modalTopBar, { borderBottomColor: t.hairline }]}>
-          <Text style={[styles.modalTitle, { color: t.mushafInk }]}>Select Surah</Text>
+        <View style={[styles.modalTopBar, { borderBottomColor: tok.hairline }]}>
+          <Text style={[styles.modalTitle, { color: tok.mushafInk }]}>
+            {t('test.selectSurah')}
+          </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close surah selector"
+            accessibilityLabel={t('common.close')}
             onPress={onClose}
             style={({ pressed }) => [
               styles.modalCloseBtn,
-              { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
               pressed && { opacity: 0.75 },
             ]}
           >
-            <X size={18} strokeWidth={2} color={t.mushafInk} />
+            <X size={18} strokeWidth={2} color={tok.mushafInk} />
           </Pressable>
         </View>
 
@@ -1180,20 +1237,20 @@ function SurahPickerModal({
           <View
             style={[
               styles.searchInputWrap,
-              { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
+              { backgroundColor: tok.surfaceChrome, borderColor: tok.borderStrong },
             ]}
           >
-            <Search size={15} strokeWidth={1.8} color={t.textMuted} />
+            <Search size={15} strokeWidth={1.8} color={tok.textMuted} />
             <TextInput
               value={surahQuery}
               onChangeText={setSurahQuery}
-              placeholder="Search by Surah name or number…"
-              placeholderTextColor={t.textMuted}
-              style={[styles.searchInput, { color: t.mushafInk }]}
+              placeholder={t('test.searchSurahsPlaceholder')}
+              placeholderTextColor={tok.textMuted}
+              style={[styles.searchInput, { color: tok.mushafInk, textAlign, writingDirection }]}
             />
             {surahQuery.length > 0 && (
               <Pressable onPress={() => setSurahQuery('')} hitSlop={8}>
-                <X size={15} strokeWidth={1.8} color={t.textMuted} />
+                <X size={15} strokeWidth={1.8} color={tok.textMuted} />
               </Pressable>
             )}
           </View>
@@ -1215,8 +1272,8 @@ function SurahPickerModal({
                 style={({ pressed }) => [
                   styles.surahModalRow,
                   {
-                    backgroundColor: chosen ? t.roseVeil : t.surfaceChrome,
-                    borderColor: chosen ? t.brandPrimary : t.hairline,
+                    backgroundColor: chosen ? tok.roseVeil : tok.surfaceChrome,
+                    borderColor: chosen ? tok.brandPrimary : tok.hairline,
                   },
                   pressed && { opacity: 0.85 },
                 ]}
@@ -1225,7 +1282,7 @@ function SurahPickerModal({
                   <Text
                     style={[
                       styles.surahModalNum,
-                      { color: chosen ? t.accentText : t.textMuted },
+                      { color: chosen ? tok.accentText : tok.textMuted },
                     ]}
                   >
                     {item.id}
@@ -1234,19 +1291,25 @@ function SurahPickerModal({
                     <Text
                       style={[
                         styles.dropdownEn,
-                        { color: chosen ? t.accentText : t.mushafInk },
+                        { color: chosen ? tok.accentText : tok.mushafInk, textAlign },
                       ]}
                     >
-                      {item.nameSimple}
+                      {formatSurahName(item.id)}
                     </Text>
-                    <Text style={[styles.selectSub, { color: t.textMuted }]}>
-                      Pages {item.startPage}–{item.endPage} · {item.versesCount} ayahs
+                    <Text style={[styles.selectSub, { color: tok.textMuted, textAlign }]}>
+                      {t('test.surahPickerSub', {
+                        from: item.startPage,
+                        to: item.endPage,
+                        count: item.versesCount,
+                      })}
                     </Text>
                   </View>
                 </View>
-                <Text style={[styles.surahModalArabic, { color: chosen ? t.accentText : t.mushafInk }]}>
-                  {item.nameArabic}
-                </Text>
+                {language === 'en' ? (
+                  <Text style={[styles.surahModalArabic, { color: chosen ? tok.accentText : tok.mushafInk }]}>
+                    {item.nameArabic}
+                  </Text>
+                ) : null}
               </Pressable>
             );
           }}
@@ -1269,41 +1332,59 @@ function ExamSummaryView({
   onBackToSetup: () => void;
   onOpenOnMushaf: (page: number) => void;
 }) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
+  const { dirStyle, textAlign, t, formatSurahName, formatGradeLabel } = useI18n();
   const reviewList =
     summary.missedPrompts.length > 0 ? summary.missedPrompts : summary.allResults;
+
+  const formatDueShort = (dueIso: string): string => {
+    const diffHours = Math.round((new Date(dueIso).getTime() - Date.now()) / 3600000);
+    if (diffHours <= 0) return t('dashboard.dueNow');
+    if (diffHours < 24) return t('dashboard.dueInHours', { hours: diffHours });
+    return t('dashboard.dueInDays', { days: Math.round(diffHours / 24) });
+  };
+
+  const pageUnit =
+    summary.saveResult && summary.saveResult.updatedCards.length === 1
+      ? t('dashboard.pageSingular')
+      : t('dashboard.pagePlural');
 
   return (
     <View
       style={[
         styles.root,
+        dirStyle,
         {
-          backgroundColor: t.isDark ? t.mushafPaper : '#FCFBFB',
+          backgroundColor: tok.isDark ? tok.mushafPaper : '#FCFBFB',
           paddingTop: Math.max(insets.top, 8),
         },
       ]}
     >
-      <View style={[styles.summaryTopHeader, { borderBottomColor: t.hairline }]}>
+      <View style={[styles.summaryTopHeader, { borderBottomColor: tok.hairline }]}>
         <View style={styles.titleCol}>
-          <Text style={[styles.summaryHeaderTitle, { color: t.mushafInk }]}>
-            Exam Results
+          <Text style={[styles.summaryHeaderTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('test.examResults')}
           </Text>
-          <Text style={[styles.configLbl, { color: t.textMuted }]}>
-            {scopeLabel} · {summary.completedCount} of {summary.totalPrompts} questions
+          <Text style={[styles.configLbl, { color: tok.textMuted, textAlign }]}>
+            {t('test.questionsCompleted', {
+              scope: scopeLabel,
+              completed: summary.completedCount,
+              total: summary.totalPrompts,
+            })}
           </Text>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Close summary to Test Setup"
+          accessibilityLabel={t('common.close')}
           onPress={onBackToSetup}
           style={({ pressed }) => [
             styles.quizExitCircle,
-            { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
-            pressed && { backgroundColor: t.roseVeil },
+            { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
+            pressed && { backgroundColor: tok.roseVeil },
           ]}
         >
-          <X size={16} strokeWidth={1.9} color={t.mushafInk} />
+          <X size={16} strokeWidth={1.9} color={tok.mushafInk} />
         </Pressable>
       </View>
 
@@ -1314,47 +1395,47 @@ function ExamSummaryView({
         <View
           style={[
             styles.summaryHero,
-            { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+            { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
           ]}
         >
           <View style={styles.heroScoreCenter}>
-            <Text style={[styles.heroPct, { color: t.brandPrimary }]}>
+            <Text style={[styles.heroPct, { color: tok.brandPrimary }]}>
               {summary.accuracyPct}%
             </Text>
             <StatusPill
-              label={summary.accuracyPct >= 80 ? 'Strong Recall' : 'Needs Review'}
+              label={summary.accuracyPct >= 80 ? t('test.strongRecall') : t('test.needsReview')}
               theme={theme}
               variant={summary.accuracyPct >= 80 ? 'sage' : 'amber'}
             />
           </View>
 
-          <View style={[styles.statDividerRow, { borderTopColor: t.hairline }]}>
+          <View style={[styles.statDividerRow, { borderTopColor: tok.hairline }]}>
             <View style={styles.statCell}>
-              <Text style={[styles.statVal, { color: t.correctText }]}>
+              <Text style={[styles.statVal, { color: tok.correctText }]}>
                 {summary.cleanCount}
               </Text>
-              <Text style={[styles.statLbl, { color: t.textMuted }]}>Clean</Text>
+              <Text style={[styles.statLbl, { color: tok.textMuted }]}>{t('test.clean')}</Text>
             </View>
-            <View style={[styles.vertDivider, { backgroundColor: t.hairline }]} />
+            <View style={[styles.vertDivider, { backgroundColor: tok.hairline }]} />
             <View style={styles.statCell}>
-              <Text style={[styles.statVal, { color: t.mistakeText }]}>
+              <Text style={[styles.statVal, { color: tok.mistakeText }]}>
                 {summary.mistakesCount}
               </Text>
-              <Text style={[styles.statLbl, { color: t.textMuted }]}>Mistakes</Text>
+              <Text style={[styles.statLbl, { color: tok.textMuted }]}>{t('test.mistakes')}</Text>
             </View>
-            <View style={[styles.vertDivider, { backgroundColor: t.hairline }]} />
+            <View style={[styles.vertDivider, { backgroundColor: tok.hairline }]} />
             <View style={styles.statCell}>
-              <Text style={[styles.statVal, { color: t.hesitationText }]}>
+              <Text style={[styles.statVal, { color: tok.hesitationText }]}>
                 {summary.totalHesitations + summary.totalHintsUsed}
               </Text>
-              <Text style={[styles.statLbl, { color: t.textMuted }]}>Hints</Text>
+              <Text style={[styles.statLbl, { color: tok.textMuted }]}>{t('test.hints')}</Text>
             </View>
-            <View style={[styles.vertDivider, { backgroundColor: t.hairline }]} />
+            <View style={[styles.vertDivider, { backgroundColor: tok.hairline }]} />
             <View style={styles.statCell}>
-              <Text style={[styles.statVal, { color: t.textMuted }]}>
+              <Text style={[styles.statVal, { color: tok.textMuted }]}>
                 {summary.skippedCount}
               </Text>
-              <Text style={[styles.statLbl, { color: t.textMuted }]}>Skipped</Text>
+              <Text style={[styles.statLbl, { color: tok.textMuted }]}>{t('test.skipped')}</Text>
             </View>
           </View>
         </View>
@@ -1362,23 +1443,28 @@ function ExamSummaryView({
         <View
           style={[
             styles.fsrsCard,
-            { backgroundColor: t.goldTintBg, borderColor: t.goldTintBorder },
+            { backgroundColor: tok.goldTintBg, borderColor: tok.goldTintBorder },
           ]}
         >
           <View style={styles.fsrsHeaderRow}>
-            <CheckCircle2 size={16} strokeWidth={2} color={t.brandGoldText} />
-            <Text style={[styles.fsrsTitle, { color: t.brandGoldText }]}>
+            <CheckCircle2 size={16} strokeWidth={2} color={tok.brandGoldText} />
+            <Text style={[styles.fsrsTitle, { color: tok.brandGoldText, textAlign }]}>
               {summary.saveResult?.outcome
-                ? `FSRS Updated · ${summary.saveResult.updatedCards.length} ${
-                    summary.saveResult.updatedCards.length === 1 ? 'Page' : 'Pages'
-                  } Scheduled (${summary.saveResult.outcome.label})`
-                : 'Exam Logged Locally'}
+                ? t('test.scheduleUpdatedTitle', {
+                    count: summary.saveResult.updatedCards.length,
+                    pageUnit,
+                    grade: formatGradeLabel(summary.saveResult.outcome.label),
+                  })
+                : t('test.scheduleEmptyTitle')}
             </Text>
           </View>
-          <Text style={[styles.fsrsSub, { color: t.mushafInk }]}>
+          <Text style={[styles.fsrsSub, { color: tok.mushafInk, textAlign }]}>
             {summary.saveResult?.outcome
-              ? `Next review intervals saved from ${summary.totalConfirmedMistakes} confirmed errors and ${summary.totalHesitations} pauses.`
-              : 'Recite aloud during questions to schedule FSRS page intervals.'}
+              ? t('test.scheduleUpdatedSub', {
+                  mistakes: summary.totalConfirmedMistakes,
+                  pauses: summary.totalHesitations,
+                })
+              : t('test.scheduleEmptySub')}
           </Text>
           {summary.saveResult && summary.saveResult.updatedCards.length > 0 && (
             <View style={styles.chipRow}>
@@ -1387,11 +1473,15 @@ function ExamSummaryView({
                   key={c.cardKey}
                   style={[
                     styles.miniChip,
-                    { backgroundColor: t.surfaceChrome, borderColor: t.goldTintBorder },
+                    { backgroundColor: tok.surfaceChrome, borderColor: tok.goldTintBorder },
                   ]}
                 >
-                  <Text style={[styles.miniChipText, { color: t.mushafInk }]}>
-                    Page {c.pageNumber} · {c.lastGrade ?? 'Good'} ({formatDueShort(c.dueAt)})
+                  <Text style={[styles.miniChipText, { color: tok.mushafInk }]}>
+                    {t('test.pageScheduleChip', {
+                      page: c.pageNumber,
+                      grade: formatGradeLabel(c.lastGrade ?? 'Good'),
+                      due: formatDueShort(c.dueAt),
+                    })}
                   </Text>
                 </View>
               ))}
@@ -1400,11 +1490,11 @@ function ExamSummaryView({
         </View>
 
         <View style={styles.sectionLabelRow}>
-          <BookOpen size={14} strokeWidth={1.85} color={t.brandPrimary} />
-          <Text style={[styles.sectionLabel, { color: t.mushafInk }]}>
+          <BookOpen size={14} strokeWidth={1.85} color={tok.brandPrimary} />
+          <Text style={[styles.sectionLabel, { color: tok.mushafInk }]}>
             {summary.missedPrompts.length > 0
-              ? `Weak Links (${summary.missedPrompts.length})`
-              : 'Tested Passages'}
+              ? t('test.weakLinksTitle', { count: summary.missedPrompts.length })
+              : t('test.testedPassagesTitle')}
           </Text>
         </View>
 
@@ -1412,23 +1502,25 @@ function ExamSummaryView({
           const targetPage = item.continuationRange.startPage;
           const statusColor =
             item.status === 'clean'
-              ? t.correctText
+              ? tok.correctText
               : item.status === 'mistakes'
-                ? t.mistakeText
-                : t.textMuted;
+                ? tok.mistakeText
+                : tok.textMuted;
           const statusLabel =
             item.status === 'clean'
-              ? 'Clean'
+              ? t('test.clean')
               : item.status === 'mistakes'
-                ? `${item.confirmedCount} Mistake${item.confirmedCount === 1 ? '' : 's'}`
-                : 'Skipped';
+                ? item.confirmedCount === 1
+                  ? t('test.mistakeSingle')
+                  : t('test.mistakesPlural', { count: item.confirmedCount })
+                : t('test.skipped');
 
           return (
             <View
               key={item.promptIndex}
               style={[
                 styles.reviewItemCard,
-                { backgroundColor: t.surfaceChrome, borderColor: t.hairline },
+                { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
               ]}
             >
               <View style={styles.reviewItemTop}>
@@ -1437,36 +1529,39 @@ function ExamSummaryView({
                     <AlertCircle size={13} strokeWidth={2} color={statusColor} />
                     <Text style={[styles.reviewStatusText, { color: statusColor }]}>
                       {statusLabel}
-                      {item.hintsCount > 0 ? ` · ${item.hintsCount} hint` : ''}
+                      {item.hintsCount > 0 ? t('test.hintMeta', { count: item.hintsCount }) : ''}
                     </Text>
                   </View>
-                  <Text style={[styles.reviewRefTitle, { color: t.mushafInk }]}>
-                    {item.promptRef.surahName} {item.promptRef.surah}:{item.promptRef.ayah} →{' '}
+                  <Text style={[styles.reviewRefTitle, { color: tok.mushafInk, textAlign }]}>
+                    {formatSurahName(item.promptRef.surah)} {item.promptRef.surah}:{item.promptRef.ayah} →{' '}
                     {item.continuationRange.fromAyah}–{item.continuationRange.toAyah}
                   </Text>
-                  <Text style={[styles.configLbl, { color: t.textMuted }]}>
-                    Page {targetPage} · {item.wordsCompletedCount}/
-                    {item.totalContinuationWords} words
+                  <Text style={[styles.configLbl, { color: tok.textMuted, textAlign }]}>
+                    {t('test.wordsProgress', {
+                      page: targetPage,
+                      done: item.wordsCompletedCount,
+                      total: item.totalContinuationWords,
+                    })}
                   </Text>
                 </View>
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Open Page ${targetPage} on Mushaf`}
+                  accessibilityLabel={t('test.openOnMushaf')}
                   onPress={() => {
                     triggerRatilHaptic('selection');
                     onOpenOnMushaf(targetPage);
                   }}
                   style={({ pressed }) => [
                     styles.openMushafBtn,
-                    { backgroundColor: t.roseVeil, borderColor: t.brandPrimary },
+                    { backgroundColor: tok.roseVeil, borderColor: tok.brandPrimary },
                     pressed && { opacity: 0.8 },
                   ]}
                 >
-                  <Text style={[styles.openMushafText, { color: t.accentText }]}>
-                    Open on Mushaf
+                  <Text style={[styles.openMushafText, { color: tok.accentText }]}>
+                    {t('test.openOnMushaf')}
                   </Text>
-                  <ExternalLink size={12} strokeWidth={2} color={t.accentText} />
+                  <ExternalLink size={12} strokeWidth={2} color={tok.accentText} />
                 </Pressable>
               </View>
 
@@ -1856,7 +1951,7 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 11,
     letterSpacing: 0.6,
-    paddingLeft: 4,
+    paddingStart: 4,
   },
   groupedSheet: {
     borderWidth: 1,
@@ -1874,7 +1969,7 @@ const styles = StyleSheet.create({
   },
   rowHairline: {
     height: StyleSheet.hairlineWidth,
-    marginLeft: 14,
+    marginStart: 14,
   },
   listRowLabel: {
     fontFamily: FONT_FAMILIES.uiMedium,
@@ -1894,7 +1989,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 14,
     flexShrink: 1,
-    textAlign: 'right',
   },
   listRowMeta: {
     fontFamily: FONT_FAMILIES.uiRegular,

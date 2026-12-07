@@ -5,6 +5,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { useI18n } from '@/i18n/useI18n';
 import { getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { MOTION_SPRINGS, triggerRatilHaptic } from '@/theme/motion';
 import { useReducedMotion } from '@/ui/useReducedMotion';
@@ -31,6 +32,7 @@ export function RatilSwitch({
   accessibilityLabel,
 }: RatilSwitchProps) {
   const t = getRatilTokens(theme);
+  const { isRTL } = useI18n();
   const reduced = useReducedMotion();
   const progress = useSharedValue(value ? 1 : 0);
 
@@ -42,9 +44,16 @@ export function RatilSwitch({
     progress.value = withSpring(value ? 1 : 0, MOTION_SPRINGS.toggleSwitch);
   }, [progress, reduced, value]);
 
-  const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: progress.value * TRAVEL }],
-  }));
+  // Anchor left in explicit physical LTR coordinates inside `.track` so ancestor `direction: 'rtl'`
+  // never pushes the thumb outside the pill track while still animating RTL in Arabic mode.
+  const thumbStyle = useAnimatedStyle(() => {
+    const sign = isRTL ? -1 : 1;
+    return {
+      transform: [{ translateX: progress.value * TRAVEL * sign }],
+    };
+  }, [isRTL]);
+
+  const anchorLeft = isRTL ? PADDING + TRAVEL : PADDING;
 
   return (
     <Pressable
@@ -68,7 +77,10 @@ export function RatilSwitch({
       <Animated.View
         style={[
           styles.thumb,
-          { backgroundColor: '#FFFFFF' },
+          {
+            backgroundColor: '#FFFFFF',
+            left: anchorLeft,
+          },
           thumbStyle,
         ]}
       />
@@ -81,10 +93,14 @@ const styles = StyleSheet.create({
     width: TRACK_W,
     height: TRACK_H,
     borderRadius: 999,
-    padding: PADDING,
+    direction: 'ltr',
+    overflow: 'hidden',
+    position: 'relative',
     justifyContent: 'center',
   },
   thumb: {
+    position: 'absolute',
+    top: PADDING,
     width: THUMB_SIZE,
     height: THUMB_SIZE,
     borderRadius: THUMB_SIZE / 2,

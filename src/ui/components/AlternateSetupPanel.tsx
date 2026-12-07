@@ -10,7 +10,6 @@ import {
 import { RatilSwitch, SegmentedControl } from '@/components/ui';
 import {
   clampCustomAyahTurnUnit,
-  formatTurnUnitLabel,
   getAlternateQariCatalog,
   MAX_ALTERNATE_AYAH_UNIT,
   MIN_ALTERNATE_AYAH_UNIT,
@@ -23,6 +22,7 @@ import type {
   ReciteTargetScope,
   ResolvedReciteTarget,
 } from '@/hifdh/reciteTarget';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { TargetRangeSection } from './TargetRangeSection';
 
@@ -55,11 +55,6 @@ export interface AlternateSetupPanelProps {
   onChangeSpeed: (speed: PlaybackSpeedOption) => void;
 }
 
-const STARTER_OPTIONS = [
-  { id: 'qari', label: 'Qari First' },
-  { id: 'user', label: 'You First' },
-] as const;
-
 const SPEED_SEGMENTS = PLAYBACK_SPEED_OPTIONS.map((s) => ({
   id: String(s),
   label: formatSpeedLabel(s),
@@ -79,7 +74,6 @@ export function AlternateSetupPanel({
   blindMode,
   previewTurns,
   effectiveQari,
-  requestedQari,
   fellBackFromUnsupportedQari,
   playbackSpeed,
   disabled = false,
@@ -93,24 +87,36 @@ export function AlternateSetupPanel({
   onSelectQari,
   onChangeSpeed,
 }: AlternateSetupPanelProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { language, dirStyle, textAlign, t } = useI18n();
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const qariCatalog = useMemo(() => getAlternateQariCatalog(), []);
+  const effectiveQariName =
+    language === 'ar' ? effectiveQari.nameAr : effectiveQari.shortName;
+
+  const starterOptions = useMemo(
+    () =>
+      [
+        { id: 'qari', label: t('alternateSetup.qariFirst') },
+        { id: 'user', label: t('alternateSetup.youFirst') },
+      ] as const,
+    [t]
+  );
 
   const turnUnitOptions = useMemo(() => {
     const base: { id: string; unit: AlternateTurnUnit; label: string }[] = [
-      { id: '1', unit: 1, label: '1 Ayah' },
-      { id: '2', unit: 2, label: '2 Ayahs' },
-      { id: '3', unit: 3, label: '3 Ayahs' },
-      { id: '5', unit: 5, label: '5 Ayahs' },
-      { id: 'half-page', unit: 'half-page', label: 'Half Page' },
+      { id: '1', unit: 1, label: t('alternateSetup.oneAyah') },
+      { id: '2', unit: 2, label: t('alternateSetup.nAyahs', { count: 2 }) },
+      { id: '3', unit: 3, label: t('alternateSetup.nAyahs', { count: 3 }) },
+      { id: '5', unit: 5, label: t('alternateSetup.nAyahs', { count: 5 }) },
+      { id: 'half-page', unit: 'half-page', label: t('alternateSetup.halfPage') },
     ];
     if (allowPageUnit) {
-      base.push({ id: 'page', unit: 'page', label: 'Full Page' });
+      base.push({ id: 'page', unit: 'page', label: t('alternateSetup.fullPage') });
     }
     return base;
-  }, [allowPageUnit]);
+  }, [allowPageUnit, t]);
 
   const numericTurnValue = typeof turnUnit === 'number' ? turnUnit : 4;
   const isCustomNumericTurn =
@@ -126,20 +132,40 @@ export function AlternateSetupPanel({
     onChangeTurnUnit(clampCustomAyahTurnUnit(next));
   };
 
+  const formatLocalizedTurnUnit = (u: AlternateTurnUnit): string => {
+    if (u === 'half-page') return t('alternateSetup.halfPage');
+    if (u === 'page') return t('alternateSetup.fullPage');
+    const c = clampCustomAyahTurnUnit(u);
+    return c === 1 ? t('alternateSetup.oneAyah') : t('alternateSetup.nAyahs', { count: c });
+  };
+
   const previewSummary = useMemo(() => {
-    if (previewTurns.length === 0) return 'No ayahs in selection.';
+    if (previewTurns.length === 0) return t('alternateSetup.noAyahsSelected');
     const t0 = previewTurns[0]!;
     const t1 = previewTurns[1];
-    const who0 = t0.speaker === 'qari' ? effectiveQari.shortName : 'You';
+    const who0 = t0.speaker === 'qari' ? effectiveQariName : t('alternateSetup.you');
     if (!t1) {
-      return `1 turn · ${who0} ${t0.label}`;
+      return t('alternateSetup.turnSummarySingle', { speaker: who0, label: t0.label });
     }
-    const who1 = t1.speaker === 'qari' ? effectiveQari.shortName : 'You';
-    return `${previewTurns.length} turns (${formatTurnUnitLabel(turnUnit)}) · ${who0} ${t0.label} -> ${who1} ${t1.label}`;
-  }, [effectiveQari.shortName, previewTurns, turnUnit]);
+    const who1 = t1.speaker === 'qari' ? effectiveQariName : t('alternateSetup.you');
+    const unitText =
+      turnUnit === 'half-page'
+        ? t('alternateSetup.halfPage')
+        : turnUnit === 'page'
+          ? t('alternateSetup.fullPage')
+          : clampCustomAyahTurnUnit(turnUnit) === 1
+            ? t('alternateSetup.oneAyah')
+            : t('alternateSetup.nAyahs', { count: clampCustomAyahTurnUnit(turnUnit) });
+    return t('alternateSetup.turnSummaryMulti', {
+      count: previewTurns.length,
+      unit: unitText,
+      first: `${who0} ${t0.label}`,
+      second: `${who1} ${t1.label}`,
+    });
+  }, [effectiveQariName, previewTurns, t, turnUnit]);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, dirStyle]}>
       <TargetRangeSection
         theme={theme}
         scope={scope}
@@ -156,11 +182,13 @@ export function AlternateSetupPanel({
       <View
         style={[
           styles.card,
-          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+          { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
         ]}
       >
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Turn Size</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('alternateSetup.turnSize')}
+          </Text>
           <View style={styles.turnChipRow}>
             {turnUnitOptions.map((opt) => {
               const selected = String(turnUnit) === opt.id;
@@ -169,13 +197,13 @@ export function AlternateSetupPanel({
                   key={opt.id}
                   disabled={disabled}
                   accessibilityRole="button"
-                  accessibilityLabel={`Set turn size to ${opt.label}`}
+                  accessibilityLabel={opt.label}
                   onPress={() => onChangeTurnUnit(opt.unit)}
                   style={({ pressed }) => [
                     styles.turnChip,
                     {
-                      backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                      borderColor: selected ? t.brandPrimary : t.hairline,
+                      backgroundColor: selected ? tok.roseVeil : tok.surfaceChrome,
+                      borderColor: selected ? tok.brandPrimary : tok.hairline,
                     },
                     pressed && { opacity: 0.8 },
                   ]}
@@ -183,7 +211,7 @@ export function AlternateSetupPanel({
                   <Text
                     style={[
                       styles.turnChipText,
-                      { color: selected ? t.accentText : t.mushafInk },
+                      { color: selected ? tok.accentText : tok.mushafInk },
                     ]}
                   >
                     {opt.label}
@@ -194,35 +222,35 @@ export function AlternateSetupPanel({
           </View>
 
           <View style={styles.customStepperRow}>
-            <Text style={[styles.customStepperLabel, { color: t.textMuted }]}>
-              Custom Ayahs
+            <Text style={[styles.customStepperLabel, { color: tok.textMuted }]}>
+              {t('alternateSetup.customAyahs')}
             </Text>
             <View style={styles.customStepperControls}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Decrease custom ayahs per turn"
+                accessibilityLabel={t('alternateSetup.customAyahs')}
                 disabled={
                   disabled ||
                   (typeof turnUnit === 'number' && turnUnit <= MIN_ALTERNATE_AYAH_UNIT)
                 }
                 onPress={() => nudgeCustomAyahUnit(-1)}
-                style={[styles.stepperBtn, { borderColor: t.borderStrong }]}
+                style={[styles.stepperBtn, { borderColor: tok.borderStrong }]}
               >
-                <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                <Minus size={13} strokeWidth={1.75} color={tok.brandPrimary} />
               </Pressable>
               <View
                 style={[
                   styles.stepperValueBox,
                   {
-                    backgroundColor: isCustomNumericTurn ? t.roseVeil : t.surfaceChrome,
-                    borderColor: isCustomNumericTurn ? t.brandPrimary : t.hairline,
+                    backgroundColor: isCustomNumericTurn ? tok.roseVeil : tok.surfaceChrome,
+                    borderColor: isCustomNumericTurn ? tok.brandPrimary : tok.hairline,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.stepperValueText,
-                    { color: isCustomNumericTurn ? t.accentText : t.mushafInk },
+                    { color: isCustomNumericTurn ? tok.accentText : tok.mushafInk },
                   ]}
                 >
                   {numericTurnValue}
@@ -230,24 +258,26 @@ export function AlternateSetupPanel({
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Increase custom ayahs per turn"
+                accessibilityLabel={t('alternateSetup.customAyahs')}
                 disabled={
                   disabled ||
                   (typeof turnUnit === 'number' && turnUnit >= MAX_ALTERNATE_AYAH_UNIT)
                 }
                 onPress={() => nudgeCustomAyahUnit(1)}
-                style={[styles.stepperBtn, { borderColor: t.borderStrong }]}
+                style={[styles.stepperBtn, { borderColor: tok.borderStrong }]}
               >
-                <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                <Plus size={13} strokeWidth={1.75} color={tok.brandPrimary} />
               </Pressable>
             </View>
           </View>
         </View>
 
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Who Starts</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('alternateSetup.whoStarts')}
+          </Text>
           <SegmentedControl
-            options={STARTER_OPTIONS}
+            options={starterOptions}
             selectedId={starter}
             theme={theme}
             disabled={disabled}
@@ -258,10 +288,10 @@ export function AlternateSetupPanel({
         <View
           style={[
             styles.previewBanner,
-            { backgroundColor: t.goldTintBg, borderColor: t.goldTintBorder },
+            { backgroundColor: tok.goldTintBg, borderColor: tok.goldTintBorder },
           ]}
         >
-          <Text style={[styles.previewText, { color: t.brandGoldText }]}>
+          <Text style={[styles.previewText, { color: tok.brandGoldText, textAlign }]}>
             {previewSummary}
           </Text>
         </View>
@@ -270,53 +300,42 @@ export function AlternateSetupPanel({
       <View
         style={[
           styles.card,
-          { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+          { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
         ]}
       >
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Reciter</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('alternateSetup.reciter')}
+          </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Select alternate reciter, currently ${effectiveQari.shortName}`}
+            accessibilityLabel={effectiveQariName}
             accessibilityState={{ expanded: pickerOpen }}
             disabled={disabled}
             onPress={() => setPickerOpen((open) => !open)}
             style={({ pressed }) => [
               styles.selectTrigger,
               {
-                backgroundColor: t.surfaceChrome,
-                borderColor: pickerOpen ? t.brandPrimary : t.borderStrong,
+                backgroundColor: tok.surfaceChrome,
+                borderColor: pickerOpen ? tok.brandPrimary : tok.borderStrong,
               },
-              pressed && { backgroundColor: t.roseVeil, borderColor: t.brandPrimary },
+              pressed && { backgroundColor: tok.roseVeil, borderColor: tok.brandPrimary },
             ]}
           >
-            <View style={styles.selectTextCol}>
-              <View style={styles.qariNameRow}>
-                <Text style={[styles.selectPrimary, { color: t.mushafInk }]}>
-                  {effectiveQari.shortName}
-                </Text>
-                <Text style={[styles.qariAr, { color: t.textMuted }]}>
-                  · {effectiveQari.nameAr}
-                </Text>
-              </View>
-              <Text numberOfLines={1} style={[styles.selectSub, { color: t.textMuted }]}>
-                {effectiveQari.style}
-              </Text>
-            </View>
+            <Text style={[styles.selectPrimary, { color: tok.mushafInk, textAlign }]}>
+              {effectiveQariName}
+            </Text>
             <ChevronDown
               size={18}
               strokeWidth={1.9}
-              color={t.brandPrimary}
+              color={tok.brandPrimary}
               style={{ transform: [{ rotate: pickerOpen ? '180deg' : '0deg' }] }}
             />
           </Pressable>
 
           {fellBackFromUnsupportedQari ? (
-            <Text style={[styles.fallbackNote, { color: t.textMuted }]}>
-              {requestedQari
-                ? `${requestedQari.shortName} uses`
-                : 'Full-surah reciters use'}{' '}
-              continuous full-surah audio; Alternate uses {effectiveQari.shortName} for ayah-by-ayah turns.
+            <Text style={[styles.fallbackNote, { color: tok.textMuted, textAlign }]}>
+              {t('alternateSetup.fallbackNote', { fallback: effectiveQariName })}
             </Text>
           ) : null}
 
@@ -324,6 +343,7 @@ export function AlternateSetupPanel({
             <View style={styles.dropdownList}>
               {qariCatalog.map((reciter) => {
                 const selected = reciter.id === effectiveQari.id;
+                const displayName = language === 'ar' ? reciter.nameAr : reciter.shortName;
                 return (
                   <Pressable
                     key={reciter.id}
@@ -336,37 +356,22 @@ export function AlternateSetupPanel({
                     style={({ pressed }) => [
                       styles.qariRow,
                       {
-                        backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                        borderColor: selected ? t.brandPrimary : t.hairline,
+                        backgroundColor: selected ? tok.roseVeil : tok.surfaceChrome,
+                        borderColor: selected ? tok.brandPrimary : tok.hairline,
                       },
                       pressed && !selected && { opacity: 0.85 },
                     ]}
                   >
-                    <View style={styles.qariTextCol}>
-                      <View style={styles.qariNameRow}>
-                        <Text
-                          style={[
-                            styles.qariEn,
-                            { color: selected ? t.accentText : t.mushafInk },
-                          ]}
-                        >
-                          {reciter.shortName}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.qariAr,
-                            { color: selected ? t.accentText : t.textMuted },
-                          ]}
-                        >
-                          · {reciter.nameAr}
-                        </Text>
-                      </View>
-                      <Text style={[styles.qariStyle, { color: t.textMuted }]}>
-                        {reciter.style}
-                      </Text>
-                    </View>
+                    <Text
+                      style={[
+                        styles.qariEn,
+                        { color: selected ? tok.accentText : tok.mushafInk, textAlign },
+                      ]}
+                    >
+                      {displayName}
+                    </Text>
                     {selected ? (
-                      <Check size={17} strokeWidth={2.2} color={t.brandPrimary} />
+                      <Check size={17} strokeWidth={2.2} color={tok.brandPrimary} />
                     ) : null}
                   </Pressable>
                 );
@@ -376,7 +381,9 @@ export function AlternateSetupPanel({
         </View>
 
         <View style={styles.controlBlock}>
-          <Text style={[styles.blockLabel, { color: t.textMuted }]}>Qari Playback Speed</Text>
+          <Text style={[styles.blockLabel, { color: tok.textMuted, textAlign }]}>
+            {t('alternateSetup.qariSpeed')}
+          </Text>
           <SegmentedControl
             options={SPEED_SEGMENTS}
             selectedId={String(playbackSpeed)}
@@ -385,35 +392,27 @@ export function AlternateSetupPanel({
           />
         </View>
 
-        <View style={[styles.toggleRow, { borderTopColor: t.hairline }]}>
-          <View style={styles.toggleTextCol}>
-            <Text style={[styles.toggleTitle, { color: t.mushafInk }]}>
-              Hide My Turn Text
-            </Text>
-            <Text style={[styles.toggleSub, { color: t.textMuted }]}>
-              Keep your ayahs masked until Tilawa locks each word; Qari ayahs stay readable.
-            </Text>
-          </View>
+        <View style={[styles.toggleRow, { borderTopColor: tok.hairline }]}>
+          <Text style={[styles.toggleTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('alternateSetup.hideMyTurnText')}
+          </Text>
           <RatilSwitch
             value={blindMode}
             onValueChange={() => onToggleBlindMode()}
             theme={theme}
-            accessibilityLabel="Hide my turn text in Alternate mode"
+            accessibilityLabel={t('alternateSetup.hideMyTurnText')}
           />
         </View>
 
-        <View style={[styles.toggleRow, { borderTopColor: t.hairline }]}>
-          <View style={styles.toggleTextCol}>
-            <Text style={[styles.toggleTitle, { color: t.mushafInk }]}>Loop Passage</Text>
-            <Text style={[styles.toggleSub, { color: t.textMuted }]}>
-              Repeat alternating turns continuously after reaching the end of the passage.
-            </Text>
-          </View>
+        <View style={[styles.toggleRow, { borderTopColor: tok.hairline }]}>
+          <Text style={[styles.toggleTitle, { color: tok.mushafInk, textAlign }]}>
+            {t('alternateSetup.loopPassage')}
+          </Text>
           <RatilSwitch
             value={loopPassage}
             onValueChange={() => onToggleLoopPassage()}
             theme={theme}
-            accessibilityLabel="Loop Alternate passage continuously"
+            accessibilityLabel={t('alternateSetup.loopPassage')}
           />
         </View>
       </View>
@@ -513,17 +512,10 @@ const styles = StyleSheet.create({
     borderRadius: RADII.control,
     borderWidth: 1,
   },
-  selectTextCol: {
-    flex: 1,
-    gap: 2,
-  },
   selectPrimary: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 14,
-  },
-  selectSub: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
   },
   fallbackNote: {
     fontFamily: FONT_FAMILIES.uiRegular,
@@ -544,27 +536,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 10,
   },
-  qariTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  qariNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 5,
-  },
   qariEn: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 13.5,
-  },
-  qariAr: {
-    fontFamily: FONT_FAMILIES.arabicUiRegular,
-    fontSize: 12.5,
-  },
-  qariStyle: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -574,17 +549,9 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  toggleTextCol: {
-    flex: 1,
-    gap: 2,
-  },
   toggleTitle: {
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 13.5,
-  },
-  toggleSub: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
-    lineHeight: 16,
   },
 });

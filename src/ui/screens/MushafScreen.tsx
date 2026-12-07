@@ -13,11 +13,14 @@ import {
 } from '@/data/mushafRepository';
 import { preloadMushafFontsAround } from '@/data/QcfFontManager';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
+import { getRatilDatabase } from '@/data/db';
+import type { UserProfileRecord } from '@/hifdh/dailyPlan';
 import {
   computePageStartFrontier,
   createInitialAutoRevealState,
   resolvePassageStartWordIndex,
 } from '@/hifdh/autoRevealController';
+import { useI18n } from '@/i18n/useI18n';
 import {
   resolveReciteTarget,
   type AyahRangeSelection,
@@ -62,6 +65,7 @@ import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
 import { SearchSheet } from '@/ui/components/SearchSheet';
 import { TopBar } from '@/ui/components/TopBar';
 import type { WordErrorTone } from '@/ui/components/WordToken';
+import { OnboardingScreen } from '@/ui/screens/OnboardingScreen';
 import { TestActiveOverlay, TestQuizTopBar, TestScreen } from '@/ui/screens/TestScreen';
 
 const EMPTY_WORD_ERRORS: Record<string, WordErrorTone> = {};
@@ -75,7 +79,12 @@ export interface MushafScreenProps {
 
 export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   const insets = useSafeAreaInsets();
+  const { dirStyle, textAlign, t, formatSurahName } = useI18n();
   const [initialUx] = useState(() => loadUxStateSync());
+  const [onboardingState, setOnboardingState] = useState<'closed' | 'first-launch' | 'edit'>(() =>
+    initialUx.hasCompletedOnboarding ? 'closed' : 'first-launch'
+  );
+  const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
   const [initialBlindSetup] = useState(() => {
     if (initialUx.activeMode === 'reveal') {
       return { revealActive: true, blindFloor: null };
@@ -245,7 +254,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     activeMode === 'test' &&
     (testSession.viewPhase === 'countdown' || testSession.viewPhase === 'active');
   freezeCanvasRef.current =
-    panel !== null || modePickerOpen || testSession.setupModalOpen;
+    panel !== null || modePickerOpen || testSession.setupModalOpen || onboardingState !== 'closed';
   const {
     stopAndClearReveal, enterRevealMode, pauseRevealTimer, onPageCommitted,
     getEffectiveRevealedCount, getWarmRevealMap, isAnyWordHiddenInMask, toggleAyahMask,
@@ -330,9 +339,8 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   }, [activeMode, handleSelectMode, requestPage, stopAlternateSync, stopListening]);
 
   const handlePlaceholderAction = useCallback((mode: AppMode) => {
-    const meta = APP_MODE_META[mode];
-    showNotice(`${meta.labelEn} (${meta.labelAr}) opens in ${meta.comingPhaseLabel ?? 'upcoming phase'} · Hold FAB to switch`);
-  }, [showNotice]);
+    showNotice(t(`modes.${mode}` as const));
+  }, [showNotice, t]);
 
   const dismissModeHint = useCallback(() => {
     if (!showModeHint) return;
@@ -533,6 +541,15 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     return isAnyWordHiddenInMask(getCheckerHighlightWords(recitation.activeToastMistake));
   }, [isAnyWordHiddenInMask, recitation.activeToastMistake, reveal.masked]);
 
+  const openOnboardingEditor = useCallback(() => {
+    setPanel(null);
+    setOnboardingState('edit');
+    void getRatilDatabase()
+      .then((db) => db.getUserProfile())
+      .then((profile) => setUserProfile(profile))
+      .catch(() => {});
+  }, []);
+
   const settingsProps = useMemo(
     () =>
       recitation.buildSettingsProps({
@@ -541,13 +558,13 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         burgundyAyahMarks,
         onToggleBurgundyAyahMarks: toggleBurgundyAyahMarks,
         onSelectTheme: selectPalette,
+        onOpenOnboarding: openOnboardingEditor,
         onOpenPhase1Diagnostics: __DEV__ ? onOpenPhase1Diagnostics : undefined,
       }),
-    [burgundyAyahMarks, onOpenPhase1Diagnostics, recitation, selectPalette, theme, themeId, toggleBurgundyAyahMarks]
+    [burgundyAyahMarks, onOpenPhase1Diagnostics, openOnboardingEditor, recitation, selectPalette, theme, themeId, toggleBurgundyAyahMarks]
   );
 
   const pageMeta = getPageMeta(activePage);
-  const activeSurah = getSurahMeta(pageMeta.surahs[0] ?? 1);
   const noticeTop = insets.top + 62;
   const pageBookmarksCount = Object.keys(overlays.bookmarksByPage[activePage] ?? EMPTY_BOOKMARKS).length;
 
@@ -566,7 +583,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
       ? { text: recitation.reviewNotice, accent: true, onPress: recitation.clearReviewNotice, icon: false }
       : pageError !== null
         ? {
-            text: `Retry page ${pageError}`,
+            text: t('common.retryPage', { page: pageError }),
             accent: false,
             icon: true,
             onPress: () => {
@@ -576,7 +593,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           }
         : recitation.isPreparingModel
           ? {
-              text: 'Preparing speech engine…',
+              text: t('modeBar.preparingSpeech'),
               accent: false,
               icon: false,
             }
@@ -597,7 +614,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           activeMode={activeMode}
           activePage={activePage}
           destination={destination}
-          surahName={activeSurah?.nameSimple ?? 'Mushaf'}
+          surahName={formatSurahName(pageMeta.surahs[0] ?? 1)}
           juz={pageMeta.juz}
           hizb={pageMeta.hizb}
           hasBookmarks={pageBookmarksCount > 0}
@@ -618,9 +635,13 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           { marginBottom: collapsedBarHeight },
         ]}
         onLayout={({ nativeEvent: { layout: { width, height } } }) => {
-          if (freezeCanvasRef.current) return;
           if (width > 0 && height > 0) {
-            setCanvasSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+            setCanvasSize((prev) => {
+              if (freezeCanvasRef.current && prev.width > 0 && prev.height > 0) {
+                return prev;
+              }
+              return prev.width === width && prev.height === height ? prev : { width, height };
+            });
           }
         }}
       >
@@ -716,6 +737,7 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           disabled={!activeNotice.onPress}
           style={[
             styles.notice,
+            dirStyle,
             {
               top: noticeTop,
               backgroundColor: theme.surface,
@@ -724,7 +746,12 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
           ]}
         >
           {activeNotice.icon && <RotateCw size={16} strokeWidth={1.75} color={theme.accent} />}
-          <Text style={[styles.noticeText, { color: activeNotice.accent ? theme.accentText : theme.textPrimary }]}>
+          <Text
+            style={[
+              styles.noticeText,
+              { color: activeNotice.accent ? theme.accentText : theme.textPrimary, textAlign },
+            ]}
+          >
             {activeNotice.text}
           </Text>
         </Pressable>
@@ -884,6 +911,23 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         visible={recitation.modalMutashabihatSlip !== null} theme={theme}
         slip={recitation.modalMutashabihatSlip} onClose={() => recitation.setModalMutashabihatSlip(null)}
         onJumpToPage={requestPage}
+      />
+
+      <OnboardingScreen
+        visible={onboardingState !== 'closed'}
+        theme={theme}
+        isEditing={onboardingState === 'edit'}
+        initialProfile={userProfile}
+        onComplete={(profile) => {
+          setUserProfile(profile);
+          setOnboardingState('closed');
+          recitation.bumpHeatmapRevision();
+        }}
+        onSkip={(profile) => {
+          if (profile) setUserProfile(profile);
+          setOnboardingState('closed');
+          recitation.bumpHeatmapRevision();
+        }}
       />
     </View>
   );

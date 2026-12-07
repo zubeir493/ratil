@@ -2,9 +2,10 @@
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ArrowLeft, ArrowRight, Check, Search } from 'lucide-react-native';
 import {
-  TOTAL_MUSHAF_PAGES, getJuzStarts, getPageMeta, getSurahList, getSurahMeta,
+  TOTAL_MUSHAF_PAGES, getJuzStarts, getPageMeta, getSurahList,
 } from '@/data/mushafRepository';
 import { SegmentedControl } from '@/components/ui';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { ReaderSheet } from './ReaderSheet';
 
@@ -17,15 +18,24 @@ interface JumpSheetProps {
 }
 
 const TABS = ['Surah', 'Juz', 'Page'] as const;
-const TAB_OPTIONS = TABS.map((id) => ({ id, label: id }));
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
 
 export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }: JumpSheetProps) {
+  const { language, dirStyle, textAlign, writingDirection, t, formatSurahName } = useI18n();
   const [tab, setTab] = useState<(typeof TABS)[number]>('Surah');
   const [query, setQuery] = useState('');
   const [pageInput, setPageInput] = useState(String(currentPage));
   const current = getPageMeta(currentPage);
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+
+  const tabOptions = useMemo(
+    () => [
+      { id: 'Surah' as const, label: t('jumpSheet.surah') },
+      { id: 'Juz' as const, label: t('jumpSheet.juz') },
+      { id: 'Page' as const, label: t('jumpSheet.page') },
+    ],
+    [t]
+  );
 
   useEffect(() => {
     if (visible) {
@@ -52,9 +62,9 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
   const validPage = Number.isInteger(target) && target >= 1 && target <= TOTAL_MUSHAF_PAGES;
 
   return (
-    <ReaderSheet visible={visible} title="Contents" theme={theme} onClose={onClose} large>
+    <ReaderSheet visible={visible} title={t('jumpSheet.title')} theme={theme} onClose={onClose} large>
       <SegmentedControl
-        options={TAB_OPTIONS}
+        options={tabOptions}
         selectedId={tab}
         theme={theme}
         onSelect={setTab}
@@ -62,16 +72,16 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
 
       {tab === 'Surah' && (
         <>
-          <View style={[styles.search, { backgroundColor: theme.background, borderColor: theme.border }]}>
+          <View style={[styles.search, dirStyle, { backgroundColor: theme.background, borderColor: theme.border }]}>
             <Search size={18} strokeWidth={1.75} color={theme.textMuted} />
             <TextInput
-              accessibilityLabel="Search surahs"
+              accessibilityLabel={t('jumpSheet.searchSurahs')}
               value={query}
               onChangeText={setQuery}
-              placeholder="Search surahs"
+              placeholder={t('jumpSheet.searchSurahs')}
               placeholderTextColor={theme.textMuted}
               autoCorrect={false}
-              style={[styles.input, { color: theme.textPrimary }]}
+              style={[styles.input, { color: theme.textPrimary, textAlign, writingDirection }]}
             />
           </View>
           <FlatList
@@ -79,7 +89,11 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
             data={surahs}
             keyExtractor={(surah) => String(surah.id)}
             keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={<Text style={[styles.detail, { color: theme.textMuted }]}>No matching surah</Text>}
+            ListEmptyComponent={
+              <Text style={[styles.detail, { color: theme.textMuted, textAlign }]}>
+                {t('jumpSheet.noMatchingSurah')}
+              </Text>
+            }
             renderItem={({ item }) => {
               const selected = current.surahs.includes(item.id);
               return (
@@ -88,18 +102,24 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
                   accessibilityState={{ selected }}
                   onPress={() => jump(item.startPage)}
                   style={({ pressed }) => [
-                    styles.item, { borderBottomColor: theme.border },
+                    styles.item, dirStyle, { borderBottomColor: theme.border },
                     pressed && { backgroundColor: theme.accentSoft },
                   ]}
                 >
-                  <View style={[styles.index, { backgroundColor: selected ? t.roseVeil : theme.surfaceElevated }]}>
-                    <Text style={[styles.indexText, { color: t.accentText }]}>{item.id}</Text>
+                  <View style={[styles.index, { backgroundColor: selected ? tok.roseVeil : theme.surfaceElevated }]}>
+                    <Text style={[styles.indexText, { color: tok.accentText }]}>{item.id}</Text>
                   </View>
                   <View style={styles.fill}>
-                    <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>{item.nameSimple}</Text>
-                    <Text style={[styles.detail, { color: theme.textMuted }]}>Page {item.startPage} · {item.versesCount} ayahs</Text>
+                    <Text style={[styles.itemTitle, { color: theme.textPrimary, textAlign }]}>
+                      {formatSurahName(item.id)}
+                    </Text>
+                    <Text style={[styles.detail, { color: theme.textMuted, textAlign }]}>
+                      {t('jumpSheet.surahMeta', { page: item.startPage, count: item.versesCount })}
+                    </Text>
                   </View>
-                  <Text style={[styles.arabic, { color: theme.textPrimary }]}>{item.nameArabic}</Text>
+                  {language === 'en' ? (
+                    <Text style={[styles.arabic, { color: theme.textPrimary }]}>{item.nameArabic}</Text>
+                  ) : null}
                   {selected && <Check size={16} strokeWidth={1.75} color={theme.accent} />}
                 </Pressable>
               );
@@ -119,29 +139,37 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
               accessibilityState={{ selected: item.juz === current.juz }}
               onPress={() => jump(item.page)}
               style={({ pressed }) => [
-                styles.item, { borderBottomColor: theme.border },
+                styles.item, dirStyle, { borderBottomColor: theme.border },
                 pressed && { backgroundColor: theme.accentSoft },
               ]}
             >
-              <View style={[styles.index, { backgroundColor: t.roseVeil }]}>
-                <Text style={[styles.indexText, { color: t.accentText }]}>{item.juz}</Text>
+              <View style={[styles.index, { backgroundColor: tok.roseVeil }]}>
+                <Text style={[styles.indexText, { color: tok.accentText }]}>{item.juz}</Text>
               </View>
               <View style={styles.fill}>
-                <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>Juz {item.juz}</Text>
-                <Text style={[styles.detail, { color: theme.textMuted }]}>{getSurahMeta(item.surah)?.nameSimple} · Ayah {item.ayah}</Text>
+                <Text style={[styles.itemTitle, { color: theme.textPrimary, textAlign }]}>
+                  {t('common.juzNum', { juz: item.juz })}
+                </Text>
+                <Text style={[styles.detail, { color: theme.textMuted, textAlign }]}>
+                  {t('jumpSheet.juzMeta', { surah: formatSurahName(item.surah), ayah: item.ayah })}
+                </Text>
               </View>
-              <Text style={[styles.detail, { color: theme.textMuted }]}>Page {item.page}</Text>
+              <Text style={[styles.detail, { color: theme.textMuted }]}>
+                {t('common.pageNum', { page: item.page })}
+              </Text>
             </Pressable>
           )}
         />
       )}
 
       {tab === 'Page' && (
-        <View style={styles.pageForm}>
-          <Text style={[styles.itemTitle, { color: theme.textPrimary }]}>Page number</Text>
+        <View style={[styles.pageForm, dirStyle]}>
+          <Text style={[styles.itemTitle, { color: theme.textPrimary, textAlign }]}>
+            {t('jumpSheet.pageNumber')}
+          </Text>
           <View style={styles.pageControls}>
             <TextInput
-              accessibilityLabel={`Page number, 1 to ${TOTAL_MUSHAF_PAGES}`}
+              accessibilityLabel={t('jumpSheet.pageRangeHint', { total: TOTAL_MUSHAF_PAGES })}
               value={pageInput}
               onChangeText={(text) => setPageInput(text
                 .replace(/[٠-٩۰-۹]/g, (digit) => String(ARABIC_DIGITS.indexOf(digit) % 10))
@@ -161,10 +189,14 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
               onPress={() => jump(target)}
               style={[styles.go, { backgroundColor: validPage ? theme.accent : theme.surfaceElevated }]}
             >
-              <Text style={[styles.tabText, { color: validPage ? theme.onAccent : theme.textMuted }]}>Go to page</Text>
+              <Text style={[styles.tabText, { color: validPage ? theme.onAccent : theme.textMuted }]}>
+                {t('jumpSheet.goToPage')}
+              </Text>
             </Pressable>
           </View>
-          <Text style={[styles.detail, { color: theme.textMuted }]}>Pages 1–{TOTAL_MUSHAF_PAGES}</Text>
+          <Text style={[styles.detail, { color: theme.textMuted, textAlign }]}>
+            {t('jumpSheet.pageRangeHint', { total: TOTAL_MUSHAF_PAGES })}
+          </Text>
           <View style={[styles.pageStep, { borderTopColor: theme.border }]}>
             <Pressable
               accessibilityRole="button"
@@ -172,18 +204,20 @@ export function JumpSheet({ visible, theme, currentPage, onClose, onJumpToPage }
               onPress={() => jump(currentPage + 1)}
               style={[styles.step, currentPage === TOTAL_MUSHAF_PAGES && styles.disabled]}
             >
-              <ArrowLeft size={17} strokeWidth={1.75} color={t.accentText} />
-              <Text style={[styles.tabText, { color: t.accentText }]}>Next</Text>
+              <ArrowLeft size={17} strokeWidth={1.75} color={tok.accentText} />
+              <Text style={[styles.tabText, { color: tok.accentText }]}>{t('jumpSheet.next')}</Text>
             </Pressable>
-            <Text style={[styles.detail, { color: theme.textMuted }]}>Page {currentPage}</Text>
+            <Text style={[styles.detail, { color: theme.textMuted }]}>
+              {t('common.pageNum', { page: currentPage })}
+            </Text>
             <Pressable
               accessibilityRole="button"
               disabled={currentPage === 1}
               onPress={() => jump(currentPage - 1)}
               style={[styles.step, currentPage === 1 && styles.disabled]}
             >
-              <Text style={[styles.tabText, { color: t.accentText }]}>Previous</Text>
-              <ArrowRight size={17} strokeWidth={1.75} color={t.accentText} />
+              <Text style={[styles.tabText, { color: tok.accentText }]}>{t('jumpSheet.previous')}</Text>
+              <ArrowRight size={17} strokeWidth={1.75} color={tok.accentText} />
             </Pressable>
           </View>
         </View>

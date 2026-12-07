@@ -10,7 +10,8 @@ import {
   Timer,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { APP_MODE_META, APP_MODE_ORDER, type AppMode } from '@/state/appMode';
+import { useI18n, type TranslationKey } from '@/i18n/useI18n';
+import { APP_MODE_ORDER, type AppMode } from '@/state/appMode';
 import { FONT_FAMILIES, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 
 export interface ModePickerPopoverProps {
@@ -29,6 +30,14 @@ const MODE_ICONS: Record<AppMode, typeof Mic> = {
   alternate: ArrowLeftRight,
 };
 
+const MODE_LABEL_KEYS: Record<AppMode, TranslationKey> = {
+  listen: 'modes.listen',
+  recite: 'modes.recite',
+  test: 'modes.test',
+  reveal: 'modes.reveal',
+  alternate: 'modes.alternate',
+};
+
 export function ModePickerPopover({
   visible,
   activeMode,
@@ -37,9 +46,10 @@ export function ModePickerPopover({
   onSelectMode,
 }: ModePickerPopoverProps) {
   const insets = useSafeAreaInsets();
+  const { isRTL, dirStyle, textAlign, t } = useI18n();
   if (!visible) return null;
 
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
   const bottomOffset = Math.max(insets.bottom, 10) + 76;
 
   return (
@@ -52,29 +62,34 @@ export function ModePickerPopover({
       onRequestClose={onClose}
       supportedOrientations={['portrait', 'landscape']}
     >
-      <View style={[styles.layer, { backgroundColor: t.scrimLight }]}>
+      <View style={[styles.layer, { backgroundColor: tok.scrimLight }]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
-          accessibilityLabel="Close mode picker"
+          accessibilityLabel={t('common.close')}
         />
 
         <View
           accessibilityViewIsModal
           style={[
             styles.card,
+            dirStyle,
             {
-              right: Math.max(14, insets.right + 14),
+              ...(isRTL
+                ? { left: Math.max(14, insets.left + 14) }
+                : { right: Math.max(14, insets.right + 14) }),
               bottom: bottomOffset,
               backgroundColor: theme.surface,
               borderColor: theme.border,
             },
           ]}
         >
-          <Text style={[styles.heading, { color: theme.textMuted }]}>MODES</Text>
+          <Text style={[styles.heading, { color: theme.textMuted, textAlign }]}>
+            {t('modes.title').toUpperCase()}
+          </Text>
 
           {APP_MODE_ORDER.map((modeId) => {
-            const meta = APP_MODE_META[modeId];
+            const label = t(MODE_LABEL_KEYS[modeId]);
             const Icon = MODE_ICONS[modeId];
             const selected = activeMode === modeId;
 
@@ -83,7 +98,7 @@ export function ModePickerPopover({
                 key={modeId}
                 accessibilityRole="menuitem"
                 accessibilityState={{ selected }}
-                accessibilityLabel={`${meta.labelEn} ${meta.labelAr}. ${meta.subtitle}`}
+                accessibilityLabel={label}
                 onPress={() => {
                   void Haptics.selectionAsync().catch(() => {});
                   onSelectMode(modeId);
@@ -113,41 +128,15 @@ export function ModePickerPopover({
                   />
                 </View>
 
-                <View style={styles.textCol}>
-                  <View style={styles.titleRow}>
-                    <Text
-                      style={[
-                        styles.titleEn,
-                        { color: selected ? t.accentText : theme.textPrimary },
-                      ]}
-                    >
-                      {meta.labelEn}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.titleAr,
-                        { color: selected ? t.accentText : theme.textMuted },
-                      ]}
-                    >
-                      · {meta.labelAr}
-                    </Text>
-                    {!meta.available && meta.comingPhaseLabel ? (
-                      <View
-                        style={[
-                          styles.phaseBadge,
-                          { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-                        ]}
-                      >
-                        <Text style={[styles.phaseText, { color: theme.textMuted }]}>
-                          {meta.comingPhaseLabel}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  <Text numberOfLines={1} style={[styles.subtitle, { color: theme.textMuted }]}>
-                    {meta.subtitle}
-                  </Text>
-                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.title,
+                    { color: selected ? tok.accentText : theme.textPrimary, textAlign },
+                  ]}
+                >
+                  {label}
+                </Text>
 
                 {selected ? (
                   <Check size={16} strokeWidth={2.1} color={theme.accent} />
@@ -167,8 +156,8 @@ const styles = StyleSheet.create({
   },
   card: {
     position: 'absolute',
-    width: 318,
-    maxWidth: '90%',
+    width: 248,
+    maxWidth: '84%',
     borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 10,
@@ -190,7 +179,7 @@ const styles = StyleSheet.create({
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
     paddingHorizontal: 10,
     paddingVertical: 9,
     borderRadius: 14,
@@ -203,37 +192,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  textCol: {
+  title: {
     flex: 1,
-    gap: 1,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    flexWrap: 'wrap',
-  },
-  titleEn: {
     fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 14.5,
-  },
-  titleAr: {
-    fontFamily: FONT_FAMILIES.arabicUiSemiBold,
-    fontSize: 13.5,
-  },
-  phaseBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginLeft: 2,
-  },
-  phaseText: {
-    fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 9.5,
-  },
-  subtitle: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 11.5,
+    fontSize: 15,
   },
 });

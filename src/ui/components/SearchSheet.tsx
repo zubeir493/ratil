@@ -11,6 +11,7 @@ import {
 import { Mic, Search, Square, X } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
 import { getQpcTokensForAyah } from '@/data/mushafRepository';
+import { useI18n } from '@/i18n/useI18n';
 import {
   resolveVoiceSearchResults,
   searchQuranAyahs,
@@ -117,11 +118,12 @@ export function SearchSheet({
   };
 
   const voiceBusy = startingVoice || isPreparingModel;
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { dirStyle, textAlign, writingDirection, t, formatSurahName } = useI18n();
 
   return (
-    <ReaderSheet visible={visible} title="Search Qur'an" theme={theme} onClose={handleClose} large>
-      <View style={styles.searchBarRow}>
+    <ReaderSheet visible={visible} title={t('searchSheet.title')} theme={theme} onClose={handleClose} large>
+      <View style={[styles.searchBarRow, dirStyle]}>
         <View
           style={[
             styles.inputWrap,
@@ -130,7 +132,7 @@ export function SearchSheet({
         >
           <Search size={18} strokeWidth={1.75} color={theme.textMuted} />
           <TextInput
-            accessibilityLabel="Search Arabic ayahs, surah, or ayah reference"
+            accessibilityLabel={t('searchSheet.placeholder')}
             value={query}
             onChangeText={(text) => {
               setQuery(text);
@@ -141,7 +143,7 @@ export function SearchSheet({
                 void onStopVoiceSearch();
               }
             }}
-            placeholder="Arabic phrase, surah, or 2:255"
+            placeholder={t('searchSheet.placeholder')}
             placeholderTextColor={theme.textMuted}
             autoCorrect={false}
             returnKeyType="search"
@@ -151,12 +153,12 @@ export function SearchSheet({
                 onRecordSearch?.(trimmed);
               }
             }}
-            style={[styles.input, { color: theme.textPrimary }]}
+            style={[styles.input, { color: theme.textPrimary, textAlign, writingDirection }]}
           />
           {query.length > 0 && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Clear search query"
+              accessibilityLabel={t('common.clear')}
               onPress={() => setQuery('')}
               hitSlop={8}
             >
@@ -167,7 +169,9 @@ export function SearchSheet({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={isVoiceSearching ? 'Stop voice search' : 'Search by reciting'}
+          accessibilityLabel={
+            isVoiceSearching ? t('searchSheet.micStopA11y') : t('searchSheet.micStartA11y')
+          }
           accessibilityState={{ busy: voiceBusy, selected: isVoiceSearching }}
           disabled={voiceBusy}
           onPress={() => void handleToggleVoice()}
@@ -203,21 +207,18 @@ export function SearchSheet({
           <Text
             style={[
               styles.voiceBannerText,
-              { color: voiceError ? theme.errorConfirmed : t.accentText },
+              { color: voiceError ? theme.errorConfirmed : tok.accentText, textAlign },
             ]}
           >
-            {voiceError ?? 'Listening · Recite any ayah to find it offline'}
+            {voiceError ?? t('searchSheet.listeningBanner')}
           </Text>
         </View>
       )}
 
       {!query.trim() && activeResults.length === 0 && !isVoiceSearching ? (
-        <View style={styles.emptyState}>
-          <Text style={[styles.hintTitle, { color: theme.textPrimary }]}>
-            Instant Offline Search
-          </Text>
-          <Text style={[styles.hintBody, { color: theme.textMuted }]}>
-            Search across all 6,236 ayahs in Arabic, enter a surah name or reference (like 2:255), or tap the mic to find any verse by reciting it.
+        <View style={[styles.emptyState, dirStyle]}>
+          <Text style={[styles.hintBody, { color: theme.textMuted, textAlign }]}>
+            {t('searchSheet.hintBody')}
           </Text>
           <View style={styles.quickRow}>
             {QUICK_REFS.map((ref) => (
@@ -226,16 +227,18 @@ export function SearchSheet({
                 onPress={() => setQuery(ref)}
                 style={[
                   styles.quickChip,
-                  { backgroundColor: t.roseVeil, borderColor: t.roseVeilBorder },
+                  { backgroundColor: tok.roseVeil, borderColor: tok.roseVeilBorder },
                 ]}
               >
-                <Text style={[styles.quickChipText, { color: t.accentText }]}>{ref}</Text>
+                <Text style={[styles.quickChipText, { color: tok.accentText }]}>{ref}</Text>
               </Pressable>
             ))}
           </View>
           {recentSearches.length > 0 && (
             <View style={styles.recentSection}>
-              <Text style={[styles.recentLabel, { color: theme.textMuted }]}>Recent</Text>
+              <Text style={[styles.recentLabel, { color: theme.textMuted, textAlign }]}>
+                {t('searchSheet.recent')}
+              </Text>
               <View style={styles.quickRow}>
                 {recentSearches.map((recent) => (
                   <Pressable
@@ -262,38 +265,39 @@ export function SearchSheet({
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+            <Text style={[styles.emptyText, { color: theme.textMuted, textAlign }]}>
               {isVoiceSearching
-                ? 'Waiting to match your recitation…'
-                : 'No matching ayahs found'}
+                ? t('searchSheet.waitingVoice')
+                : t('searchSheet.noResults')}
             </Text>
           }
           renderItem={({ item }) => (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${item.surahNameSimple} ${item.surah}:${item.ayah}, Page ${item.page}`}
+              accessibilityLabel={`${formatSurahName(item.surah)} ${item.surah}:${item.ayah}, ${t('common.pageNum', { page: item.page })}`}
               onPress={() => handleSelectResult(item)}
               style={({ pressed }) => [
                 styles.resultCard,
+                dirStyle,
                 { borderBottomColor: theme.border },
                 pressed && { backgroundColor: theme.accentSoft },
               ]}
             >
               <View style={styles.resultTop}>
-                <Text style={[styles.resultMeta, { color: t.accentText }]}>
-                  {item.surahNameSimple} · {item.surah}:{item.ayah}
+                <Text style={[styles.resultMeta, { color: tok.accentText, textAlign }]}>
+                  {formatSurahName(item.surah)} · {item.surah}:{item.ayah}
                 </Text>
                 <View style={styles.resultBadges}>
                   {item.matchedBy === 'voice' && item.confidence !== undefined && (
                     <View style={[styles.badge, { backgroundColor: theme.accentSoft }]}>
-                      <Text style={[styles.badgeText, { color: t.accentText }]}>
+                      <Text style={[styles.badgeText, { color: tok.accentText }]}>
                         {Math.round(item.confidence * 100)}%
                       </Text>
                     </View>
                   )}
                   <View style={[styles.badge, { backgroundColor: theme.surfaceElevated }]}>
                     <Text style={[styles.badgeText, { color: theme.textMuted }]}>
-                      Page {item.page}
+                      {t('common.pageNum', { page: item.page })}
                     </Text>
                   </View>
                 </View>

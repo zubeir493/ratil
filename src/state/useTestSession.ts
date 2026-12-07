@@ -39,6 +39,7 @@ import {
   type WeakSpotDatabaseSnapshot,
 } from '@/hifdh/testEngine';
 import type { useQariPlayer } from '@/state/useQariPlayer';
+import { tCurrent, useI18n } from '@/i18n/useI18n';
 import type { useRecitationSession } from '@/state/useRecitationSession';
 import { loadUxStateSync, patchUxState } from '@/state/uxPersistence';
 import type { AlwaysVisibleUpToRef } from '@/ui/components/MushafPage';
@@ -75,6 +76,7 @@ export function useTestSession({
   qari,
   recitation,
 }: UseTestSessionOptions) {
+  const { language, t, formatSurahName } = useI18n();
   const qariResolution = useMemo(
     () => resolveAlternateQariId(qari.qariId),
     [qari.qariId]
@@ -396,7 +398,12 @@ export function useTestSession({
       }
 
       setIsPlayingAudioPrompt(true);
-      setStatusMessage(`Listening to ${effectiveQariProfile.shortName}…`);
+      setStatusMessage(
+        tCurrent('test.listeningQari', {
+          reciter:
+            language === 'ar' ? effectiveQariProfile.nameAr : effectiveQariProfile.shortName,
+        })
+      );
 
       await qari.startOneShotQueue({
         queue: [
@@ -426,7 +433,7 @@ export function useTestSession({
                 void startRecitingRef.current(true);
               }, AUDIO_TO_MIC_DECAY_MS);
             } else {
-              setStatusMessage('Recite from memory');
+              setStatusMessage(tCurrent('test.reciteFromMemory'));
             }
           })();
         },
@@ -443,7 +450,9 @@ export function useTestSession({
       clearAutoAdvanceTimer,
       clearSettleTimer,
       effectiveQariProfile.id,
+      effectiveQariProfile.nameAr,
       effectiveQariProfile.shortName,
+      language,
       qari,
       recitation,
       requestPage,
@@ -479,7 +488,7 @@ export function useTestSession({
       await qari.prepareForExternalRecording();
       if (isStale()) return;
 
-      setStatusMessage('Recite from memory…');
+      setStatusMessage(tCurrent('test.reciteFromMemoryWait'));
 
       const started = await recitation.startScopedTurnRecitation({
         passage: prompt.continuationRange,
@@ -620,7 +629,7 @@ export function useTestSession({
 
       if (isStale()) return;
       if (!started) {
-        setStatusMessage('Prepare a Tilawa model in Settings to recite.');
+        setStatusMessage(tCurrent('test.modelNotReady'));
       }
     },
     [
@@ -709,7 +718,7 @@ export function useTestSession({
       const latestWeak = { ...weakSnapshot, fallbackPage: activePageRef.current };
       const built = buildTestPromptDeck(runConfig, latestWeak);
       if (built.prompts.length === 0) {
-        setStatusMessage('No eligible prompts found in this range.');
+        setStatusMessage(tCurrent('test.noEligiblePrompts'));
         return;
       }
 
@@ -819,7 +828,7 @@ export function useTestSession({
 
     const nextTok = getNextHintToken(prompt, attempt);
     if (!nextTok) {
-      setStatusMessage('All words revealed.');
+      setStatusMessage(tCurrent('test.allWordsRevealed'));
       return;
     }
     revealSingleToken(nextTok);
@@ -1162,12 +1171,32 @@ export function useTestSession({
     return pageData.primaryPassage?.surah ?? pageData.surahs[0] ?? 1;
   }, [activePage]);
 
+  const localizedScopeLabel = useMemo(() => {
+    switch (config.scope) {
+      case 'surah':
+        return formatSurahName(config.surahId);
+      case 'juz':
+        return t('common.juzNum', { juz: config.juzNumber });
+      case 'page-range': {
+        const low = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, Math.min(config.fromPage, config.toPage)));
+        const high = Math.max(low, Math.min(TOTAL_MUSHAF_PAGES, Math.max(config.fromPage, config.toPage)));
+        return low === high
+          ? t('common.pageNum', { page: low })
+          : t('common.pagesRange', { from: low, to: high });
+      }
+      case 'weak-spots':
+        return t('test.scopeWeakSpots');
+    }
+  }, [config.fromPage, config.juzNumber, config.scope, config.surahId, config.toPage, formatSurahName, t]);
+
   return {
     config,
     scopeLabel:
       viewPhase === 'setup'
-        ? formatTestScopeLabel(config)
-        : (activeRunScopeLabel ?? formatTestScopeLabel(config)),
+        ? localizedScopeLabel
+        : config.scope === 'weak-spots'
+          ? localizedScopeLabel
+          : (activeRunScopeLabel && language === 'en' ? activeRunScopeLabel : localizedScopeLabel),
     viewPhase,
     setupModalOpen,
     setSetupModalOpen,

@@ -3,6 +3,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Bookmark, Search } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { TOTAL_MUSHAF_PAGES } from '@/data/mushafRepository';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 
 const RATIL_ARABIC_LOGO = require('../../../assets/images/ratil-arabic-logo.png');
@@ -50,26 +51,37 @@ export function MushafReaderTopBar({
   onOpenContents,
   onOpenSearch,
 }: MushafReaderTopBarProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { dirStyle, textAlign, t } = useI18n();
   const openingPage = destination !== null && Math.abs(destination - activePage) > 1;
 
   return (
     <View
       style={[
         styles.header,
+        dirStyle,
         {
           paddingTop: topInset,
-          backgroundColor: t.mushafPaper,
+          backgroundColor: tok.mushafPaper,
         },
       ]}
     >
       <View style={styles.row}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${surahName}, page ${activePage}, Juz ${juz}, Hizb ${hizb}. Open contents`}
+          accessibilityLabel={t('topBar.a11ySummary', {
+            surah: surahName,
+            page: activePage,
+            juz,
+            hizb,
+          })}
           accessibilityActions={[
-            ...(activePage < TOTAL_MUSHAF_PAGES ? [{ name: 'next', label: 'Next page' }] : []),
-            ...(activePage > 1 ? [{ name: 'previous', label: 'Previous page' }] : []),
+            ...(activePage < TOTAL_MUSHAF_PAGES
+              ? [{ name: 'next', label: t('topBar.nextPage') }]
+              : []),
+            ...(activePage > 1
+              ? [{ name: 'previous', label: t('topBar.prevPage') }]
+              : []),
           ]}
           onAccessibilityAction={({ nativeEvent }) => {
             if (nativeEvent.actionName === 'next') onRequestPage(activePage + 1);
@@ -79,57 +91,60 @@ export function MushafReaderTopBar({
           style={({ pressed }) => [
             styles.surahPill,
             {
-              backgroundColor: t.surfaceElevated,
-              borderColor: t.pillBorder,
+              backgroundColor: tok.surfaceElevated,
+              borderColor: tok.pillBorder,
             },
             pressed && { opacity: 0.78 },
           ]}
         >
           <View style={styles.pillTextCol}>
-            <Text numberOfLines={1} style={[styles.surahPillTitle, { color: t.mushafInk }]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.surahPillTitle, { color: tok.mushafInk, textAlign }]}
+            >
               {surahName}
             </Text>
             <Text
               accessibilityLiveRegion="polite"
               numberOfLines={1}
-              style={[styles.surahPillSub, { color: t.textMuted }]}
+              style={[styles.surahPillSub, { color: tok.textMuted, textAlign }]}
             >
               {openingPage
-                ? `Opening page ${destination}…`
-                : `Page ${activePage} · Juz ${juz} · Hizb ${hizb}`}
+                ? t('topBar.openingPage', { page: destination! })
+                : t('topBar.metaLine', { page: activePage, juz, hizb })}
             </Text>
           </View>
           <Bookmark
             size={16}
             strokeWidth={1.75}
-            color={t.brandPrimary}
-            fill={hasBookmarks ? t.brandPrimary : t.brandPrimary}
+            color={tok.brandPrimary}
+            fill={hasBookmarks ? tok.brandPrimary : tok.brandPrimary}
           />
         </Pressable>
 
         <View style={styles.actions}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Search Qur'an"
+            accessibilityLabel={t('topBar.searchA11y')}
             onPress={onOpenSearch}
             style={({ pressed }) => [
               styles.iconButton,
-              pressed && { backgroundColor: t.roseVeil },
+              pressed && { backgroundColor: tok.roseVeil },
             ]}
           >
-            <Search size={19} strokeWidth={1.75} color={t.mushafInk} />
+            <Search size={19} strokeWidth={1.75} color={tok.mushafInk} />
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Open Hifdh, Heatmap & Settings menu"
+            accessibilityLabel={t('topBar.menuA11y')}
             onPress={onOpenMenu}
             style={({ pressed }) => [
               styles.menuButton,
-              pressed && { backgroundColor: t.roseVeil },
+              pressed && { backgroundColor: tok.roseVeil },
             ]}
           >
-            <WideHamburgerIcon color={t.mushafInk} />
+            <WideHamburgerIcon color={tok.mushafInk} />
           </Pressable>
         </View>
       </View>
@@ -151,15 +166,17 @@ export function AppHubTopBar({
   onOpenMenu,
   rightAccessory,
 }: AppHubTopBarProps) {
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
+  const { dirStyle, t } = useI18n();
 
   return (
     <View
       style={[
         styles.header,
+        dirStyle,
         {
           paddingTop: topInset,
-          backgroundColor: t.surfaceChrome,
+          backgroundColor: tok.surfaceChrome,
         },
       ]}
     >
@@ -169,8 +186,8 @@ export function AppHubTopBar({
             source={RATIL_ARABIC_LOGO}
             resizeMode="contain"
             accessibilityRole="image"
-            accessibilityLabel="Ratil"
-            style={[styles.arabicLogo, { tintColor: t.brandPrimary }]}
+            accessibilityLabel={t('common.appName')}
+            style={[styles.arabicLogo, { tintColor: tok.brandPrimary }]}
           />
         </View>
 
@@ -178,14 +195,14 @@ export function AppHubTopBar({
           {rightAccessory}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Open navigation menu"
+            accessibilityLabel={t('topBar.navMenuA11y')}
             onPress={onOpenMenu}
             style={({ pressed }) => [
               styles.menuButton,
-              pressed && { backgroundColor: t.roseVeil },
+              pressed && { backgroundColor: tok.roseVeil },
             ]}
           >
-            <WideHamburgerIcon color={t.mushafInk} />
+            <WideHamburgerIcon color={tok.mushafInk} />
           </Pressable>
         </View>
       </View>
@@ -236,12 +253,12 @@ const styles = StyleSheet.create({
   surahPillTitle: {
     fontFamily: FONT_FAMILIES.displaySemiBold,
     fontSize: 15,
-    lineHeight: 18,
+    lineHeight: 21,
   },
   surahPillSub: {
     fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
-    lineHeight: 15,
+    lineHeight: 18,
     fontVariant: ['tabular-nums'],
   },
   actions: {

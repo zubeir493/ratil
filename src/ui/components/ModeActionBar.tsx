@@ -30,7 +30,6 @@ import {
 } from '@/audio/qariPlaybackEngine';
 import { ReciteFab, SegmentedControl } from '@/components/ui';
 import {
-  formatTurnUnitLabel,
   type AlternatePhase,
   type AlternateStarter,
   type AlternateTurn,
@@ -56,6 +55,7 @@ import {
   type ReciteSubMode,
 } from '@/state/appMode';
 import type { QariPlaybackStatus } from '@/state/useQariPlayer';
+import { useI18n } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { AlternateSetupPanel } from './AlternateSetupPanel';
@@ -190,18 +190,6 @@ export interface ModeActionBarProps {
   onPlaceholderAction: (mode: AppMode) => void;
 }
 
-const SUB_MODE_OPTIONS = [
-  { id: 'free' as const, label: 'Follow' },
-  { id: 'memorize' as const, label: 'Memorize' },
-  { id: 'takrar' as const, label: 'Takrar' },
-];
-
-const SUB_MODE_HINT: Record<ReciteSubMode, string> = {
-  free: 'Follows openly across ayahs and auto-turns pages.',
-  memorize: 'Strictly checks your chosen target range and tracks completion.',
-  takrar: 'Follows live and counts each clean repetition toward your goal.',
-};
-
 const TAKRAR_GOALS = [3, 5, 10, 20] as const;
 
 export function ModeActionBar({
@@ -322,6 +310,7 @@ export function ModeActionBar({
   onPlaceholderAction,
 }: ModeActionBarProps) {
   const t = getRatilTokens(theme);
+  const { language, isRTL, dirStyle, textAlign, t: localize, formatSurahName } = useI18n();
   const [revealPaceOpen, setRevealPaceOpen] = useState(false);
   const [reciteOptionsOpen, setReciteOptionsOpen] = useState(false);
   const [listenOptionsOpen, setListenOptionsOpen] = useState(false);
@@ -463,8 +452,24 @@ export function ModeActionBar({
         ? 'paused'
         : 'idle';
 
+  const subModeOptions = [
+    { id: 'free' as const, label: localize('modeBar.subModes.free') },
+    { id: 'memorize' as const, label: localize('modeBar.subModes.memorize') },
+    { id: 'takrar' as const, label: localize('modeBar.subModes.takrar') },
+  ];
+
+  const localizedListenQari = language === 'ar' ? listenQari.nameAr : listenQari.shortName;
+  const localizedActiveTargetShort =
+    activeTarget.scope === 'surah'
+      ? formatSurahName(activeTarget.primaryPassage.surah)
+      : activeTarget.scope === 'page'
+        ? localize('common.pageNum', { page: activeTarget.startPage })
+        : activeTarget.shortLabel;
+  const localizedActiveTargetDesc = `${formatSurahName(activeTarget.primaryPassage.surah)} ${activeTarget.primaryPassage.surah}:${activeTarget.primaryPassage.fromAyah}–${activeTarget.primaryPassage.toAyah}`;
+
   const BlindIcon = masked ? EyeOff : Eye;
   const meta = APP_MODE_META[activeMode];
+  const activeModeLabel = localize(`modes.${activeMode}` as const);
   const trayOpen =
     (activeMode === 'recite' && reciteOptionsOpen && !listening) ||
     (activeMode === 'listen' && listenOptionsOpen) ||
@@ -473,12 +478,12 @@ export function ModeActionBar({
 
   const stylePillLabel =
     reciteSubMode === 'free'
-      ? 'Follow'
+      ? localize('modeBar.subModes.free')
       : reciteSubMode === 'memorize'
-        ? `${activeTarget.shortLabel}`
+        ? localizedActiveTargetShort
         : listening
-          ? `Takrar ${takrarCount}/${takrarGoal}`
-          : `Takrar ${takrarGoal}×`;
+          ? localize('modeBar.takrarChipActive', { count: takrarCount, goal: takrarGoal })
+          : localize('modeBar.takrarChip', { goal: takrarGoal });
 
   const showReciteLiveStrip =
     !trayOpen &&
@@ -526,12 +531,12 @@ export function ModeActionBar({
 
   const trayHeading =
     activeMode === 'recite'
-      ? 'Recitation Setup'
+      ? localize('modeBar.tray.recite')
       : activeMode === 'listen'
-        ? 'Listen Setup'
+        ? localize('modeBar.tray.listen')
         : activeMode === 'alternate'
-          ? 'Alternate Setup'
-          : 'Auto-Reveal Pace';
+          ? localize('modeBar.tray.alternate')
+          : localize('modeBar.tray.reveal');
 
   return (
     <>
@@ -539,6 +544,7 @@ export function ModeActionBar({
         <View
           style={[
             styles.wrapper,
+            dirStyle,
             {
               backgroundColor: t.mushafPaper,
               paddingBottom: Math.max(bottomInset, 8),
@@ -563,12 +569,16 @@ export function ModeActionBar({
           {showModeHint && !trayOpen && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Dismiss mode switcher hint"
+              accessibilityLabel={localize('modeBar.holdToSwitchMode')}
               onPress={onDismissModeHint}
-              style={[styles.hintPill, { backgroundColor: t.mushafInk }]}
+              style={[
+                styles.hintPill,
+                isRTL ? { left: 16 } : { right: 16 },
+                { backgroundColor: t.mushafInk },
+              ]}
             >
               <Text style={[styles.hintText, { color: t.mushafPaper }]}>
-                Hold FAB to switch mode
+                {localize('modeBar.holdToSwitchMode')}
               </Text>
             </Pressable>
           )}
@@ -577,6 +587,7 @@ export function ModeActionBar({
             <View
               style={[
                 styles.liveStrip,
+                dirStyle,
                 { backgroundColor: t.surfaceChrome, borderBottomColor: t.hairline },
               ]}
             >
@@ -584,16 +595,23 @@ export function ModeActionBar({
                 numberOfLines={1}
                 style={[
                   styles.liveStripText,
-                  { color: liveStatus ? t.accentText : t.mushafInk },
+                  { color: liveStatus ? t.accentText : t.mushafInk, textAlign },
                 ]}
               >
                 {liveStatus
                   ? liveStatus
-                  : `Takrar ${takrarCount}/${takrarGoal} · ${activeTarget.description}`}
+                  : localize('modeBar.takrarLiveStatus', {
+                      count: takrarCount,
+                      goal: takrarGoal,
+                      target: localizedActiveTargetDesc,
+                    })}
               </Text>
               {reciteSubMode === 'takrar' && (
                 <Text style={[styles.liveStripCount, { color: t.textMuted }]}>
-                  {targetProgress.completedAyahs}/{targetProgress.totalAyahs} ayahs
+                  {localize('modeBar.ayahProgress', {
+                    completed: targetProgress.completedAyahs,
+                    total: targetProgress.totalAyahs,
+                  })}
                 </Text>
               )}
             </View>
@@ -639,7 +657,12 @@ export function ModeActionBar({
                     pressed && { opacity: 0.78 },
                   ]}
                 >
-                  <SkipBack size={15} strokeWidth={1.9} color={t.mushafInk} />
+                  <SkipBack
+                    size={15}
+                    strokeWidth={1.9}
+                    color={t.mushafInk}
+                    style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                  />
                 </Pressable>
 
                 <Pressable
@@ -661,7 +684,12 @@ export function ModeActionBar({
                     pressed && { opacity: 0.78 },
                   ]}
                 >
-                  <SkipForward size={15} strokeWidth={1.9} color={t.mushafInk} />
+                  <SkipForward
+                    size={15}
+                    strokeWidth={1.9}
+                    color={t.mushafInk}
+                    style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                  />
                 </Pressable>
 
                 <Pressable
@@ -735,7 +763,7 @@ export function ModeActionBar({
                       numberOfLines={1}
                       style={[styles.contextRangeText, { color: t.mushafInk }]}
                     >
-                      {listenQari.shortName}
+                      {localizedListenQari}
                     </Text>
                   </Pressable>
                 )}
@@ -846,12 +874,12 @@ export function ModeActionBar({
                         ]}
                       >
                         {altPhase === 'paused'
-                          ? `Paused · ${altCurrentTurn.label}`
+                          ? localize('modeBar.alternate.pausedLabel', { turn: altCurrentTurn.label })
                           : altPhase === 'qari_loading'
-                            ? `Loading · ${altCurrentTurn.label}`
+                            ? localize('modeBar.alternate.loadingLabel', { turn: altCurrentTurn.label })
                             : altIsQariSpeaking || altPhase === 'handoff_to_qari'
-                              ? `Qari · ${altCurrentTurn.label}`
-                              : `Your Turn · ${altCurrentTurn.label}`}
+                              ? localize('modeBar.alternate.qariLabel', { turn: altCurrentTurn.label })
+                              : localize('modeBar.alternate.yourTurnLabel', { turn: altCurrentTurn.label })}
                       </Text>
                     </View>
 
@@ -888,14 +916,19 @@ export function ModeActionBar({
                         pressed && { opacity: 0.78 },
                       ]}
                     >
-                      <SkipForward size={15} strokeWidth={1.9} color={t.mushafInk} />
+                      <SkipForward
+                        size={15}
+                        strokeWidth={1.9}
+                        color={t.mushafInk}
+                        style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                      />
                     </Pressable>
                   </>
                 ) : (
                   <>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Turn size ${formatTurnUnitLabel(altTurnUnit)}. Tap to cycle`}
+                      accessibilityLabel={localize('alternateSetup.turnSize')}
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onAltCycleTurnUnit();
@@ -913,13 +946,23 @@ export function ModeActionBar({
                         numberOfLines={1}
                         style={[styles.contextRangeText, { color: t.mushafInk }]}
                       >
-                        {formatTurnUnitLabel(altTurnUnit, true)}
+                        {altTurnUnit === 'half-page'
+                          ? localize('alternateSetup.halfPageCompact')
+                          : altTurnUnit === 'page'
+                            ? localize('common.page')
+                            : altTurnUnit === 1
+                              ? localize('alternateSetup.oneAyah')
+                              : localize('alternateSetup.nAyahs', { count: altTurnUnit })}
                       </Text>
                     </Pressable>
 
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Starter ${altStarter === 'qari' ? 'Qari first' : 'You first'}. Tap to switch`}
+                      accessibilityLabel={
+                        altStarter === 'qari'
+                          ? localize('alternateSetup.qariFirst')
+                          : localize('alternateSetup.youFirst')
+                      }
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onAltToggleStarter();
@@ -944,7 +987,9 @@ export function ModeActionBar({
                           },
                         ]}
                       >
-                        {altStarter === 'qari' ? 'Qari 1st' : 'You 1st'}
+                        {altStarter === 'qari'
+                          ? localize('modeBar.alternate.qariFirstShort')
+                          : localize('modeBar.alternate.youFirstShort')}
                       </Text>
                     </Pressable>
                   </>
@@ -1080,13 +1125,13 @@ export function ModeActionBar({
                       ]}
                     >
                       <Text style={[styles.contextRangeText, { color: t.mushafInk }]}>
-                        Setup
+                        {localize('common.setup')}
                       </Text>
                     </Pressable>
 
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Retake test"
+                      accessibilityLabel={localize('modeBar.test.retake')}
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onTestStartQuiz();
@@ -1099,14 +1144,16 @@ export function ModeActionBar({
                       ]}
                     >
                       <RotateCcw size={13} strokeWidth={2} color={t.accentText} />
-                      <Text style={[styles.contextText, { color: t.accentText }]}>Retake</Text>
+                      <Text style={[styles.contextText, { color: t.accentText }]}>
+                        {localize('modeBar.test.retake')}
+                      </Text>
                     </Pressable>
                   </View>
                 ) : (
                   <View style={styles.miniCircleCluster}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Current exam ${testScopeLabel}. Tap to change surah`}
+                      accessibilityLabel={testScopeLabel}
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onTestOpenSetup();
@@ -1122,8 +1169,14 @@ export function ModeActionBar({
                         numberOfLines={1}
                         style={[styles.contextRangeText, { color: t.mushafInk }]}
                       >
-                        {testScopeLabel} · {testQuestionCount}Q ·{' '}
-                        {testPromptType === 'audio' ? 'Audio' : 'Text'}
+                        {localize('modeBar.test.summaryChip', {
+                          scope: testScopeLabel,
+                          count: testQuestionCount,
+                          prompt:
+                            testPromptType === 'audio'
+                              ? localize('modeBar.test.audioShort')
+                              : localize('modeBar.test.textShort'),
+                        })}
                       </Text>
                     </Pressable>
 
@@ -1276,12 +1329,14 @@ export function ModeActionBar({
                         pressed && { backgroundColor: t.roseVeil },
                       ]}
                     >
-                      <Text style={[styles.contextText, { color: t.mushafInk }]}>− Ayah</Text>
+                      <Text style={[styles.contextText, { color: t.mushafInk }]}>
+                        {localize('modeBar.reveal.hideAyah')}
+                      </Text>
                     </Pressable>
 
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Reveal next ayah. Hold to show entire page"
+                      accessibilityLabel={localize('modeBar.reveal.showAyah')}
                       delayLongPress={320}
                       onPress={onStepNextAyah}
                       onLongPress={() => {
@@ -1294,25 +1349,14 @@ export function ModeActionBar({
                         pressed && { backgroundColor: t.roseVeil },
                       ]}
                     >
-                      <Text style={[styles.contextText, { color: t.mushafInk }]}>+ Ayah</Text>
+                      <Text style={[styles.contextText, { color: t.mushafInk }]}>
+                        {localize('modeBar.reveal.showAyah')}
+                      </Text>
                     </Pressable>
                   </View>
                 )}
 
-                {!meta.available && (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => onSelectMode('recite')}
-                    style={[
-                      styles.contextRangePill,
-                      { backgroundColor: t.surfaceChrome, borderColor: t.borderStrong },
-                    ]}
-                  >
-                    <Text numberOfLines={1} style={[styles.placeholderText, { color: t.textMuted }]}>
-                      {meta.comingPhaseLabel} · Recite
-                    </Text>
-                  </Pressable>
-                )}
+
               </View>
             )}
 
@@ -1334,8 +1378,8 @@ export function ModeActionBar({
               subscribeAudioLevel={subscribeAudioLevel}
               onPress={handlePrimaryTap}
               onLongPress={handleFabLongPress}
-              accessibilityLabel={`${meta.labelEn} mode button. Tap for primary action, hold to switch mode`}
-              accessibilityHint="Double-tap and hold to open the 5-mode picker"
+              accessibilityLabel={activeModeLabel}
+              accessibilityHint={localize('modeBar.holdToSwitchMode')}
             />
           </View>
         </View>
@@ -1350,6 +1394,7 @@ export function ModeActionBar({
         <View
           style={[
             styles.modalRoot,
+            dirStyle,
             {
               backgroundColor: t.surfaceChrome,
               paddingTop: Math.max(topInset, 16),
@@ -1358,12 +1403,12 @@ export function ModeActionBar({
           ]}
         >
           <View style={[styles.modalTopBar, { borderBottomColor: t.hairline }]}>
-            <Text style={[styles.sheetTitle, { color: t.mushafInk }]}>
+            <Text style={[styles.sheetTitle, { color: t.mushafInk, textAlign }]}>
               {trayHeading}
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Close ${trayHeading}`}
+              accessibilityLabel={localize('common.close')}
               onPress={closeAllTrays}
               style={({ pressed }) => [
                 styles.modalCloseBtn,
@@ -1383,16 +1428,12 @@ export function ModeActionBar({
             {activeMode === 'recite' ? (
               <View style={styles.sheetSection}>
                 <SegmentedControl
-                  options={SUB_MODE_OPTIONS}
+                  options={subModeOptions}
                   selectedId={reciteSubMode}
                   theme={theme}
                   disabled={preparing}
                   onSelect={onChangeReciteSubMode}
                 />
-
-                <Text style={[styles.trayHint, { color: t.textMuted }]}>
-                  {SUB_MODE_HINT[reciteSubMode]}
-                </Text>
 
                 {reciteSubMode !== 'free' && (
                   <TargetRangeSection
@@ -1549,36 +1590,38 @@ export function ModeActionBar({
                             selected && { backgroundColor: t.surfaceChrome },
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.miniChipText,
-                              { color: selected ? t.accentText : t.textMuted },
-                            ]}
-                          >
-                            {unit === 'word' ? 'Word' : 'Ayah'}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                            <Text
+                              style={[
+                                styles.miniChipText,
+                                { color: selected ? t.accentText : t.textMuted },
+                              ]}
+                            >
+                              {unit === 'word'
+                                ? localize('modeBar.reveal.word')
+                                : localize('modeBar.reveal.ayah')}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
 
-                  <View style={styles.intervalControl}>
-                    <Pressable
-                      accessibilityLabel="Faster reveal pace"
-                      onPress={() =>
-                        onChangeRevealIntervalMs(
-                          Math.max(intervalMin, currentInterval - intervalStep)
-                        )
-                      }
-                      style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                    >
-                      <Minus size={14} strokeWidth={1.75} color={t.brandPrimary} />
-                    </Pressable>
-                    <Text style={[styles.intervalText, { color: t.mushafInk }]}>
-                      {(currentInterval / 1000).toFixed(1)}s
-                    </Text>
-                    <Pressable
-                      accessibilityLabel="Slower reveal pace"
+                    <View style={styles.intervalControl}>
+                      <Pressable
+                        accessibilityLabel={localize('modeBar.reveal.fasterA11y')}
+                        onPress={() =>
+                          onChangeRevealIntervalMs(
+                            Math.max(intervalMin, currentInterval - intervalStep)
+                          )
+                        }
+                        style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                      >
+                        <Minus size={14} strokeWidth={1.75} color={t.brandPrimary} />
+                      </Pressable>
+                      <Text style={[styles.intervalText, { color: t.mushafInk }]}>
+                        {(currentInterval / 1000).toFixed(1)}s
+                      </Text>
+                      <Pressable
+                        accessibilityLabel={localize('modeBar.reveal.slowerA11y')}
                       onPress={() =>
                         onChangeRevealIntervalMs(
                           Math.min(intervalMax, currentInterval + intervalStep)
@@ -1657,7 +1700,6 @@ const styles = StyleSheet.create({
   },
   hintPill: {
     position: 'absolute',
-    right: 16,
     top: -36,
     paddingHorizontal: 11,
     paddingVertical: 5,

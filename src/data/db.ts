@@ -2,6 +2,7 @@ import * as SQLite from 'expo-sqlite';
 import {
   getPageForAyah,
   getPageMeta,
+  getSurahMeta,
   TOTAL_MUSHAF_PAGES,
   wordCoordKey,
 } from '@/data/mushafRepository';
@@ -18,6 +19,22 @@ import {
   type HifdhTier,
   type StabilityTier,
 } from '@/hifdh/fsrsScheduler';
+import {
+  buildMemorizedPagesFromJuz,
+  buildSeededFsrsCardsPlan,
+  DEFAULT_DAILY_NEW_GOAL_PAGES,
+  DEFAULT_DAILY_REVISION_GOAL_PAGES,
+  findNextNewMemorizationPage,
+  normalizeDailyNewGoalPages,
+  normalizeDailyRevisionGoalPages,
+  normalizeJourneyLevel,
+  normalizeMemorizedJuz,
+  type DailyNewGoalPages,
+  type JourneyLevel,
+  type SaveOnboardingProfileInput,
+  type TodayPlanSummary,
+  type UserProfileRecord,
+} from '@/hifdh/dailyPlan';
 import type {
   PersistedWordEventType,
   SessionReducerState,
@@ -104,6 +121,44 @@ export interface SessionRecord {
   fsrsGrade: FSRSGradeName | null;
 }
 
+export interface DailyActivityDay {
+  dateKey: string;
+  weekdayIndex: number;
+  wordsRecited: number;
+  durationMs: number;
+  pagesCount: number;
+  sessionsCount: number;
+  active: boolean;
+}
+
+export type StatsPeriod = 'day' | 'week' | 'month' | 'year' | 'lifetime';
+
+export interface PeriodActivityStats {
+  engagementMs: number;
+  completionPct: number;
+  versesRecited: number;
+  recitationTimeMs: number;
+  streakDays: number;
+  deedsEstimated: number;
+  pagesPracticed: number;
+  cleanRepeats: number;
+  cleanAccuracyPct: number | null;
+}
+
+export interface ActivitySummary {
+  currentStreakDays: number;
+  bestStreakDays: number;
+  activeDaysLast30: number;
+  totalMinutesAllTime: number;
+  totalWordsAllTime: number;
+  totalSessionsAllTime: number;
+  todayMinutes: number;
+  todayAccuracyPct: number | null;
+  reviewedPagesCount: number;
+  last7Days: DailyActivityDay[];
+  statsByPeriod: Record<StatsPeriod, PeriodActivityStats>;
+}
+
 export interface DashboardSummary {
   sabaqRanges: HifdhRangeRecord[];
   sabqiRanges: HifdhRangeRecord[];
@@ -114,6 +169,9 @@ export interface DashboardSummary {
   todayWordsRecited: number;
   todayTakrarClean: number;
   recentSessions: SessionRecord[];
+  userProfile: UserProfileRecord | null;
+  todayPlan: TodayPlanSummary;
+  activity: ActivitySummary;
 }
 
 export interface SaveSessionResult {
@@ -243,6 +301,18 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  journey_level TEXT NOT NULL,
+  memorized_juz_json TEXT NOT NULL,
+  daily_new_goal_pages REAL NOT NULL,
+  daily_revision_goal_pages INTEGER NOT NULL,
+  onboarding_completed INTEGER NOT NULL DEFAULT 0,
+  onboarding_skipped INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 function clampPage(page: number): number {
@@ -318,6 +388,41 @@ function mapRangeRow(row: RawRangeRow, todayIso: string): HifdhRangeRecord {
   };
 }
 
+interface RawUserProfileRow {
+  id: number;
+  journey_level: string;
+  memorized_juz_json: string;
+  daily_new_goal_pages: number;
+  daily_revision_goal_pages: number;
+  onboarding_completed: number;
+  onboarding_skipped: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapUserProfileRow(row: RawUserProfileRow): UserProfileRecord {
+  const journeyLevel: JourneyLevel = normalizeJourneyLevel(row.journey_level);
+  let parsedJuz: number[] = [];
+  try {
+    const raw = JSON.parse(row.memorized_juz_json) as unknown;
+    if (Array.isArray(raw)) {
+      parsedJuz = raw.filter((n): n is number => typeof n === 'number');
+    }
+  } catch {
+    parsedJuz = [];
+  }
+  return {
+    journeyLevel,
+    memorizedJuz: normalizeMemorizedJuz(journeyLevel, parsedJuz),
+    dailyNewGoalPages: normalizeDailyNewGoalPages(journeyLevel, row.daily_new_goal_pages),
+    dailyRevisionGoalPages: normalizeDailyRevisionGoalPages(row.daily_revision_goal_pages),
+    onboardingCompleted: row.onboarding_completed === 1,
+    onboardingSkipped: row.onboarding_skipped === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 export class RatilDatabase {
   private readonly db: SQLiteExecutor;
   private initialized = false;
@@ -343,9 +448,14 @@ export class RatilDatabase {
 
     this.initPromise = (async () => {
       await this.db.execAsync(MIGRATIONS_SQL);
+      const nowIso = new Date().toISOString();
       await this.db.runAsync(
         `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
-        [1, new Date().toISOString()]
+        [1, nowIso]
+      );
+      await this.db.runAsync(
+        `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
+        [2, nowIso]
       );
       this.initialized = true;
     })();
@@ -1127,11 +1237,170 @@ export class RatilDatabase {
     }));
   }
 
+  async getUserProfile(): Promise<UserProfileRecord | null> {
+    await this.init();
+    const row = await this.db.getFirstAsync<RawUserProfileRow>(
+      `SELECT * FROM user_profile WHERE id = 1`
+    );
+    return row ? mapUserProfileRow(row) : null;
+  }
+
+  /**
+   * Saves the onboarding/plan `user_profile`, seeds initial spaced-repetition page cards
+   * staggered according to the user's daily revision goal, and syncs clean starter ranges
+   * so Today's Plan works immediately without manual setup.
+   */
+  async saveUserProfileAndSeedPlan(
+    input: SaveOnboardingProfileInput
+  ): Promise<{ profile: UserProfileRecord; seededCardsCount: number }> {
+    await this.init();
+    const now = input.now ?? new Date();
+    const nowIso = now.toISOString();
+
+    const journeyLevel = normalizeJourneyLevel(input.journeyLevel);
+    const memorizedJuz = normalizeMemorizedJuz(journeyLevel, input.memorizedJuz);
+    const dailyNewGoalPages: DailyNewGoalPages = normalizeDailyNewGoalPages(
+      journeyLevel,
+      input.dailyNewGoalPages
+    );
+    const dailyRevisionGoalPages = normalizeDailyRevisionGoalPages(
+      input.dailyRevisionGoalPages
+    );
+    const memorizedPages = buildMemorizedPagesFromJuz(memorizedJuz);
+    const memorizedSet = new Set(memorizedPages);
+
+    const existingRows = await this.db.getAllAsync<RawFsrsRow>(`SELECT * FROM fsrs_cards`);
+    const existingByPage = new Map<number, FSRSCardRecord>();
+    for (const row of existingRows) {
+      const card = mapFsrsRow(row);
+      existingByPage.set(card.pageNumber, card);
+    }
+
+    const { cardsToUpsert, pageNumbersToDeleteSeeded } = buildSeededFsrsCardsPlan({
+      memorizedPages,
+      dailyRevisionGoalPages,
+      existingCards: existingByPage,
+      now,
+    });
+
+    const nextNewPage =
+      dailyNewGoalPages > 0 ? findNextNewMemorizationPage(memorizedSet) : null;
+
+    await this.enqueueWrite(async () => {
+      await this.db.withTransactionAsync(async () => {
+        await this.db.runAsync(
+          `INSERT INTO user_profile (
+            id, journey_level, memorized_juz_json, daily_new_goal_pages,
+            daily_revision_goal_pages, onboarding_completed, onboarding_skipped,
+            created_at, updated_at
+          ) VALUES (1, ?, ?, ?, ?, 1, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            journey_level = excluded.journey_level,
+            memorized_juz_json = excluded.memorized_juz_json,
+            daily_new_goal_pages = excluded.daily_new_goal_pages,
+            daily_revision_goal_pages = excluded.daily_revision_goal_pages,
+            onboarding_completed = 1,
+            onboarding_skipped = excluded.onboarding_skipped,
+            updated_at = excluded.updated_at`,
+          [
+            journeyLevel,
+            JSON.stringify(memorizedJuz),
+            dailyNewGoalPages,
+            dailyRevisionGoalPages,
+            input.skipped ? 1 : 0,
+            nowIso,
+            nowIso,
+          ]
+        );
+
+        for (const stalePage of pageNumbersToDeleteSeeded) {
+          await this.db.runAsync(
+            `DELETE FROM fsrs_cards WHERE page_number = ? AND last_grade IS NULL`,
+            [stalePage]
+          );
+        }
+
+        for (const card of cardsToUpsert) {
+          await this.db.runAsync(
+            `INSERT INTO fsrs_cards (
+              card_key, page_number, rub_id, surah, state, stability, difficulty,
+              elapsed_days, scheduled_days, learning_steps, reps, lapses, due_at,
+              last_review_at, last_grade, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(card_key) DO UPDATE SET
+              page_number = excluded.page_number,
+              rub_id = excluded.rub_id,
+              surah = excluded.surah,
+              state = excluded.state,
+              stability = excluded.stability,
+              difficulty = excluded.difficulty,
+              elapsed_days = excluded.elapsed_days,
+              scheduled_days = excluded.scheduled_days,
+              learning_steps = excluded.learning_steps,
+              reps = excluded.reps,
+              lapses = excluded.lapses,
+              due_at = excluded.due_at,
+              last_review_at = excluded.last_review_at,
+              updated_at = excluded.updated_at
+            WHERE fsrs_cards.last_grade IS NULL`,
+            [
+              card.cardKey,
+              card.pageNumber,
+              getPageMeta(card.pageNumber).hizb,
+              card.surah,
+              card.state,
+              card.stability,
+              card.difficulty,
+              card.elapsedDays,
+              card.scheduledDays,
+              card.learningSteps,
+              card.reps,
+              card.lapses,
+              card.dueAt,
+              card.lastReviewAt,
+              card.lastGrade,
+              nowIso,
+            ]
+          );
+        }
+
+        // Maintain neutral onboarding starter range for New Memorization when applicable
+        await this.db.runAsync(`DELETE FROM hifdh_ranges WHERE id LIKE 'onboarding:%'`);
+        if (nextNewPage !== null && dailyNewGoalPages > 0) {
+          const spanEnd = Math.min(
+            TOTAL_MUSHAF_PAGES,
+            nextNewPage + Math.max(0, Math.ceil(dailyNewGoalPages) - 1)
+          );
+          const surahMeta = getSurahMeta(getPageMeta(nextNewPage).surahs[0] ?? 1);
+          const surahLabel = surahMeta?.nameSimple ?? `${getPageMeta(nextNewPage).surahs[0] ?? 1}`;
+          const label =
+            nextNewPage === spanEnd
+              ? `${surahLabel} · ${nextNewPage}`
+              : `${surahLabel} · ${nextNewPage}–${spanEnd}`;
+          await this.db.runAsync(
+            `INSERT INTO hifdh_ranges (
+              id, tier, start_page, end_page, label, completed_today,
+              last_completed_at, created_at, updated_at
+            ) VALUES ('onboarding:new', 'sabaq', ?, ?, ?, 0, NULL, ?, ?)`,
+            [nextNewPage, spanEnd, label, nowIso, nowIso]
+          );
+        }
+      });
+    });
+
+    const saved = await this.getUserProfile();
+    return {
+      profile: saved!,
+      seededCardsCount: cardsToUpsert.length,
+    };
+  }
+
   async getDashboardSummary(now: Date = new Date()): Promise<DashboardSummary> {
-    const [ranges, allCards, recentSessions] = await Promise.all([
+    const [ranges, allCards, recentSessions, userProfile] = await Promise.all([
       this.getHifdhRanges(now),
       this.getAllFSRSCards(),
       this.getRecentSessions(10),
+      this.getUserProfile(),
     ]);
 
     const todayPrefix = now.toISOString().slice(0, 10);
@@ -1148,7 +1417,328 @@ export class RatilDatabase {
       [todayPrefix]
     );
 
+    const todayPageRows = await this.db.getAllAsync<{
+      pages_json: string;
+    }>(
+      `SELECT pages_json FROM sessions WHERE substr(ended_at, 1, 10) = ? AND words_recited >= 3`,
+      [todayPrefix]
+    );
+
     const dueCards = allCards.filter((card) => isFSRSCardDue(card, now));
+
+    const memorizedJuz = userProfile?.memorizedJuz ?? [];
+    const memorizedPages = buildMemorizedPagesFromJuz(memorizedJuz);
+    const memorizedPageSet = new Set(memorizedPages);
+
+    const completedTodayPages = new Set<number>();
+    for (const row of todayPageRows) {
+      try {
+        const list = JSON.parse(row.pages_json) as unknown;
+        if (Array.isArray(list)) {
+          for (const p of list) {
+            if (typeof p === 'number' && Number.isInteger(p)) {
+              completedTodayPages.add(p);
+            }
+          }
+        }
+      } catch {
+        // ignore malformed row
+      }
+    }
+
+    let newCompletedToday = 0;
+    let revisionCompletedToday = 0;
+    for (const p of completedTodayPages) {
+      if (memorizedPageSet.has(p)) {
+        revisionCompletedToday += 1;
+      } else {
+        newCompletedToday += 1;
+      }
+    }
+
+    const journeyLevel: JourneyLevel = userProfile?.journeyLevel ?? 'starting';
+    const dailyNewGoalPages: DailyNewGoalPages =
+      userProfile?.dailyNewGoalPages ?? DEFAULT_DAILY_NEW_GOAL_PAGES;
+    const dailyRevisionGoalPages =
+      userProfile?.dailyRevisionGoalPages ?? DEFAULT_DAILY_REVISION_GOAL_PAGES;
+
+    const nextNewPage =
+      dailyNewGoalPages > 0
+        ? findNextNewMemorizationPage(memorizedPageSet, completedTodayPages)
+        : null;
+    const nextRevisionPage = dueCards[0]?.pageNumber ?? memorizedPages[0] ?? null;
+
+    const todayPlan: TodayPlanSummary = {
+      hasCompletedOnboarding: userProfile?.onboardingCompleted ?? false,
+      journeyLevel,
+      memorizedJuzCount: memorizedJuz.length,
+      memorizedPagesCount: memorizedPages.length,
+      dailyNewGoalPages,
+      dailyRevisionGoalPages,
+      newCompletedToday,
+      revisionCompletedToday,
+      dueRevisionCount: dueCards.length,
+      nextNewPage,
+      nextRevisionPage,
+    };
+
+    // Compute streak & activity stats across persisted sessions
+    const startOf7Days = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6)
+    );
+    const startOf7Key = startOf7Days.toISOString().slice(0, 10);
+    const startOf30Key = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29)
+    )
+      .toISOString()
+      .slice(0, 10);
+
+    const startOfYearKey = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 364)
+    )
+      .toISOString()
+      .slice(0, 10);
+
+    const [dailyRows, weekPageRows, allSessionStatsRows] = await Promise.all([
+      this.db.getAllAsync<{
+        day_key: string;
+        sessions_cnt: number;
+        words_sum: number;
+        duration_sum: number;
+        errors_sum: number;
+      }>(
+        `SELECT substr(ended_at, 1, 10) as day_key,
+                COUNT(*) as sessions_cnt,
+                COALESCE(SUM(words_recited), 0) as words_sum,
+                COALESCE(SUM(duration_ms), 0) as duration_sum,
+                COALESCE(SUM(confirmed_count), 0) as errors_sum
+         FROM sessions
+         GROUP BY substr(ended_at, 1, 10)
+         ORDER BY day_key ASC`
+      ),
+      this.db.getAllAsync<{
+        day_key: string;
+        pages_json: string;
+      }>(
+        `SELECT substr(ended_at, 1, 10) as day_key, pages_json
+         FROM sessions
+         WHERE substr(ended_at, 1, 10) >= ? AND words_recited >= 1`,
+        [startOf7Key]
+      ),
+      this.db.getAllAsync<{
+        ended_at: string;
+        duration_ms: number;
+        words_recited: number;
+        confirmed_count: number;
+        takrar_clean_count: number;
+        from_ayah: number | null;
+        to_ayah: number | null;
+        pages_json: string;
+        mode: string;
+      }>(
+        `SELECT ended_at, duration_ms, words_recited, confirmed_count, takrar_clean_count,
+                from_ayah, to_ayah, pages_json, mode
+         FROM sessions`
+      ),
+    ]);
+
+    const dayAggMap = new Map<
+      string,
+      { sessions: number; words: number; durationMs: number; errors: number; active: boolean }
+    >();
+    const activeDayKeys: string[] = [];
+    let totalDurationMsAllTime = 0;
+    let totalWordsAllTime = 0;
+    let totalSessionsAllTime = 0;
+    let activeDaysLast30 = 0;
+
+    for (const row of dailyRows) {
+      if (!row.day_key || row.day_key.length < 10) continue;
+      const active = row.words_sum > 0 || row.duration_sum >= 5000;
+      dayAggMap.set(row.day_key, {
+        sessions: row.sessions_cnt,
+        words: row.words_sum,
+        durationMs: row.duration_sum,
+        errors: row.errors_sum,
+        active,
+      });
+      totalDurationMsAllTime += row.duration_sum;
+      totalWordsAllTime += row.words_sum;
+      totalSessionsAllTime += row.sessions_cnt;
+      if (active) {
+        activeDayKeys.push(row.day_key);
+        if (row.day_key >= startOf30Key && row.day_key <= todayPrefix) {
+          activeDaysLast30 += 1;
+        }
+      }
+    }
+
+    const weekPagesByDay = new Map<string, Set<number>>();
+    for (const row of weekPageRows) {
+      let set = weekPagesByDay.get(row.day_key);
+      if (!set) {
+        set = new Set<number>();
+        weekPagesByDay.set(row.day_key, set);
+      }
+      try {
+        const list = JSON.parse(row.pages_json) as unknown;
+        if (Array.isArray(list)) {
+          for (const p of list) {
+            if (typeof p === 'number' && Number.isInteger(p)) set.add(p);
+          }
+        }
+      } catch {
+        // ignore malformed row
+      }
+    }
+
+    const activeDaySet = new Set(activeDayKeys);
+    let bestStreakDays = 0;
+    let runLen = 0;
+    let prevEpochDay: number | null = null;
+    for (const key of activeDayKeys) {
+      const epochDay = Math.floor(Date.parse(`${key}T00:00:00Z`) / 86_400_000);
+      if (!Number.isFinite(epochDay)) continue;
+      if (prevEpochDay !== null && epochDay === prevEpochDay + 1) {
+        runLen += 1;
+      } else {
+        runLen = 1;
+      }
+      if (runLen > bestStreakDays) bestStreakDays = runLen;
+      prevEpochDay = epochDay;
+    }
+
+    const todayUtcMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const yesterdayKey = new Date(todayUtcMidnight - 86_400_000).toISOString().slice(0, 10);
+    let currentStreakDays = 0;
+    let streakCursorMs = activeDaySet.has(todayPrefix)
+      ? todayUtcMidnight
+      : activeDaySet.has(yesterdayKey)
+        ? todayUtcMidnight - 86_400_000
+        : -1;
+    while (streakCursorMs > 0) {
+      const k = new Date(streakCursorMs).toISOString().slice(0, 10);
+      if (!activeDaySet.has(k)) break;
+      currentStreakDays += 1;
+      streakCursorMs -= 86_400_000;
+    }
+
+    const last7Days: DailyActivityDay[] = [];
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const d = new Date(todayUtcMidnight - offset * 86_400_000);
+      const dateKey = d.toISOString().slice(0, 10);
+      const agg = dayAggMap.get(dateKey);
+      last7Days.push({
+        dateKey,
+        weekdayIndex: d.getUTCDay(),
+        wordsRecited: agg?.words ?? 0,
+        durationMs: agg?.durationMs ?? 0,
+        pagesCount: weekPagesByDay.get(dateKey)?.size ?? 0,
+        sessionsCount: agg?.sessions ?? 0,
+        active: agg?.active ?? false,
+      });
+    }
+
+    const todayAgg = dayAggMap.get(todayPrefix);
+    const todayWords = todayAgg?.words ?? 0;
+    const todayAccuracyPct =
+      todayWords > 0
+        ? Math.max(0, Math.min(100, Math.round(((todayWords - (todayAgg?.errors ?? 0)) / todayWords) * 100)))
+        : null;
+    const reviewedPagesCount = allCards.filter((c) => c.reps > 0 || c.lastReviewAt !== null).length;
+
+    const computePeriodStats = (period: StatsPeriod, minDayKey: string): PeriodActivityStats => {
+      let engagementMs = 0;
+      let recitationTimeMs = 0;
+      let words = 0;
+      let errors = 0;
+      let cleanRepeats = 0;
+      let versesRecited = 0;
+      const pagesSet = new Set<number>();
+
+      for (const s of allSessionStatsRows) {
+        const dayKey = s.ended_at ? s.ended_at.slice(0, 10) : '';
+        if (minDayKey && dayKey < minDayKey) continue;
+        engagementMs += s.duration_ms || 0;
+        if (s.mode !== 'listen') {
+          recitationTimeMs += s.duration_ms || 0;
+        }
+        words += s.words_recited || 0;
+        errors += s.confirmed_count || 0;
+        cleanRepeats += s.takrar_clean_count || 0;
+        if (s.words_recited > 0) {
+          if (s.from_ayah !== null && s.to_ayah !== null && s.to_ayah >= s.from_ayah) {
+            versesRecited += Math.min(
+              s.to_ayah - s.from_ayah + 1,
+              Math.max(1, Math.round(s.words_recited / 10))
+            );
+          } else {
+            versesRecited += Math.max(1, Math.round(s.words_recited / 12));
+          }
+        }
+        try {
+          const list = JSON.parse(s.pages_json) as unknown;
+          if (Array.isArray(list)) {
+            for (const p of list) {
+              if (typeof p === 'number' && Number.isInteger(p)) pagesSet.add(p);
+            }
+          }
+        } catch {
+          // ignore malformed pages_json
+        }
+      }
+
+      const dailyCombinedGoal = Math.max(1, dailyNewGoalPages + dailyRevisionGoalPages);
+      const completionPct =
+        period === 'lifetime'
+          ? Math.min(
+              100,
+              Math.round((Math.max(memorizedPages.length, pagesSet.size) / TOTAL_MUSHAF_PAGES) * 100)
+            )
+          : period === 'year'
+            ? Math.min(100, Math.round((pagesSet.size / TOTAL_MUSHAF_PAGES) * 100))
+            : period === 'month'
+              ? Math.min(100, Math.round((pagesSet.size / (dailyCombinedGoal * 30)) * 100))
+              : period === 'week'
+                ? Math.min(100, Math.round((pagesSet.size / (dailyCombinedGoal * 7)) * 100))
+                : Math.min(100, Math.round((pagesSet.size / dailyCombinedGoal) * 100));
+
+      return {
+        engagementMs,
+        completionPct,
+        versesRecited,
+        recitationTimeMs,
+        streakDays:
+          period === 'lifetime' || period === 'year' ? bestStreakDays : currentStreakDays,
+        deedsEstimated: Math.round(words * 43),
+        pagesPracticed: pagesSet.size,
+        cleanRepeats,
+        cleanAccuracyPct:
+          words > 0 ? Math.max(0, Math.min(100, Math.round(((words - errors) / words) * 100))) : null,
+      };
+    };
+
+    const statsByPeriod: Record<StatsPeriod, PeriodActivityStats> = {
+      day: computePeriodStats('day', todayPrefix),
+      week: computePeriodStats('week', startOf7Key),
+      month: computePeriodStats('month', startOf30Key),
+      year: computePeriodStats('year', startOfYearKey),
+      lifetime: computePeriodStats('lifetime', ''),
+    };
+
+    const activity: ActivitySummary = {
+      currentStreakDays,
+      bestStreakDays,
+      activeDaysLast30,
+      totalMinutesAllTime: Math.round(totalDurationMsAllTime / 60_000),
+      totalWordsAllTime,
+      totalSessionsAllTime,
+      todayMinutes: Math.round((todayAgg?.durationMs ?? 0) / 60_000),
+      todayAccuracyPct,
+      reviewedPagesCount,
+      last7Days,
+      statsByPeriod,
+    };
 
     return {
       sabaqRanges: ranges.filter((r) => r.tier === 'sabaq'),
@@ -1160,6 +1750,9 @@ export class RatilDatabase {
       todayWordsRecited: todayRows?.words_sum ?? 0,
       todayTakrarClean: todayRows?.takrar_sum ?? 0,
       recentSessions,
+      userProfile,
+      todayPlan,
+      activity,
     };
   }
 }

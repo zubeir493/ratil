@@ -8,6 +8,7 @@ import {
   preloadMushafFontsAround,
 } from '@/data/QcfFontManager';
 import { RatilOpeningScreen } from '@/components/ui/RatilOpeningScreen';
+import { useI18n } from '@/i18n/useI18n';
 import { loadUxStateSync } from '@/state/uxPersistence';
 import { DEFAULT_THEME, FONT_FAMILIES, THEMES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
@@ -26,6 +27,7 @@ export default function App() {
 
 function ReaderApp() {
   const [initialUx] = useState(() => loadUxStateSync());
+  const { t } = useI18n();
   const initialTheme = THEMES[initialUx.themeId] ?? DEFAULT_THEME;
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
@@ -76,7 +78,7 @@ function ReaderApp() {
           ]}
         >
           <Text style={[styles.backText, { color: initialTheme.accentText }]}>
-            ← Back to Mushaf Reader
+            {t('common.backToMushafReader')}
           </Text>
         </Pressable>
         <StatusBar style={initialTheme.tokens.isDark ? 'light' : 'dark'} />
@@ -91,7 +93,7 @@ function ReaderApp() {
           {fontError ? (
             <View style={[styles.fontWarn, { backgroundColor: DEFAULT_THEME.surface }]}>
               <Text style={{ color: DEFAULT_THEME.errorResolved, fontSize: 11, fontFamily: FONT_FAMILIES.uiMedium }}>
-                Font fallback active: {fontError}
+                {t('common.fontFallback', { error: fontError })}
               </Text>
             </View>
           ) : null}

@@ -80,6 +80,8 @@ export function SegmentedControl<T extends string>({
             {opt.icon?.(textColor)}
             <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.78}
               style={[
                 styles.label,
                 {
@@ -109,18 +111,19 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 36,
     borderRadius: RADII.segmentItem,
-    paddingHorizontal: 10,
+    paddingHorizontal: 6,
     paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
   activeItem: {
     borderWidth: StyleSheet.hairlineWidth,
   },
   label: {
     fontSize: 13.5,
-    lineHeight: 17,
+    lineHeight: 21,
+    flexShrink: 1,
   },
 });

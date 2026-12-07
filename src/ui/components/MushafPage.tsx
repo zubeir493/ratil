@@ -13,6 +13,7 @@ import {
 import { loadMushafPageFont } from '@/data/QcfFontManager';
 import decorations from '@/data/mushafDecoration.json';
 import { isWordVisibleInMask, type AutoRevealState } from '@/hifdh/autoRevealController';
+import { useI18n } from '@/i18n/useI18n';
 import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
 import {
   MUSHAF_PAGE_FOOTER_HEIGHT,
@@ -154,6 +155,7 @@ export const MushafPage = React.memo(function MushafPage({
   onDoubleTapWord,
   onPressAyahMarker,
 }: MushafPageProps) {
+  const { t } = useI18n();
   const [font, setFont] = useState<string | Readonly<Record<number, string>> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -399,7 +401,7 @@ export const MushafPage = React.memo(function MushafPage({
           {failed ? (
             <>
               <Text style={{ color: theme.textPrimary, fontFamily: FONT_FAMILIES.uiRegular }}>
-                Couldn’t load page {pageData.page}
+                {t('common.couldNotLoadPage', { page: pageData.page })}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -412,11 +414,11 @@ export const MushafPage = React.memo(function MushafPage({
                 }}
               >
                 <Text style={{ color: theme.accentText, fontFamily: FONT_FAMILIES.uiSemiBold }}>
-                  Retry
+                  {t('common.retry')}
                 </Text>
               </Pressable>
             </>
-          ) : <ActivityIndicator accessibilityLabel="Loading Mushaf page" color={theme.accent} />}
+          ) : <ActivityIndicator accessibilityLabel={t('common.loadingPage')} color={theme.accent} />}
         </View>
       )}
       {vertical && showPageFooter ? (

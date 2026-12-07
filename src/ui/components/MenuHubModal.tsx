@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowLeft, Flame, LayoutGrid, SlidersHorizontal, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SegmentedControl } from '@/components/ui';
+import { useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { FONT_FAMILIES, getRatilTokens } from '@/theme/tokens';
 import { DashboardScreen } from '@/ui/screens/DashboardScreen';
 import { HeatmapScreen } from '@/ui/screens/HeatmapScreen';
@@ -27,12 +28,12 @@ interface MenuHubModalProps {
 
 const SECTIONS: {
   id: HubSection;
-  label: string;
+  labelKey: TranslationKey;
   Icon: typeof LayoutGrid;
 }[] = [
-  { id: 'dashboard', label: 'Hifdh', Icon: LayoutGrid },
-  { id: 'heatmap', label: 'Heatmap', Icon: Flame },
-  { id: 'settings', label: 'Settings', Icon: SlidersHorizontal },
+  { id: 'dashboard', labelKey: 'menuHub.tabHifdh', Icon: LayoutGrid },
+  { id: 'heatmap', labelKey: 'menuHub.tabReview', Icon: Flame },
+  { id: 'settings', labelKey: 'menuHub.tabSettings', Icon: SlidersHorizontal },
 ];
 
 export function MenuHubModal({
@@ -45,6 +46,7 @@ export function MenuHubModal({
   onDatabaseChanged,
 }: MenuHubModalProps) {
   const insets = useSafeAreaInsets();
+  const { isRTL, dirStyle, t } = useI18n();
   const [section, setSection] = useState<HubSection>(initialSection);
 
   useEffect(() => {
@@ -54,10 +56,14 @@ export function MenuHubModal({
   }, [initialSection, visible]);
 
   const { theme } = settings;
-  const t = getRatilTokens(theme);
+  const tok = getRatilTokens(theme);
 
   const headerTitle =
-    section === 'settings' ? 'Settings' : section === 'heatmap' ? 'Stability' : 'Hifdh Hub';
+    section === 'settings'
+      ? t('menuHub.titleSettings')
+      : section === 'heatmap'
+        ? t('menuHub.titleReview')
+        : t('menuHub.titleHifdh');
 
   return (
     <Modal
@@ -71,8 +77,9 @@ export function MenuHubModal({
       <View
         style={[
           styles.root,
+          dirStyle,
           {
-            backgroundColor: t.surfaceChrome,
+            backgroundColor: tok.surfaceChrome,
             paddingLeft: insets.left,
             paddingRight: insets.right,
           },
@@ -83,36 +90,41 @@ export function MenuHubModal({
             styles.header,
             {
               paddingTop: Math.max(12, insets.top + 6),
-              borderBottomColor: t.hairline,
-              backgroundColor: t.surfaceChrome,
+              borderBottomColor: tok.hairline,
+              backgroundColor: tok.surfaceChrome,
             },
           ]}
         >
           <View style={styles.topRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Back to Mushaf"
+              accessibilityLabel={t('menuHub.backToMushaf')}
               onPress={onClose}
               style={({ pressed }) => [
                 styles.iconBtn,
-                { backgroundColor: pressed ? t.roseVeil : t.surfaceElevated },
+                { backgroundColor: pressed ? tok.roseVeil : tok.surfaceElevated },
               ]}
             >
-              <ArrowLeft size={19} strokeWidth={1.75} color={t.mushafInk} />
+              <ArrowLeft
+                size={19}
+                strokeWidth={1.75}
+                color={tok.mushafInk}
+                style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+              />
             </Pressable>
 
-            <Text style={[styles.title, { color: t.mushafInk }]}>{headerTitle}</Text>
+            <Text style={[styles.title, { color: tok.mushafInk }]}>{headerTitle}</Text>
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Close menu"
+              accessibilityLabel={t('menuHub.closeMenu')}
               onPress={onClose}
               style={({ pressed }) => [
                 styles.iconBtn,
-                { backgroundColor: pressed ? t.roseVeil : t.surfaceElevated },
+                { backgroundColor: pressed ? tok.roseVeil : tok.surfaceElevated },
               ]}
             >
-              <X size={19} strokeWidth={1.75} color={t.mushafInk} />
+              <X size={19} strokeWidth={1.75} color={tok.mushafInk} />
             </Pressable>
           </View>
 
@@ -121,9 +133,9 @@ export function MenuHubModal({
             theme={theme}
             onSelect={setSection}
             style={styles.segments}
-            options={SECTIONS.map(({ id, label, Icon }) => ({
+            options={SECTIONS.map(({ id, labelKey, Icon }) => ({
               id,
-              label,
+              label: t(labelKey),
               icon: (color) => <Icon size={15} strokeWidth={1.75} color={color} />,
             }))}
           />
@@ -165,6 +177,14 @@ export function MenuHubModal({
             >
               <SettingsContent
                 {...settings}
+                onOpenOnboarding={
+                  settings.onOpenOnboarding
+                    ? () => {
+                        onClose();
+                        settings.onOpenOnboarding?.();
+                      }
+                    : undefined
+                }
                 onOpenPhase1Diagnostics={
                   __DEV__ && settings.onOpenPhase1Diagnostics
                     ? () => {
