@@ -35,11 +35,20 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-dev-client',
     [
+      'expo-splash-screen',
+      {
+        image: './assets/images/ratil-arabic-logo.png',
+        imageWidth: 216,
+        resizeMode: 'contain',
+        backgroundColor: '#4A1120',
+      },
+    ],
+    [
       '@siteed/audio-studio',
       {
         enableBackgroundAudio: false,
         enableNotifications: false,
-        enablePhoneStateHandling: true,
+        enablePhoneStateHandling: false,
         enableDeviceDetection: false,
         iosBackgroundModes: {
           useAudio: false,

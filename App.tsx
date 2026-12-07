@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import {
   loadBundledMushafFonts,
@@ -12,6 +13,8 @@ import { useI18n } from '@/i18n/useI18n';
 import { loadUxStateSync } from '@/state/uxPersistence';
 import { DEFAULT_THEME, FONT_FAMILIES, THEMES } from '@/theme/tokens';
 import { MushafScreen } from '@/ui/screens/MushafScreen';
+
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function App() {
   return (
@@ -28,7 +31,13 @@ function ReaderApp() {
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
+  const nativeSplashHiddenRef = useRef(false);
   const handleSplashComplete = useCallback(() => setSplashDone(true), []);
+  const handleRootLayout = useCallback(() => {
+    if (nativeSplashHiddenRef.current) return;
+    nativeSplashHiddenRef.current = true;
+    void SplashScreen.hideAsync().catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -59,7 +68,10 @@ function ReaderApp() {
   }, [initialUx.activePage, splashDone]);
 
   return (
-    <View style={[styles.root, { backgroundColor: initialTheme.background }]}>
+    <View
+      onLayout={handleRootLayout}
+      style={[styles.root, { backgroundColor: initialTheme.background }]}
+    >
       {fontsLoaded ? (
         <>
           {fontError ? (
