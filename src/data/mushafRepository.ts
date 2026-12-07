@@ -189,6 +189,59 @@ export interface QpcPageWordToken {
   page: number;
 }
 
+export interface AyahPreviewWord {
+  word: number;
+  wordEnd?: number;
+  text: string;
+}
+
+/**
+ * Resolves clean Uthmanic Arabic words and word indices for a single ayah
+ * to render native high-speed previews in Review and Ayah sheets.
+ */
+export function getAyahWordsForPreview(
+  surah: number,
+  ayah: number,
+  pageHint?: number
+): { words: AyahPreviewWord[]; page: number } {
+  const meta = getSurahMeta(surah);
+  const startPage = pageHint ?? getPageForAyah(surah, ayah);
+  const endPage = meta?.endPage ?? startPage;
+  const words: AyahPreviewWord[] = [];
+  let firstPage = startPage;
+
+  for (let p = startPage; p <= Math.min(endPage, startPage + 2); p++) {
+    const pageData = getMushafPage(p);
+    let sawAyah = false;
+    let endedOnLaterAyah = false;
+    for (const line of pageData.lines) {
+      if (line.type !== 'text') continue;
+      for (const tok of line.tokens) {
+        if (tok.surah === surah && tok.ayah === ayah) {
+          sawAyah = true;
+          if (!tok.isMarkerOnly) {
+            if (words.length === 0) firstPage = p;
+            const cleaned = tok.text.replace(/^۞\s*/, '').trim();
+            if (cleaned) {
+              words.push({
+                word: tok.word,
+                ...(tok.wordEnd !== undefined && { wordEnd: tok.wordEnd }),
+                text: cleaned,
+              });
+            }
+          }
+        } else if (sawAyah) {
+          endedOnLaterAyah = true;
+        }
+      }
+    }
+    if (words.length > 0 && endedOnLaterAyah) {
+      break;
+    }
+  }
+  return { words, page: firstPage };
+}
+
 /**
  * Resolves the exact QPC V4 glyph token(s) and page font for a single WordRef.
  */

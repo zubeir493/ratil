@@ -1,8 +1,9 @@
 ﻿import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, Globe } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
-import { RatilButton, RatilSwitch, SegmentedControl } from '@/components/ui';
+import { DEFAULT_QARI_ID, QARI_CATALOG, getQariById } from '@/audio/qariAudio';
+import { RatilButton, RatilSwitch } from '@/components/ui';
 import { useI18n, type AppLanguage } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import {
@@ -23,6 +24,9 @@ export interface SettingsContentProps {
   vibrateOnMistake: boolean;
   pauseOnMistake: boolean;
   showStabilityHeatmap: boolean;
+  defaultQariId?: string;
+  planJuzCount?: number;
+  planRevisionPages?: number;
   isPreparingModel: boolean;
   listening: boolean;
   engineInfo: TilawaModelInfo | null;
@@ -33,6 +37,7 @@ export interface SettingsContentProps {
   onToggleVibrateOnMistake: (enabled: boolean) => void;
   onTogglePauseOnMistake: (enabled: boolean) => void;
   onToggleStabilityHeatmap: (enabled: boolean) => void;
+  onSelectDefaultQari?: (id: string) => void;
   onResetStabilityHeatmap?: () => Promise<void> | void;
   onOpenOnboarding?: () => void;
   onOpenPhase1Diagnostics?: () => void;
@@ -50,6 +55,9 @@ export function SettingsContent({
   vibrateOnMistake,
   pauseOnMistake,
   showStabilityHeatmap,
+  defaultQariId = DEFAULT_QARI_ID,
+  planJuzCount,
+  planRevisionPages,
   isPreparingModel,
   listening,
   engineError,
@@ -58,6 +66,7 @@ export function SettingsContent({
   onToggleVibrateOnMistake,
   onTogglePauseOnMistake,
   onToggleStabilityHeatmap,
+  onSelectDefaultQari,
   onResetStabilityHeatmap,
   onOpenOnboarding,
   onOpenPhase1Diagnostics,
@@ -66,23 +75,17 @@ export function SettingsContent({
   const { language, isRTL, dirStyle, textAlign, t, setLanguage } = useI18n();
   const normalizedTheme = normalizeThemeId(themeId);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [reciterExpanded, setReciterExpanded] = useState(false);
 
-  const languageOptions: {
-    id: AppLanguage;
-    label: string;
-    icon: (color: string) => React.ReactNode;
-  }[] = [
-    {
-      id: 'en',
-      label: t('settings.langEn'),
-      icon: (color) => <Globe size={14} strokeWidth={1.85} color={color} />,
-    },
-    {
-      id: 'ar',
-      label: t('settings.langAr'),
-      icon: (color) => <Globe size={14} strokeWidth={1.85} color={color} />,
-    },
+  const selectedQari = getQariById(defaultQariId);
+  const selectedQariLabel = language === 'ar' ? selectedQari.nameAr : selectedQari.shortName;
+
+  const languageChoices: { id: AppLanguage; label: string }[] = [
+    { id: 'en', label: t('settings.langEn') },
+    { id: 'ar', label: t('settings.langAr') },
   ];
+
+  const showPlanSection = Boolean(onOpenOnboarding || onResetStabilityHeatmap);
 
   return (
     <ScrollView
@@ -91,35 +94,27 @@ export function SettingsContent({
       contentContainerStyle={styles.scrollContent}
     >
       <View style={[styles.content, dirStyle]}>
-        {/* Group 0: Language (prominent switcher) */}
+        {/* Section 1: Reading */}
         <View style={styles.sectionBlock}>
-          <Text style={[styles.groupTitle, { color: tok.accentText, textAlign }]}>
-            {t('settings.language')}
-          </Text>
-          <SegmentedControl<AppLanguage>
-            options={languageOptions}
-            selectedId={language}
-            theme={theme}
-            onSelect={setLanguage}
-          />
-        </View>
-
-        {/* Group 1: Reading & Appearance */}
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.groupTitle, { color: tok.accentText, textAlign }]}>
+          <Text style={[styles.groupTitle, { color: tok.textMuted, textAlign }]}>
             {t('settings.groupAppearance')}
           </Text>
-          <View style={[styles.list, { borderTopColor: tok.hairline }]}>
-            <View style={[styles.row, { borderBottomColor: tok.hairline }]}>
-              <View style={styles.rowText}>
-                <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                  {t('settings.theme')}
-                </Text>
-              </View>
-              <View style={styles.themePills}>
+          <View
+            style={[
+              styles.insetGroupCard,
+              { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+            ]}
+          >
+            {/* Theme */}
+            <View style={styles.row}>
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.theme')}
+              </Text>
+              <View style={styles.pillGroup}>
                 {MUSHAF_THEME_OPTIONS.map(({ id }) => {
                   const active = normalizedTheme === id;
-                  const label = id === 'night' ? t('settings.themeNight') : t('settings.themeIvory');
+                  const label =
+                    id === 'night' ? t('settings.themeNight') : t('settings.themeIvory');
                   return (
                     <Pressable
                       key={id}
@@ -130,17 +125,17 @@ export function SettingsContent({
                         onSelectTheme(id);
                       }}
                       style={[
-                        styles.themeChip,
+                        styles.chip,
                         {
                           backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
-                          borderColor: active ? tok.brandPrimary : tok.borderStrong,
+                          borderColor: active ? tok.brandPrimary : tok.hairline,
                         },
                       ]}
                     >
                       <Text
                         style={[
-                          styles.themeChipText,
-                          { color: active ? tok.onBrand : tok.textMuted },
+                          styles.chipText,
+                          { color: active ? tok.onBrand : tok.textSecondary },
                         ]}
                       >
                         {label}
@@ -151,12 +146,13 @@ export function SettingsContent({
               </View>
             </View>
 
-            <View style={[styles.row, { borderBottomColor: tok.hairline }]}>
-              <View style={styles.rowText}>
-                <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                  {t('settings.burgundyMarks')}
-                </Text>
-              </View>
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
+            {/* Burgundy Ayah Marks */}
+            <View style={styles.row}>
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.burgundyMarks')}
+              </Text>
               <RatilSwitch
                 value={burgundyAyahMarks}
                 theme={theme}
@@ -164,166 +160,309 @@ export function SettingsContent({
                 onValueChange={(next) => onToggleBurgundyAyahMarks?.(next)}
               />
             </View>
+
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
+            {/* Language */}
+            <View style={styles.row}>
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.language')}
+              </Text>
+              <View style={styles.pillGroup}>
+                {languageChoices.map((opt) => {
+                  const active = language === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        setLanguage(opt.id);
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
+                          borderColor: active ? tok.brandPrimary : tok.hairline,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: active ? tok.onBrand : tok.textSecondary },
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
         </View>
 
-      {/* Group 2: Recitation */}
-      <View style={styles.sectionBlock}>
-        <Text style={[styles.groupTitle, { color: tok.accentText, textAlign }]}>
-          {t('settings.groupRecitation')}
-        </Text>
-        <View style={[styles.list, { borderTopColor: tok.hairline }]}>
-          <View style={[styles.row, { borderBottomColor: tok.hairline }]}>
-            <View style={styles.rowText}>
+        {/* Section 2: Recitation */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.groupTitle, { color: tok.textMuted, textAlign }]}>
+            {t('settings.groupRecitation')}
+          </Text>
+          <View
+            style={[
+              styles.insetGroupCard,
+              { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+            ]}
+          >
+            <View style={styles.row}>
               <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                 {t('settings.vibrateOnMistake')}
               </Text>
+              <RatilSwitch
+                value={vibrateOnMistake}
+                theme={theme}
+                accessibilityLabel={t('settings.vibrateOnMistake')}
+                onValueChange={onToggleVibrateOnMistake}
+              />
             </View>
-            <RatilSwitch
-              value={vibrateOnMistake}
-              theme={theme}
-              accessibilityLabel={t('settings.vibrateOnMistake')}
-              onValueChange={onToggleVibrateOnMistake}
-            />
-          </View>
 
-          <View style={[styles.row, { borderBottomColor: tok.hairline }]}>
-            <View style={styles.rowText}>
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
+            <View style={styles.row}>
               <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                 {t('settings.pauseOnMistake')}
               </Text>
+              <RatilSwitch
+                value={pauseOnMistake}
+                theme={theme}
+                accessibilityLabel={t('settings.pauseOnMistake')}
+                onValueChange={onTogglePauseOnMistake}
+              />
             </View>
-            <RatilSwitch
-              value={pauseOnMistake}
-              theme={theme}
-              accessibilityLabel={t('settings.pauseOnMistake')}
-              onValueChange={onTogglePauseOnMistake}
-            />
-          </View>
 
-          <View style={[styles.row, { borderBottomColor: tok.hairline }]}>
-            <View style={styles.rowText}>
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
+            <View style={styles.row}>
               <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                 {t('settings.mistakeHighlights')}
               </Text>
+              <RatilSwitch
+                value={showStabilityHeatmap}
+                theme={theme}
+                accessibilityLabel={t('settings.mistakeHighlights')}
+                onValueChange={onToggleStabilityHeatmap}
+              />
             </View>
-            <RatilSwitch
-              value={showStabilityHeatmap}
-              theme={theme}
-              accessibilityLabel={t('settings.mistakeHighlights')}
-              onValueChange={onToggleStabilityHeatmap}
-            />
-          </View>
 
-          {isPreparingModel ? (
-            <View style={[styles.expandedPanel, { borderBottomColor: tok.hairline }]}>
-              <View style={styles.busyRow}>
-                <ActivityIndicator size="small" color={tok.brandPrimary} />
-                <Text style={[styles.rowSub, { color: tok.textMuted, textAlign }]}>
-                  {t('settings.preparingSpeech')}
-                </Text>
-              </View>
-            </View>
-          ) : engineError ? (
-            <View style={[styles.expandedPanel, { borderBottomColor: tok.hairline }]}>
-              <Text style={[styles.rowSub, { color: tok.mistake, textAlign }]}>
-                {t('settings.speechIssue')}
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
+            {/* Default Reciter (Qari) */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('settings.defaultReciter')}: ${selectedQariLabel}`}
+              accessibilityState={{ expanded: reciterExpanded }}
+              onPress={() => {
+                triggerRatilHaptic('selection');
+                setReciterExpanded((prev) => !prev);
+              }}
+              style={({ pressed }) => [
+                styles.row,
+                pressed && { backgroundColor: tok.roseVeil },
+              ]}
+            >
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.defaultReciter')}
               </Text>
-            </View>
-          ) : null}
-        </View>
-      </View>
-
-      {/* Group 3: My Plan */}
-      {(onOpenOnboarding || onResetStabilityHeatmap || (__DEV__ && onOpenPhase1Diagnostics)) ? (
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.groupTitle, { color: tok.accentText, textAlign }]}>
-            {t('settings.groupPlan')}
-          </Text>
-          <View style={[styles.list, { borderTopColor: tok.hairline }]}>
-            {onOpenOnboarding ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('settings.editPlan')}
-                onPress={() => {
-                  triggerRatilHaptic('selection');
-                  onOpenOnboarding();
-                }}
-                style={({ pressed }) => [
-                  styles.row,
-                  { borderBottomColor: tok.hairline },
-                  pressed && { opacity: 0.75 },
-                ]}
-              >
-                <View style={styles.rowText}>
-                  <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                    {t('settings.editPlan')}
-                  </Text>
-                </View>
-                <ChevronRight
+              <View style={styles.trailingValueWrap}>
+                <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
+                  {selectedQariLabel}
+                </Text>
+                <ChevronDown
                   size={16}
                   strokeWidth={1.85}
                   color={tok.textMuted}
-                  style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                  style={{ transform: [{ rotate: reciterExpanded ? '180deg' : '0deg' }] }}
                 />
-              </Pressable>
-            ) : null}
+              </View>
+            </Pressable>
 
-            {onResetStabilityHeatmap ? (
-              <View style={[styles.row, { borderBottomColor: tok.hairline }]}>
-                <View style={styles.rowText}>
+            {reciterExpanded && (
+              <View style={[styles.qariAccordion, { backgroundColor: tok.surfaceChrome }]}>
+                {QARI_CATALOG.map((reciter, idx) => {
+                  const selected = reciter.id === selectedQari.id;
+                  const displayName = language === 'ar' ? reciter.nameAr : reciter.shortName;
+                  return (
+                    <React.Fragment key={reciter.id}>
+                      <View
+                        style={[
+                          idx === 0 ? styles.fullHairline : styles.qariSubHairline,
+                          { backgroundColor: tok.hairline },
+                        ]}
+                      />
+                      <Pressable
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected }}
+                        onPress={() => {
+                          triggerRatilHaptic('selection');
+                          setReciterExpanded(false);
+                          onSelectDefaultQari?.(reciter.id);
+                        }}
+                        style={({ pressed }) => [
+                          styles.qariOptionRow,
+                          selected && { backgroundColor: tok.roseVeil },
+                          pressed && !selected && { opacity: 0.78 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.qariOptionLabel,
+                            {
+                              color: selected ? tok.accentText : tok.mushafInk,
+                              textAlign,
+                            },
+                          ]}
+                        >
+                          {displayName}
+                        </Text>
+                        {selected ? (
+                          <Check size={16} strokeWidth={2.2} color={tok.brandPrimary} />
+                        ) : null}
+                      </Pressable>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
+            )}
+
+            {(isPreparingModel || engineError) && (
+              <>
+                <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+                <View style={styles.statusFooterRow}>
+                  {isPreparingModel ? (
+                    <View style={styles.busyRow}>
+                      <ActivityIndicator size="small" color={tok.brandPrimary} />
+                      <Text style={[styles.rowSub, { color: tok.textMuted, textAlign }]}>
+                        {t('settings.preparingSpeech')}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={[styles.rowSub, { color: tok.mistake, textAlign }]}>
+                      {t('settings.speechIssue')}
+                    </Text>
+                  )}
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+
+        {/* Section 3: My Plan */}
+        {showPlanSection ? (
+          <View style={styles.sectionBlock}>
+            <Text style={[styles.groupTitle, { color: tok.textMuted, textAlign }]}>
+              {t('settings.groupPlan')}
+            </Text>
+            <View
+              style={[
+                styles.insetGroupCard,
+                { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+              ]}
+            >
+              {onOpenOnboarding ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('settings.editPlan')}
+                  onPress={() => {
+                    triggerRatilHaptic('selection');
+                    onOpenOnboarding();
+                  }}
+                  style={({ pressed }) => [
+                    styles.row,
+                    pressed && { backgroundColor: tok.roseVeil },
+                  ]}
+                >
+                  <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                    {t('settings.editPlan')}
+                  </Text>
+                  <View style={styles.trailingValueWrap}>
+                    {planJuzCount !== undefined && planRevisionPages !== undefined ? (
+                      <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
+                        {t('settings.editPlanSummary', {
+                          juz: planJuzCount,
+                          rev: planRevisionPages,
+                        })}
+                      </Text>
+                    ) : null}
+                    <ChevronRight
+                      size={16}
+                      strokeWidth={1.85}
+                      color={tok.textMuted}
+                      style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
+                    />
+                  </View>
+                </Pressable>
+              ) : null}
+
+              {onOpenOnboarding && onResetStabilityHeatmap ? (
+                <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+              ) : null}
+
+              {onResetStabilityHeatmap ? (
+                <View style={styles.row}>
                   <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                     {t('settings.resetProgress')}
                   </Text>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={confirmReset ? t('common.tapToReset') : t('settings.resetProgress')}
-                  disabled={listening}
-                  onPress={() => {
-                    triggerRatilHaptic('selection');
-                    if (!confirmReset) {
-                      setConfirmReset(true);
-                      return;
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      confirmReset ? t('common.tapToReset') : t('settings.resetProgress')
                     }
-                    setConfirmReset(false);
-                    void onResetStabilityHeatmap();
-                  }}
-                  style={({ pressed }) => [
-                    styles.themeChip,
-                    {
-                      backgroundColor: confirmReset ? tok.mistakeSoft : tok.surfaceChrome,
-                      borderColor: confirmReset ? tok.mistake : tok.borderStrong,
-                      opacity: listening ? 0.5 : pressed ? 0.75 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.themeChipText,
-                      { color: confirmReset ? tok.mistakeText : tok.accentText },
+                    disabled={listening}
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      if (!confirmReset) {
+                        setConfirmReset(true);
+                        return;
+                      }
+                      setConfirmReset(false);
+                      void onResetStabilityHeatmap();
+                    }}
+                    style={({ pressed }) => [
+                      styles.chip,
+                      {
+                        backgroundColor: confirmReset ? tok.mistakeSoft : tok.surfaceChrome,
+                        borderColor: confirmReset ? tok.mistake : tok.borderStrong,
+                        opacity: listening ? 0.5 : pressed ? 0.78 : 1,
+                      },
                     ]}
                   >
-                    {confirmReset ? t('common.tapToReset') : t('common.reset')}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {__DEV__ && onOpenPhase1Diagnostics ? (
-              <View style={[styles.expandedPanel, { borderBottomColor: tok.hairline }]}>
-                <RatilButton
-                  label={t('settings.devCheck')}
-                  theme={theme}
-                  variant="outline"
-                  onPress={onOpenPhase1Diagnostics}
-                  fullWidth
-                />
-              </View>
-            ) : null}
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: confirmReset ? tok.mistakeText : tok.accentText },
+                      ]}
+                    >
+                      {confirmReset ? t('common.tapToReset') : t('common.reset')}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
           </View>
-        </View>
-      ) : null}
+        ) : null}
+
+        {__DEV__ && onOpenPhase1Diagnostics ? (
+          <View style={styles.devActionWrap}>
+            <RatilButton
+              label={t('settings.devCheck')}
+              theme={theme}
+              variant="outline"
+              onPress={onOpenPhase1Diagnostics}
+              fullWidth
+            />
+          </View>
+        ) : null}
       </View>
     </ScrollView>
   );
@@ -340,7 +479,7 @@ export function SettingsSheet({ visible, onClose, ...rest }: SettingsSheetProps)
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingBottom: 14,
+    paddingBottom: 16,
   },
   content: {
     gap: 20,
@@ -350,59 +489,101 @@ const styles = StyleSheet.create({
   },
   groupTitle: {
     fontFamily: FONT_FAMILIES.uiBold,
-    fontSize: 12.5,
-    lineHeight: 19,
-    letterSpacing: 0.2,
+    fontSize: 12,
+    lineHeight: 18,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    paddingHorizontal: 4,
   },
-  list: {
-    borderTopWidth: 1,
+  insetGroupCard: {
+    borderRadius: RADII.card,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
     gap: 12,
-  },
-  rowText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
   },
   rowTitle: {
     fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 14,
-    lineHeight: 22,
+    fontSize: 14.5,
+    lineHeight: 21,
+    flexShrink: 1,
   },
   rowSub: {
     fontFamily: FONT_FAMILIES.uiRegular,
     fontSize: 12,
     lineHeight: 18,
   },
-  themePills: {
+  alignedHairline: {
+    height: StyleSheet.hairlineWidth,
+    marginStart: 16,
+  },
+  fullHairline: {
+    height: StyleSheet.hairlineWidth,
+  },
+  pillGroup: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
-  themeChip: {
+  chip: {
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: RADII.chip,
     borderWidth: 1,
   },
-  themeChipText: {
+  chipText: {
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12,
     lineHeight: 18,
   },
-  expandedPanel: {
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+  trailingValueWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '58%',
+  },
+  trailingValueText: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  qariAccordion: {
+    paddingBottom: 2,
+  },
+  qariSubHairline: {
+    height: StyleSheet.hairlineWidth,
+    marginStart: 24,
+  },
+  qariOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 11,
     gap: 10,
+  },
+  qariOptionLabel: {
+    flex: 1,
+    fontFamily: FONT_FAMILIES.uiMedium,
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  statusFooterRow: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
   },
   busyRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  devActionWrap: {
+    paddingTop: 2,
   },
 });

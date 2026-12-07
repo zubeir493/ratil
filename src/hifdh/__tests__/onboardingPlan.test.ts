@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RatilDatabase, wrapExpoDatabase } from '@/data/db';
-import { getPageForAyah, TOTAL_MUSHAF_PAGES } from '@/data/mushafRepository';
+import { getAyahWordsForPreview, getPageForAyah, TOTAL_MUSHAF_PAGES } from '@/data/mushafRepository';
 import { MockSQLiteDatabase } from '@/engine/__tests__/mocks/expo-sqlite';
 import {
   buildMemorizedPagesFromJuz,
@@ -332,5 +332,147 @@ describe('Phase 2 Onboarding Quiz & Seeded Daily Plan', () => {
     expect(estimateKhatmaDays(604, 20)).toBe(31);
     expect(estimateKhatmaDays(500, 5)).toBe(100);
     expect(estimateKhatmaDays(500, 0)).toBeNull();
+  });
+
+  it('toggles single memorized Juz status, derives in-progress Juz, and ranks top 5 Needs Review ayahs with preview text', async () => {
+    const db = makeDb();
+    await db.init();
+    const now = new Date('2026-12-07T08:00:00Z');
+
+    // Start with Juz 30 memorized
+    await db.saveUserProfileAndSeedPlan({
+      journeyLevel: 'partial',
+      memorizedJuz: [30],
+      dailyNewGoalPages: 1,
+      dailyRevisionGoalPages: 5,
+      now,
+    });
+
+    // Record sessions in Juz 1 (page 2) and mistake/hesitation events across 6 ayahs
+    let sPage2 = createSessionReducerState({
+      hesitationThresholdMs: 2500,
+      activePassage: { surah: 2, fromAyah: 1, toAyah: 7 },
+      startedAtMs: 1000,
+    });
+    let cursorTimeMs = 1500;
+    const recordWordAndErrors = (
+      ayah: number,
+      confirmedCount: number,
+      hesitationCount: number
+    ) => {
+      cursorTimeMs += 200;
+      sPage2 = reduceSessionEvent(sPage2, {
+        type: 'position',
+        v: 1,
+        timeMs: cursorTimeMs,
+        referenceVersion: '3',
+        expected: { surah: 2, ayah, word: 1 },
+        state: 'locked',
+        observed: [
+          {
+            word: { surah: 2, ayah, word: 1 },
+            span: { start: { surah: 2, ayah, word: 1 }, end: { surah: 2, ayah, word: 1 } },
+            confidence: 0.94,
+            cost: 0.04,
+            per: 0.01,
+          },
+        ],
+      });
+      for (let h = 0; h < hesitationCount; h++) {
+        cursorTimeMs += 3200;
+        const targetWord = h + 2;
+        sPage2 = reduceSessionEvent(sPage2, {
+          type: 'position',
+          v: 1,
+          timeMs: cursorTimeMs,
+          referenceVersion: '3',
+          expected: { surah: 2, ayah, word: targetWord },
+          state: 'locked',
+          observed: [
+            {
+              word: { surah: 2, ayah, word: targetWord },
+              span: {
+                start: { surah: 2, ayah, word: 1 },
+                end: { surah: 2, ayah, word: targetWord },
+              },
+              confidence: 0.94,
+              cost: 0.04,
+              per: 0.01,
+            },
+          ],
+        });
+      }
+      for (let i = 0; i < confirmedCount; i++) {
+        cursorTimeMs += 50;
+        sPage2 = reduceSessionEvent(sPage2, {
+          type: 'checker',
+          v: 1,
+          id: `err_${ayah}_${i}`,
+          timeMs: cursorTimeMs,
+          state: 'confirmed',
+          errorClass: 'wrong_word',
+          location: { surah: 2, ayah, word: 2 },
+          confidence: 0.9,
+        });
+      }
+    };
+
+    recordWordAndErrors(2, 3, 0); // weight 6
+    recordWordAndErrors(3, 2, 1); // weight 5
+    recordWordAndErrors(4, 1, 1); // weight 3
+    recordWordAndErrors(5, 1, 0); // weight 2
+    recordWordAndErrors(6, 0, 2); // weight 2
+    recordWordAndErrors(7, 0, 1); // weight 1 (6th — trimmed by default limit 5)
+
+    await db.saveSessionTelemetry({
+      sessionId: 'juz1_rev',
+      mode: 'memorize',
+      primaryPage: 2,
+      summary: sPage2,
+      startedAt: new Date('2026-12-07T07:50:00Z'),
+      endedAt: now,
+    });
+
+    const summaryBeforeToggle = await db.getDashboardSummary(now);
+    expect(summaryBeforeToggle.userProfile?.memorizedJuz).toEqual([30]);
+    expect(summaryBeforeToggle.inProgressJuz).toEqual([1]);
+
+    // Toggling Juz 1 marks it memorized and moves it out of inProgressJuz
+    const toggledOn = await db.toggleMemorizedJuzStatus(1, now);
+    expect(toggledOn.memorizedJuz).toEqual([1, 30]);
+    expect(toggledOn.journeyLevel).toBe('partial');
+
+    const summaryAfterToggle = await db.getDashboardSummary(now);
+    expect(summaryAfterToggle.inProgressJuz).toEqual([]);
+
+    // Toggling Juz 1 off restores Juz 1 to in-progress (history preserved)
+    const toggledOff = await db.toggleMemorizedJuzStatus(1, now);
+    expect(toggledOff.memorizedJuz).toEqual([30]);
+    const summaryRestored = await db.getDashboardSummary(now);
+    expect(summaryRestored.inProgressJuz).toEqual([1]);
+
+    // Needs Review ranks top 5 ayahs by weighted severity (mistakes*2 + hesitations)
+    const needsReview = await db.getNeedsReviewAyahs({ limit: 5 });
+    expect(needsReview).toHaveLength(5);
+    expect(needsReview[0]).toMatchObject({
+      surah: 2,
+      ayah: 2,
+      mistakeCount: 3,
+      hesitationCount: 0,
+      focusWord: 2,
+    });
+    expect(needsReview[1]).toMatchObject({
+      surah: 2,
+      ayah: 3,
+      mistakeCount: 2,
+      hesitationCount: 1,
+    });
+    expect(needsReview.some((entry) => entry.ayah === 7)).toBe(false);
+
+    // Native Uthmanic ayah word preview helper returns clean Arabic tokens for rendering
+    const preview = getAyahWordsForPreview(2, 2, 2);
+    expect(preview.page).toBe(2);
+    expect(preview.words.length).toBeGreaterThanOrEqual(7);
+    expect(preview.words[1]?.text.length).toBeGreaterThan(0);
   });
 });

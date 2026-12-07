@@ -2952,8 +2952,12 @@ export function useRecitationSession({
       theme: ThemePalette;
       themeId: MushafThemeId;
       burgundyAyahMarks: boolean;
+      defaultQariId?: string;
+      planJuzCount?: number;
+      planRevisionPages?: number;
       onToggleBurgundyAyahMarks: (enabled: boolean) => void;
       onSelectTheme: (id: MushafThemeId) => void;
+      onSelectDefaultQari?: (id: string) => void;
       onOpenOnboarding?: () => void;
       onOpenPhase1Diagnostics?: () => void;
     }): SettingsContentProps => ({

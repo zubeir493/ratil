@@ -222,6 +222,19 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
   });
 
   const { stopListening, stopVoiceSearch, clearToast, clearReviewNotice, clearLiveMistakes } = recitation;
+
+  useEffect(() => {
+    let active = true;
+    void getRatilDatabase()
+      .then((db) => db.getUserProfile())
+      .then((profile) => {
+        if (active) setUserProfile(profile);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [recitation.heatmapRevision]);
   const qari = useQariPlayer({
     activePage,
     activePageRef,
@@ -556,12 +569,29 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         theme,
         themeId,
         burgundyAyahMarks,
+        defaultQariId: qari.qariProfile.id,
+        planJuzCount: userProfile?.memorizedJuz.length,
+        planRevisionPages: userProfile?.dailyRevisionGoalPages,
         onToggleBurgundyAyahMarks: toggleBurgundyAyahMarks,
         onSelectTheme: selectPalette,
+        onSelectDefaultQari: qari.selectQari,
         onOpenOnboarding: openOnboardingEditor,
         onOpenPhase1Diagnostics: __DEV__ ? onOpenPhase1Diagnostics : undefined,
       }),
-    [burgundyAyahMarks, onOpenPhase1Diagnostics, openOnboardingEditor, recitation, selectPalette, theme, themeId, toggleBurgundyAyahMarks]
+    [
+      burgundyAyahMarks,
+      onOpenPhase1Diagnostics,
+      openOnboardingEditor,
+      qari.qariProfile.id,
+      qari.selectQari,
+      recitation,
+      selectPalette,
+      theme,
+      themeId,
+      toggleBurgundyAyahMarks,
+      userProfile?.dailyRevisionGoalPages,
+      userProfile?.memorizedJuz.length,
+    ]
   );
 
   const pageMeta = getPageMeta(activePage);

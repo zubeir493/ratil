@@ -147,6 +147,7 @@ export function MenuHubModal({
               theme={theme}
               refreshSignal={refreshSignal}
               embedded
+              onDatabaseChanged={onDatabaseChanged}
               onJumpToMushaf={(opts) => {
                 onClose();
                 onJumpToMushaf(opts);

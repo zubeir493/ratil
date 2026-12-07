@@ -77,6 +77,18 @@ export interface WordEventLogEntry {
   occurrences: number;
 }
 
+export interface NeedsReviewAyahEntry {
+  surah: number;
+  ayah: number;
+  pageNumber: number;
+  mistakeCount: number;
+  hesitationCount: number;
+  totalCount: number;
+  focusWord: number;
+  mutashabihatPairId: string | null;
+  lastOccurredAt: string;
+}
+
 export interface PageHeatmapSummary {
   page: number;
   juz: number;
@@ -171,6 +183,7 @@ export interface DashboardSummary {
   recentSessions: SessionRecord[];
   userProfile: UserProfileRecord | null;
   todayPlan: TodayPlanSummary;
+  inProgressJuz: number[];
   activity: ActivitySummary;
 }
 
@@ -1092,6 +1105,77 @@ export class RatilDatabase {
     }));
   }
 
+  /**
+   * Returns up to `limit` distinct ayahs (default 5) ranked by recurring
+   * recitation mistakes and hesitations for the Review tab's Needs Review list.
+   */
+  async getNeedsReviewAyahs(options: {
+    pageNumber?: number;
+    limit?: number;
+  } = {}): Promise<NeedsReviewAyahEntry[]> {
+    await this.init();
+    const conditions = [`event_type IN ('confirmed', 'mutashabihat', 'hesitation')`];
+    const params: unknown[] = [];
+
+    if (options.pageNumber !== undefined) {
+      conditions.push(`page_number = ?`);
+      params.push(clampPage(options.pageNumber));
+    }
+
+    const limit = Math.max(1, Math.min(25, options.limit ?? 5));
+    const rows = await this.db.getAllAsync<{
+      surah: number;
+      ayah: number;
+      word: number;
+      page_number: number;
+      event_type: string;
+      mutashabihat_pair_id: string | null;
+      created_at: string;
+    }>(
+      `SELECT surah, ayah, word, page_number, event_type, mutashabihat_pair_id, created_at
+       FROM word_events
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY created_at DESC`,
+      params
+    );
+
+    const byAyah = new Map<string, NeedsReviewAyahEntry>();
+    for (const row of rows) {
+      const key = `${row.surah}:${row.ayah}`;
+      const isMistake = row.event_type === 'confirmed' || row.event_type === 'mutashabihat';
+      const existing = byAyah.get(key);
+      if (!existing) {
+        byAyah.set(key, {
+          surah: row.surah,
+          ayah: row.ayah,
+          pageNumber: options.pageNumber !== undefined ? row.page_number : getPageForAyah(row.surah, row.ayah),
+          mistakeCount: isMistake ? 1 : 0,
+          hesitationCount: row.event_type === 'hesitation' ? 1 : 0,
+          totalCount: 1,
+          focusWord: Math.max(1, row.word),
+          mutashabihatPairId: row.mutashabihat_pair_id,
+          lastOccurredAt: row.created_at,
+        });
+      } else {
+        if (isMistake) existing.mistakeCount += 1;
+        else existing.hesitationCount += 1;
+        existing.totalCount += 1;
+        if (!existing.mutashabihatPairId && row.mutashabihat_pair_id) {
+          existing.mutashabihatPairId = row.mutashabihat_pair_id;
+        }
+      }
+    }
+
+    return Array.from(byAyah.values())
+      .sort((a, b) => {
+        const weightDiff =
+          b.mistakeCount * 2 + b.hesitationCount - (a.mistakeCount * 2 + a.hesitationCount);
+        if (weightDiff !== 0) return weightDiff;
+        return b.lastOccurredAt.localeCompare(a.lastOccurredAt);
+      })
+      .slice(0, limit);
+  }
+
   async getHifdhRanges(now: Date = new Date()): Promise<HifdhRangeRecord[]> {
     await this.init();
     const rows = await this.db.getAllAsync<RawRangeRow>(
@@ -1393,6 +1477,46 @@ export class RatilDatabase {
       profile: saved!,
       seededCardsCount: cardsToUpsert.length,
     };
+  }
+
+  /**
+   * Toggles a single Juz (1..30) in the user's memorized set directly from the
+   * Hifdh progress strip while preserving real review history on FSRS cards.
+   */
+  async toggleMemorizedJuzStatus(
+    juz: number,
+    now: Date = new Date()
+  ): Promise<UserProfileRecord> {
+    const safeJuz = Math.max(1, Math.min(30, Math.trunc(juz)));
+    const existing = await this.getUserProfile();
+    const currentSet = new Set(existing?.memorizedJuz ?? []);
+    if (currentSet.has(safeJuz)) {
+      currentSet.delete(safeJuz);
+    } else {
+      currentSet.add(safeJuz);
+    }
+    const nextJuz = Array.from(currentSet).sort((a, b) => a - b);
+    const nextLevel: JourneyLevel =
+      nextJuz.length === 0 ? 'starting' : nextJuz.length === 30 ? 'hafiz' : 'partial';
+
+    let nextNewGoal: DailyNewGoalPages =
+      existing?.dailyNewGoalPages ?? DEFAULT_DAILY_NEW_GOAL_PAGES;
+    if (nextLevel === 'hafiz') {
+      nextNewGoal = 0;
+    } else if (existing?.journeyLevel === 'hafiz' && nextNewGoal === 0) {
+      nextNewGoal = DEFAULT_DAILY_NEW_GOAL_PAGES;
+    }
+
+    const res = await this.saveUserProfileAndSeedPlan({
+      journeyLevel: nextLevel,
+      memorizedJuz: nextJuz,
+      dailyNewGoalPages: nextNewGoal,
+      dailyRevisionGoalPages:
+        existing?.dailyRevisionGoalPages ?? DEFAULT_DAILY_REVISION_GOAL_PAGES,
+      skipped: existing?.onboardingSkipped ?? false,
+      now,
+    });
+    return res.profile;
   }
 
   async getDashboardSummary(now: Date = new Date()): Promise<DashboardSummary> {
@@ -1752,6 +1876,33 @@ export class RatilDatabase {
       recentSessions,
       userProfile,
       todayPlan,
+      inProgressJuz: (() => {
+        const memorizedJuzSet = new Set(memorizedJuz);
+        const touchedJuz = new Set<number>();
+        for (const card of allCards) {
+          if (card.reps > 0 || card.lastReviewAt !== null) {
+            const j = getPageMeta(card.pageNumber).juz;
+            if (!memorizedJuzSet.has(j)) touchedJuz.add(j);
+          }
+        }
+        for (const row of allSessionStatsRows) {
+          if ((row.words_recited || 0) <= 0) continue;
+          try {
+            const pages = JSON.parse(row.pages_json) as unknown;
+            if (Array.isArray(pages)) {
+              for (const p of pages) {
+                if (typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= TOTAL_MUSHAF_PAGES) {
+                  const j = getPageMeta(p).juz;
+                  if (!memorizedJuzSet.has(j)) touchedJuz.add(j);
+                }
+              }
+            }
+          } catch {
+            // ignore malformed row
+          }
+        }
+        return Array.from(touchedJuz).sort((a, b) => a - b);
+      })(),
       activity,
     };
   }
