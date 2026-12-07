@@ -10,6 +10,7 @@ export interface WordAppearance {
   bookmarked: boolean;
   qariTurn?: boolean;
   qariActive?: boolean;
+  ayahSelected?: boolean;
 }
 
 export interface MushafAppearanceOptions {
@@ -37,11 +38,12 @@ export function mushafAppearanceScript(
     gold: t.brandGold,
     qariBg: t.goldTintBg,
     qariCursor: t.goldTintBorder,
+    ayahSelected: t.roseVeilStrong,
     markerAccent: burgundyMarks ? t.brandPrimary : t.mushafInk,
   };
   let activeIndex = -1;
   const classes = states.map(
-    ({ visible, active, error, bookmarked, qariTurn, qariActive }, idx) => {
+    ({ visible, active, error, bookmarked, qariTurn, qariActive, ayahSelected }, idx) => {
       if (active || qariActive) activeIndex = idx;
       return [
         'word',
@@ -49,6 +51,7 @@ export function mushafAppearanceScript(
         active && 'locked',
         qariTurn && 'qari',
         qariActive && 'qari-word',
+        ayahSelected && 'ayah-selected',
         error,
         bookmarked && 'marked',
       ]
@@ -82,8 +85,8 @@ function buildFontAndPaletteCss(family: string, suffix: string, fontData: string
 @font-palette-values --ratil-night${suffix} {
   font-family:${family};base-palette:5;
   override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
-    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C96A7E,11 #C96A7E,12 #121011,
-    13 #C96A7E,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
+    6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #932942,11 #932942,12 #121011,
+    13 #932942,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
 }
 @font-palette-values --ratil-night-neutral${suffix} {
   font-family:${family};base-palette:5;
@@ -154,6 +157,7 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
 .hl.resolved {background:var(--resolvedBg)}
 .hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}
 .hl.qari {background:var(--qariBg)}
+.hl.ayah-selected {background:var(--ayahSelected);border-radius:3px}
 .hl.locked {background:var(--locked)}
 #cursor {
   position:fixed; left:0; top:0; width:0; height:0;
@@ -357,6 +361,7 @@ const paintHighlights = (classes, activeIndex) => {
       i++;
     }
   };
+  emitRun('ayah-selected', (cls) => hasClass(cls, 'ayah-selected'), null);
   emitRun('qari', (cls) => hasClass(cls, 'qari'), null);
   for (let t = 0; t < TONES.length; t++) {
     const tone = TONES[t];

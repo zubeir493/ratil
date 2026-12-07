@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
 import { AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RotateCw } from 'lucide-react-native';
@@ -13,7 +14,11 @@ import {
 } from '@/data/mushafRepository';
 import { preloadMushafFontsAround } from '@/data/QcfFontManager';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
-import { getRatilDatabase } from '@/data/db';
+import { getRatilDatabase, type AyahBookmarkRecord } from '@/data/db';
+import {
+  AyahActionSheet,
+  type AyahSelectionTarget,
+} from '@/ui/components/AyahActionSheet';
 import type { UserProfileRecord } from '@/hifdh/dailyPlan';
 import {
   computePageStartFrontier,
@@ -85,6 +90,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     initialUx.hasCompletedOnboarding ? 'closed' : 'first-launch'
   );
   const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
+  const [selectedAyah, setSelectedAyah] = useState<AyahSelectionTarget | null>(null);
+  const [ayahBookmarks, setAyahBookmarks] = useState<AyahBookmarkRecord[]>([]);
+  const [bookmarksRevision, setBookmarksRevision] = useState(0);
   const [initialBlindSetup] = useState(() => {
     if (initialUx.activeMode === 'reveal') {
       return { revealActive: true, blindFloor: null };
@@ -223,6 +231,23 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const { stopListening, stopVoiceSearch, clearToast, clearReviewNotice, clearLiveMistakes } = recitation;
 
+  const bumpAyahBookmarks = useCallback(() => {
+    setBookmarksRevision((rev) => rev + 1);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getRatilDatabase()
+      .then((db) => db.getAyahBookmarks())
+      .then((list) => {
+        if (active) setAyahBookmarks(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [bookmarksRevision]);
+
   useEffect(() => {
     let active = true;
     void getRatilDatabase()
@@ -267,7 +292,11 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     activeMode === 'test' &&
     (testSession.viewPhase === 'countdown' || testSession.viewPhase === 'active');
   freezeCanvasRef.current =
-    panel !== null || modePickerOpen || testSession.setupModalOpen || onboardingState !== 'closed';
+    panel !== null ||
+    modePickerOpen ||
+    testSession.setupModalOpen ||
+    onboardingState !== 'closed' ||
+    selectedAyah !== null;
   const {
     stopAndClearReveal, enterRevealMode, pauseRevealTimer, onPageCommitted,
     getEffectiveRevealedCount, getWarmRevealMap, isAnyWordHiddenInMask, toggleAyahMask,
@@ -490,6 +519,12 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
     );
   }, [canvasSize.width, isTestLiveCanvas, testSession.continuousQuestionPageData]);
 
+  const handleLongPressAyah = useCallback((surah: number, ayah: number) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const page = getPageForAyah(surah, ayah) || activePageRef.current;
+    setSelectedAyah({ surah, ayah, page });
+  }, []);
+
   const renderPage = useCallback((page: number, onPaint: (ready: boolean) => void) => {
     const pageData = getMushafPage(page);
     const pageQariTurnAyahs =
@@ -522,6 +557,11 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         activeQariTurnWord={
           activeQariTurnWordPage === page ? alternate.activeQariTurnWord : null
         }
+        selectedAyah={
+          selectedAyah && pageData.ayahKeys.includes(`${selectedAyah.surah}:${selectedAyah.ayah}`)
+            ? { surah: selectedAyah.surah, ayah: selectedAyah.ayah }
+            : null
+        }
         alwaysVisibleAyahKeys={
           activeMode === 'alternate' ? alternate.visibleAyahKeys : undefined
         }
@@ -535,18 +575,19 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onTapErrorWord={recitation.handleTapErrorWord}
         onDoubleTapWord={recitation.handleDoubleTapWord}
         onPressAyahMarker={handlePressAyahMarker}
+        onLongPressAyah={handleLongPressAyah}
       />
     );
   }, [
     activeListenPage, activeListenWordPage, activeMode, activePage, activeQariTurnWordPage,
     alternate.activeQariTurnAyahs, alternate.activeQariTurnWord, alternate.visibleAyahKeys,
     burgundyAyahMarks, canvasSize.height, canvasSize.width,
-    getEffectiveRevealedCount, handlePressAyahMarker, lockedPage,
+    getEffectiveRevealedCount, handleLongPressAyah, handlePressAyahMarker, lockedPage,
     overlays.bookmarksByPage, overlays.errorsByPage, qari.activeAyah, qari.activeWord,
     qari.supportsAyahTracking, recitation.blockedWordIds, recitation.handleDoubleTapWord,
     recitation.handleTapErrorWord, recitation.lockedWord, reveal.autoReveal,
     reveal.blindMode, reveal.manuallyRevealedWords, reveal.peekWord,
-    theme, warmReveal,
+    selectedAyah, theme, warmReveal,
   ]);
 
   const hideToastExpectedWord = useMemo(() => {
@@ -596,7 +637,9 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
 
   const pageMeta = getPageMeta(activePage);
   const noticeTop = insets.top + 62;
-  const pageBookmarksCount = Object.keys(overlays.bookmarksByPage[activePage] ?? EMPTY_BOOKMARKS).length;
+  const pageBookmarksCount =
+    Object.keys(overlays.bookmarksByPage[activePage] ?? EMPTY_BOOKMARKS).length +
+    ayahBookmarks.filter((b) => b.pageNumber === activePage).length;
 
   const activeNotice = placeholderNotice
     ? { text: placeholderNotice, accent: false, onPress: clearPlaceholderNotice, icon: false }
@@ -910,7 +953,27 @@ export function MushafScreen({ onOpenPhase1Diagnostics }: MushafScreenProps) {
         onClose={() => setModePickerOpen(false)} onSelectMode={handleSelectMode}
       />
 
-      <JumpSheet visible={panel === 'contents'} theme={theme} currentPage={activePage} onClose={closePanel} onJumpToPage={jumpFromSheet} />
+      <JumpSheet
+        visible={panel === 'contents'}
+        theme={theme}
+        currentPage={activePage}
+        bookmarksRevision={bookmarksRevision}
+        onClose={closePanel}
+        onJumpToPage={jumpFromSheet}
+        onBookmarksChanged={bumpAyahBookmarks}
+      />
+
+      <AyahActionSheet
+        visible={selectedAyah !== null}
+        theme={theme}
+        target={selectedAyah}
+        onClose={() => setSelectedAyah(null)}
+        onBookmarksChanged={bumpAyahBookmarks}
+        onOpenMutashabihat={(slip) => {
+          setSelectedAyah(null);
+          recitation.setModalMutashabihatSlip(slip);
+        }}
+      />
 
       <SearchSheet
         visible={panel === 'search'} theme={theme}

@@ -37,8 +37,6 @@ export interface SearchSheetProps {
   onStopVoiceSearch: () => Promise<void>;
 }
 
-const QUICK_REFS = ['1:1', '2:255', '18:10', '36:1', '112:1'] as const;
-
 export function SearchSheet({
   visible,
   theme,
@@ -220,20 +218,6 @@ export function SearchSheet({
           <Text style={[styles.hintBody, { color: theme.textMuted, textAlign }]}>
             {t('searchSheet.hintBody')}
           </Text>
-          <View style={styles.quickRow}>
-            {QUICK_REFS.map((ref) => (
-              <Pressable
-                key={ref}
-                onPress={() => setQuery(ref)}
-                style={[
-                  styles.quickChip,
-                  { backgroundColor: tok.roseVeil, borderColor: tok.roseVeilBorder },
-                ]}
-              >
-                <Text style={[styles.quickChipText, { color: tok.accentText }]}>{ref}</Text>
-              </Pressable>
-            ))}
-          </View>
           {recentSearches.length > 0 && (
             <View style={styles.recentSection}>
               <Text style={[styles.recentLabel, { color: theme.textMuted, textAlign }]}>
@@ -285,7 +269,9 @@ export function SearchSheet({
             >
               <View style={styles.resultTop}>
                 <Text style={[styles.resultMeta, { color: tok.accentText, textAlign }]}>
-                  {formatSurahName(item.surah)} · {item.surah}:{item.ayah}
+                  {item.matchedBy === 'page'
+                    ? `${t('common.pageNum', { page: item.page })} · ${formatSurahName(item.surah)} ${item.surah}:${item.ayah}`
+                    : `${formatSurahName(item.surah)} · ${item.surah}:${item.ayah}`}
                 </Text>
                 <View style={styles.resultBadges}>
                   {item.matchedBy === 'voice' && item.confidence !== undefined && (

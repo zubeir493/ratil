@@ -317,6 +317,19 @@ it('applies KFGQPC V4 WOFF2 font, burgundy CPAL ayah marks, 90deg corners, and u
     { burgundyAyahMarks: true }
   );
   expect(burgundyScript).toContain('"night"');
+  expect(html).toContain('.hl.ayah-selected');
+
+  const selectedAyahScript = mushafAppearanceScript(
+    THEMES.ivory,
+    geometry.words.map((_, idx) => ({
+      visible: true,
+      active: false,
+      error: null,
+      bookmarked: false,
+      ayahSelected: idx < 3,
+    }))
+  );
+  expect(selectedAyahScript).toContain('word ayah-selected');
 
   // Verify Madani V4 Page 1 keeps line 5 (1:4+5) and page 531 keeps 54:50
   const p1 = getMushafPage(1);

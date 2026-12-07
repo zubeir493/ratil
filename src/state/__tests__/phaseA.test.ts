@@ -103,6 +103,29 @@ describe('Phase A: Offline Arabic Quran Search (mushaf-qpc4)', () => {
 
     const kahfByName = searchQuranAyahs('Kahf');
     expect(kahfByName.some((r) => r.surah === 18 && r.ayah === 1)).toBe(true);
+
+    // Direct page lookup (`pg 434`, `ص 434`, `434`) & Fatir reference/name
+    const pgEn = searchQuranAyahs('pg 434');
+    expect(pgEn).toHaveLength(1);
+    expect(pgEn[0]?.page).toBe(434);
+    expect(pgEn[0]?.matchedBy).toBe('page');
+    expect(pgEn[0]?.surah).toBe(34);
+
+    const pgAr = searchQuranAyahs('ص ٤٣٤');
+    expect(pgAr).toHaveLength(1);
+    expect(pgAr[0]?.page).toBe(434);
+    expect(pgAr[0]?.matchedBy).toBe('page');
+
+    const numericPage = searchQuranAyahs('434');
+    expect(numericPage[0]?.page).toBe(434);
+    expect(numericPage[0]?.matchedBy).toBe('page');
+
+    const fatirRef = searchQuranAyahs('35:1');
+    expect(fatirRef[0]?.page).toBe(434);
+    const fatirEn = searchQuranAyahs('Fatir');
+    expect(fatirEn.some((r) => r.surah === 35 && r.ayah === 1)).toBe(true);
+    const fatirAr = searchQuranAyahs('فاطر');
+    expect(fatirAr.some((r) => r.surah === 35 && r.ayah === 1)).toBe(true);
   });
 
   it('resolves Tilawa PositionEvent candidates into SearchSheet voice results', () => {

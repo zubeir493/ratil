@@ -1,6 +1,6 @@
 import type { PositionEvent, WordRef } from '@tilawa/core';
 import rawPagesJson from '@/data/mushaf-qpc4.json';
-import { getPageForAyah, getSurahMeta } from '@/data/mushafRepository';
+import { getMushafPage, getPageForAyah, getSurahMeta, TOTAL_MUSHAF_PAGES } from '@/data/mushafRepository';
 
 interface CompactToken {
   m?: 1;
@@ -42,7 +42,7 @@ export interface QuranSearchResult {
   surahNameSimple: string;
   surahNameArabic: string;
   text: string;
-  matchedBy: 'reference' | 'text' | 'voice';
+  matchedBy: 'reference' | 'page' | 'text' | 'voice';
   confidence?: number;
 }
 
@@ -195,13 +195,43 @@ export function getSearchableAyah(surah: number, ayah: number): SearchableAyah |
   return map.get(`${surah}:${ayah}`) ?? null;
 }
 
+function buildPageMatchResult(
+  pageNumber: number,
+  map: Map<string, SearchableAyah>,
+  list: SearchableAyah[]
+): QuranSearchResult | null {
+  if (pageNumber < 1 || pageNumber > TOTAL_MUSHAF_PAGES) return null;
+  const pageData = getMushafPage(pageNumber);
+  const firstTok = pageData.recitableTokens[0];
+  const exact = firstTok ? map.get(`${firstTok.surah}:${firstTok.ayah}`) : list.find((a) => a.page === pageNumber);
+  if (!exact) return null;
+  return {
+    key: `page:${pageNumber}:${exact.key}`,
+    surah: exact.surah,
+    ayah: exact.ayah,
+    page: pageNumber,
+    surahNameSimple: exact.surahNameSimple,
+    surahNameArabic: exact.surahNameArabic,
+    text: exact.text,
+    matchedBy: 'page',
+  };
+}
+
 export function searchQuranAyahs(rawQuery: string, limit = 40): QuranSearchResult[] {
   const trimmed = normalizeDigits(rawQuery.trim());
   if (!trimmed) return [];
 
   const { list, map } = ensureIndex();
 
-  // Direct `surah:ayah` or `surah/ayah` lookup (e.g., 2:255)
+  // Direct page lookup (`pg 434`, `p.434`, `page 434`, `ص 434`, `صفحة 434`)
+  const explicitPageMatch = /^(?:pg|page|p|ص|صفحة|صفحه)\.?\s*(\d{1,3})$/i.exec(trimmed);
+  if (explicitPageMatch) {
+    const pageNum = Number(explicitPageMatch[1]);
+    const pageHit = buildPageMatchResult(pageNum, map, list);
+    return pageHit ? [pageHit] : [];
+  }
+
+  // Direct `surah:ayah` or `surah/ayah` lookup (e.g., 35:1)
   const refMatch = /^(\d{1,3})\s*[:/]\s*(\d{1,3})$/.exec(trimmed);
   if (refMatch) {
     const s = Number(refMatch[1]);
@@ -234,6 +264,16 @@ export function searchQuranAyahs(rawQuery: string, limit = 40): QuranSearchResul
   if (isLatinOrNumeric) {
     if (asciiLower.length < 2 && !/^\d+$/.test(asciiLower)) return [];
     const results: QuranSearchResult[] = [];
+    if (/^\d{1,3}$/.test(asciiLower)) {
+      const numericPage = Number(asciiLower);
+      const pageHit = buildPageMatchResult(numericPage, map, list);
+      if (pageHit && numericPage > 114) {
+        return [pageHit];
+      }
+      if (pageHit) {
+        results.push(pageHit);
+      }
+    }
     for (const item of list) {
       if (item.ayah !== 1) continue;
       if (
@@ -260,8 +300,25 @@ export function searchQuranAyahs(rawQuery: string, limit = 40): QuranSearchResul
 
   const exactStarts: QuranSearchResult[] = [];
   const containsMatches: QuranSearchResult[] = [];
+  const surahHeaderMatches: QuranSearchResult[] = [];
 
   for (const item of list) {
+    if (item.ayah === 1) {
+      const surahArNorm = stripMarksAndNormalizeLetters(item.surahNameArabic);
+      if (surahArNorm && (surahArNorm === qStripped || surahArNorm.includes(qStripped))) {
+        surahHeaderMatches.push({
+          key: item.key,
+          surah: item.surah,
+          ayah: item.ayah,
+          page: item.page,
+          surahNameSimple: item.surahNameSimple,
+          surahNameArabic: item.surahNameArabic,
+          text: item.text,
+          matchedBy: 'reference',
+        });
+      }
+    }
+
     const startsWith =
       (qStripped.length >= 2 && item.strippedFull.startsWith(qStripped)) ||
       (qExpanded.length >= 2 && item.expandedFull.startsWith(qExpanded));
@@ -292,7 +349,15 @@ export function searchQuranAyahs(rawQuery: string, limit = 40): QuranSearchResul
     }
   }
 
-  return [...exactStarts, ...containsMatches].slice(0, limit);
+  const seenKeys = new Set<string>();
+  const combined: QuranSearchResult[] = [];
+  for (const r of [...surahHeaderMatches, ...exactStarts, ...containsMatches]) {
+    if (seenKeys.has(r.key)) continue;
+    seenKeys.add(r.key);
+    combined.push(r);
+    if (combined.length >= limit) break;
+  }
+  return combined;
 }
 
 /**

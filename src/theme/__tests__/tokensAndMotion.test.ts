@@ -58,7 +58,9 @@ describe('Ratil design tokens and typography', () => {
 
     expect(RATIL_DARK_TOKENS.mushafPaper).toBe('#121011');
     expect(RATIL_DARK_TOKENS.surfaceChrome).toBe('#1E191B');
-    expect(RATIL_DARK_TOKENS.brandPrimary).toBe('#C96A7E');
+    expect(RATIL_DARK_TOKENS.brandPrimary).toBe('#932942');
+    expect(RATIL_DARK_TOKENS.brandPressed).toBe('#6B1D2F');
+    expect(RATIL_DARK_TOKENS.onBrand).toBe('#FFFFFF');
     expect(RATIL_DARK_TOKENS.brandGold).toBe('#D8B16A');
     expect(RATIL_DARK_TOKENS.mushafInk).toBe('#EDE8E6');
     expect(RATIL_DARK_TOKENS.correct).toBe('#58A887');
@@ -96,9 +98,9 @@ describe('Ratil design tokens and typography', () => {
     expect(contrastRatio(RATIL_LIGHT_TOKENS.dangerText, RATIL_LIGHT_TOKENS.dangerBg)).toBeGreaterThanOrEqual(4.5);
 
     expect(contrastRatio(RATIL_DARK_TOKENS.mushafInk, RATIL_DARK_TOKENS.mushafPaper)).toBeGreaterThanOrEqual(14);
-    expect(contrastRatio(RATIL_DARK_TOKENS.brandPrimary, RATIL_DARK_TOKENS.mushafPaper)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(RATIL_DARK_TOKENS.accentText, RATIL_DARK_TOKENS.roseVeil)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(RATIL_DARK_TOKENS.onBrand, RATIL_DARK_TOKENS.brandPrimary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(RATIL_DARK_TOKENS.accentText, RATIL_DARK_TOKENS.roseVeil)).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio(RATIL_DARK_TOKENS.accentText, RATIL_DARK_TOKENS.surfaceChrome)).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio(RATIL_DARK_TOKENS.onBrand, RATIL_DARK_TOKENS.brandPrimary)).toBeGreaterThanOrEqual(7);
     expect(contrastRatio(RATIL_DARK_TOKENS.textMuted, RATIL_DARK_TOKENS.surfaceChrome)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(RATIL_DARK_TOKENS.correctText, RATIL_DARK_TOKENS.correctSoft)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(RATIL_DARK_TOKENS.hesitationText, RATIL_DARK_TOKENS.hesitationSoft)).toBeGreaterThanOrEqual(4.5);

@@ -77,6 +77,14 @@ export interface WordEventLogEntry {
   occurrences: number;
 }
 
+export interface AyahBookmarkRecord {
+  ayahKey: string;
+  surah: number;
+  ayah: number;
+  pageNumber: number;
+  createdAt: string;
+}
+
 export interface NeedsReviewAyahEntry {
   surah: number;
   ayah: number;
@@ -326,6 +334,26 @@ CREATE TABLE IF NOT EXISTS user_profile (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ayah_bookmarks (
+  ayah_key TEXT PRIMARY KEY,
+  surah INTEGER NOT NULL,
+  ayah INTEGER NOT NULL,
+  page_number INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS translation_cache (
+  cache_key TEXT PRIMARY KEY,
+  surah INTEGER NOT NULL,
+  ayah INTEGER NOT NULL,
+  resource_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  cached_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_translation_cache_lookup
+  ON translation_cache(resource_id, surah, ayah);
 `;
 
 function clampPage(page: number): number {
@@ -849,6 +877,128 @@ export class RatilDatabase {
       );
     });
     return true;
+  }
+
+  /** Lists saved whole-ayah bookmarks ordered newest-first. */
+  async getAyahBookmarks(): Promise<AyahBookmarkRecord[]> {
+    await this.init();
+    const rows = await this.db.getAllAsync<{
+      ayah_key: string;
+      surah: number;
+      ayah: number;
+      page_number: number;
+      created_at: string;
+    }>(
+      `SELECT ayah_key, surah, ayah, page_number, created_at
+       FROM ayah_bookmarks
+       ORDER BY created_at DESC`
+    );
+    return rows.map((r) => ({
+      ayahKey: r.ayah_key,
+      surah: r.surah,
+      ayah: r.ayah,
+      pageNumber: r.page_number,
+      createdAt: r.created_at,
+    }));
+  }
+
+  /** Checks whether a specific ayah is bookmarked in `ayah_bookmarks`. */
+  async isAyahBookmarked(surah: number, ayah: number): Promise<boolean> {
+    await this.init();
+    const key = `${Math.trunc(surah)}:${Math.trunc(ayah)}`;
+    const row = await this.db.getFirstAsync<{ ayah_key: string }>(
+      `SELECT ayah_key FROM ayah_bookmarks WHERE ayah_key = ? LIMIT 1`,
+      [key]
+    );
+    return Boolean(row);
+  }
+
+  /** Toggles an ayah bookmark in `ayah_bookmarks` and returns its new state (`true` = saved). */
+  async toggleAyahBookmark(params: {
+    surah: number;
+    ayah: number;
+    pageNumber?: number;
+    now?: Date;
+  }): Promise<boolean> {
+    await this.init();
+    const surah = Math.max(1, Math.min(114, Math.trunc(params.surah)));
+    const ayah = Math.max(1, Math.trunc(params.ayah));
+    const key = `${surah}:${ayah}`;
+    const existing = await this.db.getFirstAsync<{ ayah_key: string }>(
+      `SELECT ayah_key FROM ayah_bookmarks WHERE ayah_key = ? LIMIT 1`,
+      [key]
+    );
+
+    if (existing) {
+      await this.enqueueWrite(async () => {
+        await this.db.runAsync(`DELETE FROM ayah_bookmarks WHERE ayah_key = ?`, [key]);
+      });
+      return false;
+    }
+
+    const page = clampPage(params.pageNumber ?? getPageForAyah(surah, ayah));
+    const nowIso = (params.now ?? new Date()).toISOString();
+    await this.enqueueWrite(async () => {
+      await this.db.runAsync(
+        `INSERT OR REPLACE INTO ayah_bookmarks (ayah_key, surah, ayah, page_number, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [key, surah, ayah, page, nowIso]
+      );
+    });
+    return true;
+  }
+
+  /** Returns all cached translation/tafsir texts for a Surah & resource ID keyed by 1-based ayah number. */
+  async getCachedSurahTranslations(
+    surah: number,
+    resourceId: number
+  ): Promise<Record<number, string>> {
+    await this.init();
+    const rows = await this.db.getAllAsync<{ ayah: number; text: string }>(
+      `SELECT ayah, text
+       FROM translation_cache
+       WHERE surah = ? AND resource_id = ?
+       ORDER BY ayah ASC`,
+      [Math.trunc(surah), Math.trunc(resourceId)]
+    );
+    const out: Record<number, string> = {};
+    for (const row of rows) {
+      if (row.text && row.text.trim().length > 0) {
+        out[row.ayah] = row.text;
+      }
+    }
+    return out;
+  }
+
+  /** Persists a Surah's fetched translation/tafsir texts cleanly in one transaction. */
+  async saveSurahTranslationsCache(
+    surah: number,
+    resourceId: number,
+    entries: Readonly<Record<number, string>>,
+    now: Date = new Date()
+  ): Promise<void> {
+    await this.init();
+    const safeSurah = Math.max(1, Math.min(114, Math.trunc(surah)));
+    const safeResource = Math.trunc(resourceId);
+    const nowIso = now.toISOString();
+    const items = Object.entries(entries)
+      .map(([a, txt]) => [Number(a), typeof txt === 'string' ? txt.trim() : ''] as const)
+      .filter(([a, txt]) => Number.isInteger(a) && a >= 1 && txt.length > 0);
+    if (items.length === 0) return;
+
+    await this.enqueueWrite(async () => {
+      await this.db.withTransactionAsync(async () => {
+        for (const [ayahNum, text] of items) {
+          const cacheKey = `${safeResource}:${safeSurah}:${ayahNum}`;
+          await this.db.runAsync(
+            `INSERT OR REPLACE INTO translation_cache (
+              cache_key, surah, ayah, resource_id, text, cached_at
+            ) VALUES (?, ?, ?, ?, ?, ?)`,
+            [cacheKey, safeSurah, ayahNum, safeResource, text, nowIso]
+          );
+        }
+      });
+    });
   }
 
   async deleteWordEventsForCoord(

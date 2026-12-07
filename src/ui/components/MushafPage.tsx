@@ -46,6 +46,7 @@ export interface MushafPageProps {
   activeListenAyah?: { surah: number; ayah: number } | null;
   activeQariTurnAyahs?: ReadonlyArray<{ surah: number; ayah: number }> | null;
   activeQariTurnWord?: WordRef | null;
+  selectedAyah?: { surah: number; ayah: number } | null;
   alwaysVisibleAyahKeys?: Readonly<Record<string, true>>;
   alwaysVisibleUpToRef?: AlwaysVisibleUpToRef | null;
   micRevealedWordCount: number;
@@ -58,6 +59,7 @@ export interface MushafPageProps {
   onTapErrorWord?: (token: MushafWordToken) => void;
   onDoubleTapWord: (token: MushafWordToken) => void;
   onPressAyahMarker: (surah: number, ayah: number) => void;
+  onLongPressAyah?: (surah: number, ayah: number) => void;
 }
 
 interface GlyphCanvasProps {
@@ -142,6 +144,7 @@ export const MushafPage = React.memo(function MushafPage({
   activeListenAyah = null,
   activeQariTurnAyahs = null,
   activeQariTurnWord = null,
+  selectedAyah = null,
   alwaysVisibleAyahKeys,
   alwaysVisibleUpToRef = null,
   micRevealedWordCount,
@@ -154,6 +157,7 @@ export const MushafPage = React.memo(function MushafPage({
   onTapErrorWord,
   onDoubleTapWord,
   onPressAyahMarker,
+  onLongPressAyah,
 }: MushafPageProps) {
   const { t } = useI18n();
   const [font, setFont] = useState<string | Readonly<Record<number, string>> | null>(null);
@@ -300,6 +304,10 @@ export const MushafPage = React.memo(function MushafPage({
       activeQariTurnAyahs.some((a) => a.surah === token.surah && a.ayah === token.ayah);
     const isQariCursor =
       activeQariTurnWord !== null && matchesWordRef(token, activeQariTurnWord);
+    const isAyahSelected =
+      selectedAyah !== null &&
+      token.surah === selectedAyah.surah &&
+      token.ayah === selectedAyah.ayah;
     return {
       visible,
       active:
@@ -309,8 +317,9 @@ export const MushafPage = React.memo(function MushafPage({
       bookmarked: Boolean(bookmarkedWords[token.id]),
       qariTurn: inQariTurn,
       qariActive: isQariCursor,
+      ayahSelected: isAyahSelected,
     };
-  }), [words, alwaysVisibleUpToRef, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, bookmarkedWords]);
+  }), [words, alwaysVisibleUpToRef, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, selectedAyah, bookmarkedWords]);
 
   const appearanceScript = useMemo(
     () => mushafAppearanceScript(theme, appearances, { burgundyAyahMarks }),
@@ -392,6 +401,7 @@ export const MushafPage = React.memo(function MushafPage({
                 onTapErrorWord={onTapErrorWord}
                 onDoubleTapWord={onDoubleTapWord}
                 onPressAyahMarker={blindMode || autoReveal.active ? onPressAyahMarker : undefined}
+                onLongPressAyah={onLongPressAyah}
               />
             );
           })}

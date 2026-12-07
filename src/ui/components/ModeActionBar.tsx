@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Check,
   ChevronUp,
@@ -14,7 +14,6 @@ import {
   SkipBack,
   SkipForward,
   Square,
-  X,
 } from 'lucide-react-native';
 import type {
   QariDownloadProgress,
@@ -60,6 +59,7 @@ import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { AlternateSetupPanel } from './AlternateSetupPanel';
 import { ListenSetupPanel } from './ListenSetupPanel';
+import { ReaderSheet } from './ReaderSheet';
 import { TargetRangeSection } from './TargetRangeSection';
 
 export const COLLAPSED_BAR_ROW_HEIGHT = 68;
@@ -195,7 +195,6 @@ const TAKRAR_GOALS = [3, 5, 10, 20] as const;
 export function ModeActionBar({
   theme,
   bottomInset,
-  topInset = 0,
   activeMode,
   reciteSubMode,
   targetScope,
@@ -1385,259 +1384,257 @@ export function ModeActionBar({
         </View>
       </View>
 
-      <Modal
+      <ReaderSheet
         visible={trayOpen}
-        animationType="slide"
-        statusBarTranslucent
-        onRequestClose={closeAllTrays}
+        title={trayHeading}
+        theme={theme}
+        large={activeMode === 'listen' || activeMode === 'alternate'}
+        onClose={closeAllTrays}
       >
-        <View
-          style={[
-            styles.modalRoot,
-            dirStyle,
-            {
-              backgroundColor: t.surfaceChrome,
-              paddingTop: Math.max(topInset, 16),
-              paddingBottom: Math.max(bottomInset, 12),
-            },
-          ]}
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.sheetScrollContent}
         >
-          <View style={[styles.modalTopBar, { borderBottomColor: t.hairline }]}>
-            <Text style={[styles.sheetTitle, { color: t.mushafInk, textAlign }]}>
-              {trayHeading}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={localize('common.close')}
-              onPress={closeAllTrays}
-              style={({ pressed }) => [
-                styles.modalCloseBtn,
-                { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-                pressed && { opacity: 0.75 },
-              ]}
-            >
-              <X size={18} strokeWidth={2} color={t.mushafInk} />
-            </Pressable>
-          </View>
+          {activeMode === 'recite' ? (
+            <View style={styles.sheetSection}>
+              <Text style={[styles.trayGroupLabel, { color: t.textMuted, textAlign }]}>
+                {localize('modeBar.reciteModeTitle')}
+              </Text>
+              <SegmentedControl
+                options={subModeOptions}
+                selectedId={reciteSubMode}
+                theme={theme}
+                disabled={preparing}
+                onSelect={onChangeReciteSubMode}
+              />
 
-          <ScrollView
-            bounces={false}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.sheetScrollContent}
-          >
-            {activeMode === 'recite' ? (
-              <View style={styles.sheetSection}>
-                <SegmentedControl
-                  options={subModeOptions}
-                  selectedId={reciteSubMode}
+              {reciteSubMode === 'free' ? (
+                <View
+                  style={[
+                    styles.rangeCard,
+                    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                  ]}
+                >
+                  <Text style={[styles.trayHint, { color: t.textSecondary, textAlign }]}>
+                    {localize('modeBar.followModeHint')}
+                  </Text>
+                </View>
+              ) : (
+                <TargetRangeSection
                   theme={theme}
+                  scope={targetScope}
+                  ayahRange={ayahRange}
+                  targetSurahId={targetSurahId}
+                  pageSurahs={pageSurahs}
+                  target={activeTarget}
                   disabled={preparing}
-                  onSelect={onChangeReciteSubMode}
+                  onChangeScope={onChangeTargetScope}
+                  onChangeAyahRange={onChangeAyahRange}
+                  onChangeTargetSurah={onChangeTargetSurah}
                 />
+              )}
 
-                {reciteSubMode !== 'free' && (
-                  <TargetRangeSection
-                    theme={theme}
-                    scope={targetScope}
-                    ayahRange={ayahRange}
-                    targetSurahId={targetSurahId}
-                    pageSurahs={pageSurahs}
-                    target={activeTarget}
-                    disabled={preparing}
-                    onChangeScope={onChangeTargetScope}
-                    onChangeAyahRange={onChangeAyahRange}
-                    onChangeTargetSurah={onChangeTargetSurah}
-                  />
-                )}
-
-                {reciteSubMode === 'takrar' && (
-                  <View
-                    style={[
-                      styles.rangeCard,
-                      { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-                    ]}
-                  >
-                    <View style={styles.goalBar}>
-                      <View style={styles.chipRow}>
-                        {TAKRAR_GOALS.map((g) => {
-                          const selected = takrarGoal === g;
-                          return (
-                            <Pressable
-                              key={g}
-                              disabled={preparing}
-                              onPress={() => onChangeTakrarGoal(g)}
-                              style={[
-                                styles.miniChip,
-                                {
-                                  backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
-                                  borderColor: selected ? t.brandPrimary : t.hairline,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.miniChipText,
-                                  { color: selected ? t.accentText : t.mushafInk },
-                                ]}
-                              >
-                                {g}×
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-
-                      <View style={styles.rangeGroup}>
-                        <Pressable
-                          accessibilityLabel="Decrease repeat goal"
-                          onPress={() => onChangeTakrarGoal(Math.max(1, takrarGoal - 1))}
-                          style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                        >
-                          <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                        </Pressable>
-                        <Text style={[styles.rangeNum, { color: t.accentText }]}>
-                          {takrarGoal}×
-                        </Text>
-                        <Pressable
-                          accessibilityLabel="Increase repeat goal"
-                          onPress={() => onChangeTakrarGoal(Math.min(99, takrarGoal + 1))}
-                          style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                        >
-                          <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                        </Pressable>
-                      </View>
-                    </View>
-                  </View>
-                )}
-              </View>
-            ) : activeMode === 'listen' ? (
-              <ListenSetupPanel
-                theme={theme}
-                qariId={listenQari.id}
-                playbackSpeed={listenPlaybackSpeed}
-                repeatPerAyah={listenRepeatPerAyah}
-                loopRange={listenLoopRange}
-                echoPauseEnabled={listenEchoPauseEnabled}
-                scope={listenScope}
-                ayahRange={listenAyahRange}
-                targetSurahId={listenTargetSurahId}
-                pageSurahs={pageSurahs}
-                target={listenTarget}
-                activeSurahForDownload={listenActiveSurahForDownload}
-                surahDownloadStats={listenSurahDownloadStats}
-                wholeQuranDownloadStats={listenWholeQuranDownloadStats}
-                downloadProgress={listenDownloadProgress}
-                onSelectQari={onListenSelectQari}
-                onChangeSpeed={onListenChangeSpeed}
-                onChangeRepeatPerAyah={onListenChangeRepeatPerAyah}
-                onToggleLoopRange={onListenToggleLoopRange}
-                onToggleEchoPause={onListenToggleEchoPause}
-                onChangeScope={onListenChangeScope}
-                onChangeAyahRange={onListenChangeAyahRange}
-                onChangeTargetSurah={onListenChangeTargetSurah}
-                onDownloadSurah={onListenDownloadSurah}
-                onDownloadWholeQuran={onListenDownloadWholeQuran}
-                onCancelDownload={onListenCancelDownload}
-                onDeleteDownloads={onListenDeleteDownloads}
-                onRefreshStats={onListenRefreshStats}
-              />
-            ) : activeMode === 'alternate' ? (
-              <AlternateSetupPanel
-                theme={theme}
-                scope={altScope}
-                ayahRange={altAyahRange}
-                targetSurahId={altTargetSurahId}
-                pageSurahs={pageSurahs}
-                target={altTarget}
-                allowPageUnit={altAllowPageUnit}
-                turnUnit={altTurnUnit}
-                starter={altStarter}
-                loopPassage={altLoopPassage}
-                blindMode={masked}
-                previewTurns={altPreviewTurns}
-                effectiveQari={altEffectiveQari}
-                requestedQari={listenQari}
-                fellBackFromUnsupportedQari={altFellBackQari}
-                playbackSpeed={listenPlaybackSpeed}
-                disabled={altIsSessionActive || preparing}
-                onChangeScope={onAltChangeScope}
-                onChangeAyahRange={onAltChangeAyahRange}
-                onChangeTargetSurah={onAltChangeTargetSurah}
-                onChangeTurnUnit={onAltChangeTurnUnit}
-                onChangeStarter={onAltChangeStarter}
-                onToggleLoopPassage={onAltToggleLoopPassage}
-                onToggleBlindMode={onToggleBlindMode}
-                onSelectQari={onListenSelectQari}
-                onChangeSpeed={onListenChangeSpeed}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.rangeCard,
-                  { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-                ]}
-              >
-                <View style={styles.goalBar}>
-                  <View style={[styles.unitSegments, { backgroundColor: t.surfaceElevated }]}>
-                    {(['word', 'ayah'] as const).map((unit) => {
-                      const selected = autoReveal.unit === unit;
-                      return (
-                        <Pressable
-                          key={unit}
-                          onPress={() => onChangeRevealUnit(unit)}
-                          style={[
-                            styles.unitSegment,
-                            selected && { backgroundColor: t.surfaceChrome },
-                          ]}
-                        >
+              {reciteSubMode === 'takrar' && (
+                <View
+                  style={[
+                    styles.rangeCard,
+                    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+                  ]}
+                >
+                  <Text style={[styles.trayRowLabel, { color: t.textMuted, textAlign }]}>
+                    {localize('modeBar.repeatGoalTitle')}
+                  </Text>
+                  <View style={styles.goalBar}>
+                    <View style={styles.chipRow}>
+                      {TAKRAR_GOALS.map((g) => {
+                        const selected = takrarGoal === g;
+                        return (
+                          <Pressable
+                            key={g}
+                            disabled={preparing}
+                            onPress={() => onChangeTakrarGoal(g)}
+                            style={[
+                              styles.miniChip,
+                              {
+                                backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                                borderColor: selected ? t.brandPrimary : t.hairline,
+                              },
+                            ]}
+                          >
                             <Text
                               style={[
                                 styles.miniChipText,
-                                { color: selected ? t.accentText : t.textMuted },
+                                { color: selected ? t.accentText : t.mushafInk },
                               ]}
                             >
-                              {unit === 'word'
-                                ? localize('modeBar.reveal.word')
-                                : localize('modeBar.reveal.ayah')}
+                              {g}×
                             </Text>
                           </Pressable>
                         );
                       })}
                     </View>
 
-                    <View style={styles.intervalControl}>
+                    <View style={styles.rangeGroup}>
                       <Pressable
-                        accessibilityLabel={localize('modeBar.reveal.fasterA11y')}
-                        onPress={() =>
-                          onChangeRevealIntervalMs(
-                            Math.max(intervalMin, currentInterval - intervalStep)
-                          )
-                        }
+                        accessibilityLabel="Decrease repeat goal"
+                        onPress={() => onChangeTakrarGoal(Math.max(1, takrarGoal - 1))}
                         style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
                       >
-                        <Minus size={14} strokeWidth={1.75} color={t.brandPrimary} />
+                        <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
                       </Pressable>
-                      <Text style={[styles.intervalText, { color: t.mushafInk }]}>
-                        {(currentInterval / 1000).toFixed(1)}s
+                      <Text style={[styles.rangeNum, { color: t.accentText }]}>
+                        {takrarGoal}×
                       </Text>
                       <Pressable
-                        accessibilityLabel={localize('modeBar.reveal.slowerA11y')}
-                      onPress={() =>
-                        onChangeRevealIntervalMs(
-                          Math.min(intervalMax, currentInterval + intervalStep)
-                        )
-                      }
-                      style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                    >
-                      <Plus size={14} strokeWidth={1.75} color={t.brandPrimary} />
-                    </Pressable>
+                        accessibilityLabel="Increase repeat goal"
+                        onPress={() => onChangeTakrarGoal(Math.min(99, takrarGoal + 1))}
+                        style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                      >
+                        <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
+                      </Pressable>
+                    </View>
                   </View>
                 </View>
+              )}
+            </View>
+          ) : activeMode === 'listen' ? (
+            <ListenSetupPanel
+              theme={theme}
+              qariId={listenQari.id}
+              playbackSpeed={listenPlaybackSpeed}
+              repeatPerAyah={listenRepeatPerAyah}
+              loopRange={listenLoopRange}
+              echoPauseEnabled={listenEchoPauseEnabled}
+              scope={listenScope}
+              ayahRange={listenAyahRange}
+              targetSurahId={listenTargetSurahId}
+              pageSurahs={pageSurahs}
+              target={listenTarget}
+              activeSurahForDownload={listenActiveSurahForDownload}
+              surahDownloadStats={listenSurahDownloadStats}
+              wholeQuranDownloadStats={listenWholeQuranDownloadStats}
+              downloadProgress={listenDownloadProgress}
+              onSelectQari={onListenSelectQari}
+              onChangeSpeed={onListenChangeSpeed}
+              onChangeRepeatPerAyah={onListenChangeRepeatPerAyah}
+              onToggleLoopRange={onListenToggleLoopRange}
+              onToggleEchoPause={onListenToggleEchoPause}
+              onChangeScope={onListenChangeScope}
+              onChangeAyahRange={onListenChangeAyahRange}
+              onChangeTargetSurah={onListenChangeTargetSurah}
+              onDownloadSurah={onListenDownloadSurah}
+              onDownloadWholeQuran={onListenDownloadWholeQuran}
+              onCancelDownload={onListenCancelDownload}
+              onDeleteDownloads={onListenDeleteDownloads}
+              onRefreshStats={onListenRefreshStats}
+            />
+          ) : activeMode === 'alternate' ? (
+            <AlternateSetupPanel
+              theme={theme}
+              scope={altScope}
+              ayahRange={altAyahRange}
+              targetSurahId={altTargetSurahId}
+              pageSurahs={pageSurahs}
+              target={altTarget}
+              allowPageUnit={altAllowPageUnit}
+              turnUnit={altTurnUnit}
+              starter={altStarter}
+              loopPassage={altLoopPassage}
+              blindMode={masked}
+              previewTurns={altPreviewTurns}
+              effectiveQari={altEffectiveQari}
+              requestedQari={listenQari}
+              fellBackFromUnsupportedQari={altFellBackQari}
+              playbackSpeed={listenPlaybackSpeed}
+              disabled={altIsSessionActive || preparing}
+              onChangeScope={onAltChangeScope}
+              onChangeAyahRange={onAltChangeAyahRange}
+              onChangeTargetSurah={onAltChangeTargetSurah}
+              onChangeTurnUnit={onAltChangeTurnUnit}
+              onChangeStarter={onAltChangeStarter}
+              onToggleLoopPassage={onAltToggleLoopPassage}
+              onToggleBlindMode={onToggleBlindMode}
+              onSelectQari={onListenSelectQari}
+              onChangeSpeed={onListenChangeSpeed}
+            />
+          ) : (
+            <View
+              style={[
+                styles.revealCard,
+                { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+              ]}
+            >
+              <View style={styles.revealOptionRow}>
+                <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
+                  {localize('modeBar.reveal.unitLabel')}
+                </Text>
+                <View style={[styles.unitSegments, { backgroundColor: t.surfaceElevated }]}>
+                  {(['word', 'ayah'] as const).map((unit) => {
+                    const selected = autoReveal.unit === unit;
+                    return (
+                      <Pressable
+                        key={unit}
+                        onPress={() => onChangeRevealUnit(unit)}
+                        style={[
+                          styles.unitSegment,
+                          selected && { backgroundColor: t.surfaceChrome },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniChipText,
+                            { color: selected ? t.accentText : t.textMuted },
+                          ]}
+                        >
+                          {unit === 'word'
+                            ? localize('modeBar.reveal.word')
+                            : localize('modeBar.reveal.ayah')}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
-            )}
-          </ScrollView>
-        </View>
-      </Modal>
+
+              <View style={[styles.revealHairline, { backgroundColor: t.hairline }]} />
+
+              <View style={styles.revealOptionRow}>
+                <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
+                  {localize('modeBar.reveal.paceLabel')}
+                </Text>
+                <View style={styles.intervalControl}>
+                  <Pressable
+                    accessibilityLabel={localize('modeBar.reveal.fasterA11y')}
+                    onPress={() =>
+                      onChangeRevealIntervalMs(
+                        Math.max(intervalMin, currentInterval - intervalStep)
+                      )
+                    }
+                    style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                  >
+                    <Minus size={14} strokeWidth={1.75} color={t.brandPrimary} />
+                  </Pressable>
+                  <Text style={[styles.intervalText, { color: t.mushafInk }]}>
+                    {(currentInterval / 1000).toFixed(1)}s
+                  </Text>
+                  <Pressable
+                    accessibilityLabel={localize('modeBar.reveal.slowerA11y')}
+                    onPress={() =>
+                      onChangeRevealIntervalMs(
+                        Math.min(intervalMax, currentInterval + intervalStep)
+                      )
+                    }
+                    style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
+                  >
+                    <Plus size={14} strokeWidth={1.75} color={t.brandPrimary} />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          )}
+        </ScrollView>
+      </ReaderSheet>
     </>
   );
 }
@@ -1651,42 +1648,48 @@ const styles = StyleSheet.create({
     zIndex: 18,
   },
   wrapper: {},
-  modalRoot: {
-    flex: 1,
-  },
-  modalTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  modalCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   sheetScrollContent: {
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 640,
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 32,
-    gap: 16,
-  },
-  sheetTitle: {
-    fontFamily: FONT_FAMILIES.displayMedium,
-    fontSize: 21,
-    lineHeight: 26,
-    letterSpacing: -0.35,
+    paddingTop: 2,
+    paddingBottom: 6,
+    gap: 14,
   },
   sheetSection: {
     gap: 12,
+  },
+  trayGroupLabel: {
+    fontFamily: FONT_FAMILIES.uiBold,
+    fontSize: 12,
+    lineHeight: 17,
+    letterSpacing: 0.35,
+    textTransform: 'uppercase',
+    paddingHorizontal: 2,
+  },
+  trayRowLabel: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  revealCard: {
+    borderWidth: 1,
+    borderRadius: RADII.card,
+    overflow: 'hidden',
+  },
+  revealOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    gap: 12,
+  },
+  revealRowLabel: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 14.5,
+    lineHeight: 20,
+  },
+  revealHairline: {
+    height: StyleSheet.hairlineWidth,
+    marginStart: 15,
   },
   rangeCard: {
     borderWidth: 1,

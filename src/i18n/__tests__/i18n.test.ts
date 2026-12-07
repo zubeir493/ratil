@@ -103,7 +103,12 @@ describe('Phase 2 i18n: EN / AR dictionaries, RTL helpers & copy purge', () => {
     }
 
     const uiFilesToAudit = [
+      'src/ui/components/AyahActionSheet.tsx',
+      'src/ui/components/AyahShareCard.tsx',
+      'src/ui/components/JumpSheet.tsx',
+      'src/ui/components/ModeActionBar.tsx',
       'src/ui/components/ModePickerPopover.tsx',
+      'src/ui/components/SearchSheet.tsx',
       'src/ui/components/SettingsSheet.tsx',
       'src/ui/screens/DashboardScreen.tsx',
       'src/ui/screens/HeatmapScreen.tsx',

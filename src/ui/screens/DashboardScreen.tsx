@@ -418,12 +418,12 @@ export function DashboardScreen({
                         <Check
                           size={13}
                           strokeWidth={2}
-                          color={isMemorized ? tok.brandPrimary : tok.accentText}
+                          color={tok.accentText}
                         />
                         <Text
                           style={[
                             styles.juzActionText,
-                            { color: isMemorized ? tok.brandPrimary : tok.accentText },
+                            { color: tok.accentText },
                           ]}
                         >
                           {isMemorized
