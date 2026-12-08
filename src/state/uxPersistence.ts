@@ -159,7 +159,7 @@ function validateScope(val: unknown, fallback: ReciteTargetScope): ReciteTargetS
 }
 
 function validateReciteSubMode(val: unknown, fallback: ReciteSubMode): ReciteSubMode {
-  return val === 'free' || val === 'memorize' || val === 'takrar' ? val : fallback;
+  return val === 'free' || val === 'takrar' ? val : fallback;
 }
 
 export function validateAppLanguage(val: unknown, fallback: AppLanguage = DEFAULT_APP_LANGUAGE): AppLanguage {

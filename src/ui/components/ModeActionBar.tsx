@@ -27,7 +27,7 @@ import {
   type AyahRepeatOption,
   type PlaybackSpeedOption,
 } from '@/audio/qariPlaybackEngine';
-import { RatilSwitch, ReciteFab, SegmentedControl } from '@/components/ui';
+import { RatilSwitch, ReciteFab } from '@/components/ui';
 import {
   type AlternatePhase,
   type AlternateStarter,
@@ -309,6 +309,10 @@ export function ModeActionBar({
   onPlaceholderAction,
 }: ModeActionBarProps) {
   const t = getRatilTokens(theme);
+  const optionCardStyle = [
+    styles.optionCard,
+    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
+  ];
   const { language, isRTL, dirStyle, textAlign, t: localize, formatSurahName } = useI18n();
   const [revealPaceOpen, setRevealPaceOpen] = useState(false);
   const [reciteOptionsOpen, setReciteOptionsOpen] = useState(false);
@@ -445,19 +449,9 @@ export function ModeActionBar({
       ? 'listening'
       : 'idle';
 
-  const subModeOptions = [
-    { id: 'free' as const, label: localize('modeBar.subModes.free') },
-    { id: 'memorize' as const, label: localize('modeBar.subModes.memorize') },
-    { id: 'takrar' as const, label: localize('modeBar.subModes.takrar') },
-  ];
+  const repeatEnabled = reciteSubMode === 'takrar';
 
   const localizedListenQari = language === 'ar' ? listenQari.nameAr : listenQari.shortName;
-  const localizedActiveTargetShort =
-    activeTarget.scope === 'surah'
-      ? formatSurahName(activeTarget.primaryPassage.surah)
-      : activeTarget.scope === 'page'
-        ? localize('common.pageNum', { page: activeTarget.startPage })
-        : activeTarget.shortLabel;
   const localizedActiveTargetDesc = `${formatSurahName(activeTarget.primaryPassage.surah)} ${activeTarget.primaryPassage.surah}:${activeTarget.primaryPassage.fromAyah}–${activeTarget.primaryPassage.toAyah}`;
 
   const BlindIcon = masked ? EyeOff : Eye;
@@ -469,14 +463,9 @@ export function ModeActionBar({
     (activeMode === 'alternate' && alternateOptionsOpen && !altIsSessionActive) ||
     (activeMode === 'reveal' && revealPaceOpen);
 
-  const stylePillLabel =
-    reciteSubMode === 'free'
-      ? localize('modeBar.subModes.free')
-      : reciteSubMode === 'memorize'
-        ? localizedActiveTargetShort
-        : listening
-          ? localize('modeBar.takrarChipActive', { count: takrarCount, goal: takrarGoal })
-          : localize('modeBar.takrarChip', { goal: takrarGoal });
+  const repeatPillLabel = listening
+    ? localize('modeBar.takrarChipActive', { count: takrarCount, goal: takrarGoal })
+    : localize('modeBar.takrarChip', { goal: takrarGoal });
 
   const showReciteLiveStrip =
     !trayOpen &&
@@ -1264,9 +1253,9 @@ export function ModeActionBar({
                   </Pressable>
                 </View>
 
-                {activeMode === 'recite' && (reciteSubMode !== 'free' || mistakeCount > 0) && (
+                {activeMode === 'recite' && (repeatEnabled || mistakeCount > 0) && (
                   <View style={styles.contextualBadges}>
-                    {reciteSubMode !== 'free' && (
+                    {repeatEnabled && (
                       <Pressable
                         disabled={listening || preparing}
                         onPress={() => setReciteOptionsOpen((open) => !open)}
@@ -1282,7 +1271,7 @@ export function ModeActionBar({
                           numberOfLines={1}
                           style={[styles.contextRangeText, { color: t.accentText }]}
                         >
-                          {stylePillLabel}
+                          {repeatPillLabel}
                         </Text>
                       </Pressable>
                     )}
@@ -1400,74 +1389,117 @@ export function ModeActionBar({
         >
           {activeMode === 'recite' ? (
             <View style={styles.sheetSection}>
-              <Text style={[styles.trayGroupLabel, { color: t.textMuted, textAlign }]}>
-                {localize('modeBar.reciteModeTitle')}
-              </Text>
-              <SegmentedControl
-                options={subModeOptions}
-                selectedId={reciteSubMode}
-                theme={theme}
-                disabled={preparing}
-                onSelect={onChangeReciteSubMode}
-              />
-
-              {reciteSubMode === 'free' ? (
-                <View
-                  style={[
-                    styles.rangeCard,
-                    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-                  ]}
-                >
-                  <Text style={[styles.trayHint, { color: t.textSecondary, textAlign }]}>
-                    {localize('modeBar.followModeHint')}
+              <View style={optionCardStyle}>
+                <View style={styles.optionRow}>
+                  <Text style={[styles.optionLabel, { color: t.mushafInk, textAlign }]}>
+                    {localize('modeBar.subModes.takrar')}
                   </Text>
+                  <RatilSwitch
+                    value={repeatEnabled}
+                    theme={theme}
+                    disabled={preparing}
+                    accessibilityLabel={localize('modeBar.subModes.takrar')}
+                    onValueChange={(enabled) => onChangeReciteSubMode(enabled ? 'takrar' : 'free')}
+                  />
                 </View>
-              ) : (
-                <TargetRangeSection
-                  theme={theme}
-                  scope={targetScope}
-                  ayahRange={ayahRange}
-                  targetSurahId={targetSurahId}
-                  pageSurahs={pageSurahs}
-                  target={activeTarget}
-                  disabled={preparing}
-                  onChangeScope={onChangeTargetScope}
-                  onChangeAyahRange={onChangeAyahRange}
-                  onChangeTargetSurah={onChangeTargetSurah}
-                />
-              )}
+              </View>
 
-              {reciteSubMode === 'takrar' && (
-                <View
-                  style={[
-                    styles.rangeCard,
-                    { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-                  ]}
-                >
-                  <Text style={[styles.trayRowLabel, { color: t.textMuted, textAlign }]}>
-                    {localize('modeBar.repeatGoalTitle')}
-                  </Text>
-                  <View style={styles.goalBar}>
-                    <View style={styles.chipRow}>
+              {repeatEnabled && (
+                <>
+                  <View style={styles.reciteSubSection}>
+                    <Text style={[styles.reciteSectionLabel, { color: t.textMuted, textAlign }]}>
+                      {localize('test.passage')}
+                    </Text>
+                    <TargetRangeSection
+                      theme={theme}
+                      scope={targetScope}
+                      ayahRange={ayahRange}
+                      targetSurahId={targetSurahId}
+                      pageSurahs={pageSurahs}
+                      target={activeTarget}
+                      disabled={preparing}
+                      onChangeScope={onChangeTargetScope}
+                      onChangeAyahRange={onChangeAyahRange}
+                      onChangeTargetSurah={onChangeTargetSurah}
+                    />
+                  </View>
+
+                  <View style={optionCardStyle}>
+                    <View style={styles.optionRow}>
+                      <Text style={[styles.optionLabel, styles.optionLabelFlex, { color: t.mushafInk, textAlign }]}>
+                        {localize('modeBar.repeatGoalTitle')}
+                      </Text>
+                      <View style={styles.intervalControl}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Decrease repeat goal"
+                          disabled={preparing || takrarGoal <= 1}
+                          onPress={() => {
+                            triggerRatilHaptic('selection');
+                            onChangeTakrarGoal(Math.max(1, takrarGoal - 1));
+                          }}
+                          style={[
+                            styles.nudgeBtn,
+                            {
+                              borderColor: t.borderStrong,
+                              opacity: preparing || takrarGoal <= 1 ? 0.4 : 1,
+                            },
+                          ]}
+                        >
+                          <Minus size={14} strokeWidth={1.85} color={t.brandPrimary} />
+                        </Pressable>
+                        <Text style={[styles.intervalText, { color: t.mushafInk }]}>
+                          {takrarGoal}×
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Increase repeat goal"
+                          disabled={preparing || takrarGoal >= 99}
+                          onPress={() => {
+                            triggerRatilHaptic('selection');
+                            onChangeTakrarGoal(Math.min(99, takrarGoal + 1));
+                          }}
+                          style={[
+                            styles.nudgeBtn,
+                            {
+                              borderColor: t.borderStrong,
+                              opacity: preparing || takrarGoal >= 99 ? 0.4 : 1,
+                            },
+                          ]}
+                        >
+                          <Plus size={14} strokeWidth={1.85} color={t.brandPrimary} />
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    <View style={[styles.revealHairline, { backgroundColor: t.hairline }]} />
+
+                    <View style={styles.goalPresetsRow}>
                       {TAKRAR_GOALS.map((g) => {
                         const selected = takrarGoal === g;
                         return (
                           <Pressable
                             key={g}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected }}
                             disabled={preparing}
-                            onPress={() => onChangeTakrarGoal(g)}
-                            style={[
-                              styles.miniChip,
+                            onPress={() => {
+                              triggerRatilHaptic('selection');
+                              onChangeTakrarGoal(g);
+                            }}
+                            style={({ pressed }) => [
+                              styles.goalPresetPill,
                               {
-                                backgroundColor: selected ? t.roseVeil : t.surfaceChrome,
+                                backgroundColor: selected ? t.brandPrimary : t.surfaceChrome,
                                 borderColor: selected ? t.brandPrimary : t.hairline,
+                                opacity: preparing ? 0.55 : pressed ? 0.82 : 1,
                               },
                             ]}
                           >
                             <Text
                               style={[
-                                styles.miniChipText,
-                                { color: selected ? t.accentText : t.mushafInk },
+                                styles.goalPresetText,
+                                { color: selected ? t.onBrand : t.textSecondary },
                               ]}
                             >
                               {g}×
@@ -1476,28 +1508,8 @@ export function ModeActionBar({
                         );
                       })}
                     </View>
-
-                    <View style={styles.rangeGroup}>
-                      <Pressable
-                        accessibilityLabel="Decrease repeat goal"
-                        onPress={() => onChangeTakrarGoal(Math.max(1, takrarGoal - 1))}
-                        style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                      >
-                        <Minus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                      </Pressable>
-                      <Text style={[styles.rangeNum, { color: t.accentText }]}>
-                        {takrarGoal}×
-                      </Text>
-                      <Pressable
-                        accessibilityLabel="Increase repeat goal"
-                        onPress={() => onChangeTakrarGoal(Math.min(99, takrarGoal + 1))}
-                        style={[styles.nudgeBtn, { borderColor: t.borderStrong }]}
-                      >
-                        <Plus size={13} strokeWidth={1.75} color={t.brandPrimary} />
-                      </Pressable>
-                    </View>
                   </View>
-                </View>
+                </>
               )}
             </View>
           ) : activeMode === 'listen' ? (
@@ -1561,14 +1573,9 @@ export function ModeActionBar({
               onChangeSpeed={onListenChangeSpeed}
             />
           ) : (
-            <View
-              style={[
-                styles.revealCard,
-                { backgroundColor: t.mushafPaper, borderColor: t.hairline },
-              ]}
-            >
-              <View style={styles.revealOptionRow}>
-                <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
+            <View style={optionCardStyle}>
+              <View style={styles.optionRow}>
+                <Text style={[styles.optionLabel, { color: t.mushafInk, textAlign }]}>
                   {localize('modeBar.reveal.paceLabel')}
                 </Text>
                 <View style={styles.intervalControl}>
@@ -1622,8 +1629,8 @@ export function ModeActionBar({
 
               <View style={[styles.revealHairline, { backgroundColor: t.hairline }]} />
 
-              <View style={styles.revealOptionRow}>
-                <Text style={[styles.revealRowLabel, { color: t.mushafInk, textAlign }]}>
+              <View style={styles.optionRow}>
+                <Text style={[styles.optionLabel, { color: t.mushafInk, textAlign }]}>
                   {localize('modeBar.reveal.autoNextPageLabel')}
                 </Text>
                 <RatilSwitch
@@ -1656,27 +1663,14 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   sheetSection: {
-    gap: 12,
+    gap: 14,
   },
-  trayGroupLabel: {
-    fontFamily: FONT_FAMILIES.uiBold,
-    fontSize: 12,
-    lineHeight: 17,
-    letterSpacing: 0.35,
-    textTransform: 'uppercase',
-    paddingHorizontal: 2,
-  },
-  trayRowLabel: {
-    fontFamily: FONT_FAMILIES.uiSemiBold,
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  revealCard: {
+  optionCard: {
     borderWidth: 1,
     borderRadius: RADII.card,
     overflow: 'hidden',
   },
-  revealOptionRow: {
+  optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1684,20 +1678,48 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     gap: 12,
   },
-  revealRowLabel: {
+  optionLabel: {
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 14.5,
     lineHeight: 20,
+  },
+  optionLabelFlex: {
+    flex: 1,
+  },
+  reciteSubSection: {
+    gap: 8,
+  },
+  reciteSectionLabel: {
+    fontFamily: FONT_FAMILIES.uiBold,
+    fontSize: 11.5,
+    lineHeight: 16,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    paddingHorizontal: 4,
   },
   revealHairline: {
     height: StyleSheet.hairlineWidth,
     marginStart: 15,
   },
-  rangeCard: {
+  goalPresetsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+  },
+  goalPresetPill: {
+    flex: 1,
+    height: 34,
+    borderRadius: 9,
     borderWidth: 1,
-    borderRadius: RADII.card,
-    padding: 14,
-    gap: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  goalPresetText: {
+    fontFamily: FONT_FAMILIES.monoMedium,
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     height: 2,
@@ -1734,46 +1756,6 @@ const styles = StyleSheet.create({
   },
   liveStripCount: {
     fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 11.5,
-    fontVariant: ['tabular-nums'],
-  },
-  trayHint: {
-    fontFamily: FONT_FAMILIES.uiRegular,
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  rangeGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  rangeNum: {
-    minWidth: 28,
-    textAlign: 'center',
-    fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-  },
-  goalBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  miniChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-  },
-  miniChipText: {
-    fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 11.5,
     fontVariant: ['tabular-nums'],
   },

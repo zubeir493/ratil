@@ -35,7 +35,6 @@ import { getQpcTokensForAyah } from '@/data/mushafRepository';
 import { useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
-import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
 import { QpcGlyphText, type QpcGlyphItem } from '@/ui/components/QpcGlyphText';
 
 interface HeatmapScreenProps {
@@ -44,7 +43,6 @@ interface HeatmapScreenProps {
   embedded?: boolean;
   onJumpToMushaf: (opts: {
     page: number;
-    mode?: RecitationMode;
     blindMode?: boolean;
   }) => void;
   onDatabaseChanged?: () => void;
@@ -802,7 +800,6 @@ export function HeatmapScreen({
                     triggerRatilHaptic('selection');
                     onJumpToMushaf({
                       page: inspectedPage.page,
-                      mode: 'memorize',
                       blindMode: true,
                     });
                   }}
@@ -1131,7 +1128,6 @@ export function HeatmapScreen({
                             triggerRatilHaptic('selection');
                             onJumpToMushaf({
                               page: entry.pageNumber,
-                              mode: 'memorize',
                               blindMode: true,
                             });
                           }}

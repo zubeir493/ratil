@@ -32,15 +32,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     predictiveBackGestureEnabled: false,
   },
+  web: {
+    favicon: './assets/favicon.png',
+  },
   plugins: [
     'expo-dev-client',
     [
       'expo-splash-screen',
       {
-        image: './assets/images/ratil-arabic-logo.png',
-        imageWidth: 216,
-        resizeMode: 'contain',
         backgroundColor: '#4A1120',
+        image: './assets/splash-transparent.png',
+        imageWidth: 200,
       },
     ],
     [

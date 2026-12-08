@@ -1,6 +1,6 @@
 export type AppMode = 'listen' | 'recite' | 'test' | 'reveal' | 'alternate';
 
-export type ReciteSubMode = 'free' | 'memorize' | 'takrar';
+export type ReciteSubMode = 'free' | 'takrar';
 
 export const DEFAULT_APP_MODE: AppMode = 'recite';
 

@@ -24,7 +24,6 @@ import { getJuzStarts, getPageMeta } from '@/data/mushafRepository';
 import { useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
-import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
 
 interface DashboardScreenProps {
   theme: ThemePalette;
@@ -33,7 +32,6 @@ interface DashboardScreenProps {
   onDatabaseChanged?: () => void;
   onJumpToMushaf: (opts: {
     page: number;
-    mode?: RecitationMode;
     blindMode?: boolean;
   }) => void;
 }
@@ -59,8 +57,9 @@ function getSessionModeLabelKey(mode: string): TranslationKey {
     case 'listen':
       return 'modes.listen';
     case 'memorize':
+      return 'dashboard.sessionModeMemorize';
     default:
-      return 'modeBar.subModes.memorize';
+      return 'modes.recite';
   }
 }
 
@@ -258,7 +257,6 @@ export function DashboardScreen({
               onPress={() =>
                 onJumpToMushaf({
                   page: primaryActionPage,
-                  mode: 'free',
                   blindMode: isRevisionPrimary,
                 })
               }
@@ -436,7 +434,6 @@ export function DashboardScreen({
                         onPress={() =>
                           onJumpToMushaf({
                             page: startMeta.page,
-                            mode: 'free',
                             blindMode: false,
                           })
                         }
@@ -516,7 +513,6 @@ export function DashboardScreen({
                         triggerRatilHaptic('selection');
                         onJumpToMushaf({
                           page: session.primaryPage,
-                          mode: session.mode === 'free' ? 'free' : 'memorize',
                           blindMode:
                             session.mode === 'memorize' || session.mode === 'takrar',
                         });

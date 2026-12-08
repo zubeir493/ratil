@@ -320,9 +320,16 @@ export function TargetRangeSection({
         </View>
       )}
 
-      <Text style={[styles.targetSummary, { color: tok.accentText, textAlign }]}>
-        {t('targetRange.targetPrefix', { desc: localizedTargetDesc })}
-      </Text>
+      <View
+        style={[
+          styles.targetSummaryBox,
+          { backgroundColor: tok.surfaceChrome, borderColor: tok.hairline },
+        ]}
+      >
+        <Text style={[styles.targetSummary, { color: tok.accentText, textAlign }]}>
+          {t('targetRange.targetPrefix', { desc: localizedTargetDesc })}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -385,8 +392,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  targetSummaryBox: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
   targetSummary: {
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12.5,
+    lineHeight: 18,
   },
 });

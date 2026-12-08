@@ -377,6 +377,13 @@ export function MushafScreen() {
     requestPage(page);
   }, [activeMode, handleSelectMode, requestPage, stopAlternateSync, stopListening]);
 
+  const jumpFromSearch = (page: number) => {
+    jumpFromSheet(page);
+    if (activeMode === 'recite' || activeMode === 'test') {
+      recitation.setReciteSubMode('free');
+    }
+  };
+
   const handlePlaceholderAction = useCallback((mode: AppMode) => {
     showNotice(t(`modes.${mode}` as const));
   }, [showNotice, t]);
@@ -977,7 +984,7 @@ export function MushafScreen() {
         visible={panel === 'search'} theme={theme}
         isVoiceSearching={recitation.isVoiceSearching} isPreparingModel={recitation.isPreparingModel}
         recentSearches={recentSearches} onRecordSearch={handleRecordSearchQuery}
-        onClose={closePanel} onJumpToPage={jumpFromSheet}
+        onClose={closePanel} onJumpToPage={jumpFromSearch}
         onStartVoiceSearch={handleStartVoiceSearch} onStopVoiceSearch={stopVoiceSearch}
       />
 
@@ -987,7 +994,7 @@ export function MushafScreen() {
         onJumpToMushaf={(opts) => {
           void stopListening();
           handleSelectMode('recite');
-          if (opts.mode) recitation.setReciteSubMode(opts.mode);
+          recitation.setReciteSubMode('free');
           if (opts.blindMode !== undefined) {
             reveal.applyBlindModeOverride(
               opts.blindMode,

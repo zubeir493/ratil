@@ -7,7 +7,6 @@ import { useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { FONT_FAMILIES, getRatilTokens } from '@/theme/tokens';
 import { DashboardScreen } from '@/ui/screens/DashboardScreen';
 import { HeatmapScreen } from '@/ui/screens/HeatmapScreen';
-import type { RecitationMode } from '@/ui/components/OverlayBarTypes';
 import { SettingsContent, type SettingsContentProps } from '@/ui/components/SettingsSheet';
 
 export type HubSection = 'dashboard' | 'heatmap' | 'settings';
@@ -20,7 +19,6 @@ interface MenuHubModalProps {
   onClose: () => void;
   onJumpToMushaf: (opts: {
     page: number;
-    mode?: RecitationMode;
     blindMode?: boolean;
   }) => void;
   onDatabaseChanged: () => void;

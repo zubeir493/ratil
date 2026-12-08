@@ -143,6 +143,25 @@ describe('uxPersistence synchronous store', () => {
     });
   });
 
+  it('loads the retired Memorize setting with Repeat off and keeps the repeat configuration', () => {
+    const mem = createMemoryStorage({
+      [UX_STATE_FILENAME]: JSON.stringify({
+        version: UX_STATE_VERSION,
+        reciteSubMode: 'memorize',
+        takrarGoal: 7,
+        targetScope: 'ayah-range',
+        reciteAyahRange: { surah: 17, fromAyah: 1, toAyah: 5 },
+      }),
+    });
+
+    expect(createUxPersistenceStore(mem.adapter).loadUxStateSync()).toMatchObject({
+      reciteSubMode: 'free',
+      takrarGoal: 7,
+      targetScope: 'ayah-range',
+      reciteAyahRange: { surah: 17, fromAyah: 1, toAyah: 5 },
+    });
+  });
+
   it('clamps out-of-range page numbers and mode configuration values safely', () => {
     expect(validatePersistedUxState({ activePage: 0 }).activePage).toBe(1);
     expect(validatePersistedUxState({ activePage: -42 }).activePage).toBe(1);
