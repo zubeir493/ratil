@@ -234,7 +234,7 @@
   "settings.aboutTranslationLabel": "Translation",
   "settings.aboutCreditTranslation": "The Clear Quran (Dr. Mustafa Khattab)",
   "settings.aboutTafsirLabel": "Tafseer",
-  "settings.aboutCreditTafsir": "Tafsir As-Sa'di",
+  "settings.aboutCreditTafsir": "Tafsir As-Sa'di · Tafsir Center for Quranic Studies (tafsir.net) · CC BY 4.0",
   "settings.aboutDevelopedBy": "Developed by",
 
   "dashboard.title": "Memorization Plan",
@@ -533,7 +533,8 @@
   "ayahSheet.tafsirTitle": "Tafseer · As-Sa'di",
   "ayahSheet.tafsirAuthor": "Sheikh Abdur-Rahman As-Sa'di",
   "ayahSheet.loadingCommentary": "Loading…",
-  "ayahSheet.offlineCommentary": "Connect to the internet once to save this surah for offline reading.",
+  "ayahSheet.unavailableTranslation": "Translation is unavailable for this ayah.",
+  "ayahSheet.unavailableTafsir": "Tafseer is unavailable for this ayah.",
   "ayahSheet.groupedAyahNote": "Included in commentary covering from Ayah {{ayah}}",
   "ayahSheet.copy": "Copy",
   "ayahSheet.copied": "Copied",

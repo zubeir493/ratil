@@ -533,7 +533,7 @@ export function SettingsContent({
                   {
                     label: t('settings.aboutTafsirLabel'),
                     value: t('settings.aboutCreditTafsir'),
-                    url: 'https://quran.com',
+                    url: 'https://huggingface.co/datasets/tafsircenter/tafsir-mcp-data/blob/dbbfa77518a724a10e72d8d7fd48d2d36a50fa9e/README.md',
                   },
                   {
                     label: t('settings.aboutDevelopedBy'),

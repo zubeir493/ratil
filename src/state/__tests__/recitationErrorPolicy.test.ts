@@ -658,6 +658,130 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
 });
 
 describe('Contiguous Blind Reveal Policy', () => {
+  it.each([
+    { step: 2 },
+    { step: 3 },
+    { step: 6, lockedSpanStartIndex: 11 },
+  ])('reveals a continuous prefix across a +$step lock', ({ step, lockedSpanStartIndex }) => {
+    const update = computeContiguousBlindRevealUpdate({
+      prevProgress: createBlindRevealAnchorState(4, 10),
+      lockedPage: 4,
+      lockedPageWordIndex: 10 + step,
+      lockedSpanStartIndex,
+    });
+
+    expect(update).toMatchObject({
+      cursorAccepted: true,
+      revealUpToPage: 4,
+      revealCount: 11 + step,
+      manualRevealTokens: [],
+      nextProgress: createBlindRevealAnchorState(4, 10 + step),
+    });
+  });
+
+  it('reveals the first word of the next ayah when a lock advances by two words', () => {
+    const tokens = getMushafPage(1).recitableTokens;
+    const ayahStart = tokens.findIndex((token) => token.surah === 1 && token.ayah === 3);
+    expect(ayahStart).toBeGreaterThan(0);
+    expect(tokens[ayahStart - 1]?.ayah).toBe(2);
+    expect(tokens[ayahStart + 1]?.ayah).toBe(3);
+
+    const update = computeContiguousBlindRevealUpdate({
+      prevProgress: createBlindRevealAnchorState(1, tokens[ayahStart - 1]!.pageWordIndex),
+      lockedPage: 1,
+      lockedPageWordIndex: tokens[ayahStart + 1]!.pageWordIndex,
+    });
+
+    expect(update.cursorAccepted).toBe(true);
+    expect(update.revealUpToPage).toBe(1);
+    expect(update.revealCount).toBe(tokens[ayahStart]!.pageWordIndex + 2);
+    expect(update.nextProgress.segment).toBeNull();
+    expect(update.nextProgress.pendingJump).toBeNull();
+  });
+
+  it.each([
+    { offset: 4 },
+    { offset: 5 },
+    { offset: 6, lockedSpanStartIndex: 10 },
+  ])('reveals the opening words when the initial lock is +$offset from the target', ({ offset, lockedSpanStartIndex }) => {
+    const update = computeContiguousBlindRevealUpdate({
+      prevProgress: null,
+      lockedPage: 4,
+      lockedPageWordIndex: 10 + offset,
+      lockedSpanStartIndex,
+      targetStartPage: 4,
+      targetStartWordIndex: 10,
+    });
+
+    expect(update).toMatchObject({
+      cursorAccepted: true,
+      revealUpToPage: 4,
+      revealCount: 11 + offset,
+      nextProgress: createBlindRevealAnchorState(4, 10 + offset),
+    });
+  });
+
+  it.each([2, 3])('fills inclusive ranges on +%i pending and segment locks', (step) => {
+    const prefix = createBlindRevealAnchorState(4, 1);
+    const jump = computeContiguousBlindRevealUpdate({
+      prevProgress: prefix,
+      lockedPage: 4,
+      lockedPageWordIndex: 9,
+    });
+    expect(jump.cursorAccepted).toBe(false);
+
+    const segmentStart = 9 + step;
+    const confirmation = computeContiguousBlindRevealUpdate({
+      prevProgress: jump.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: segmentStart,
+    });
+    expect(confirmation).toMatchObject({
+      cursorAccepted: true,
+      revealCount: null,
+      manualRevealTokens: Array.from({ length: step + 1 }, (_, i) => ({ page: 4, index: 9 + i })),
+      nextProgress: {
+        prefix: prefix.prefix,
+        segment: { page: 4, maxLockedIndex: segmentStart },
+        pendingJump: null,
+      },
+    });
+
+    const continued = computeContiguousBlindRevealUpdate({
+      prevProgress: confirmation.nextProgress,
+      lockedPage: 4,
+      lockedPageWordIndex: segmentStart + step,
+    });
+    expect(continued).toMatchObject({
+      cursorAccepted: true,
+      revealCount: null,
+      manualRevealTokens: Array.from({ length: step + 1 }, (_, i) => ({ page: 4, index: segmentStart + i })),
+      nextProgress: {
+        prefix: prefix.prefix,
+        segment: { page: 4, maxLockedIndex: segmentStart + step },
+        pendingJump: null,
+      },
+    });
+  });
+
+  it('requires a bridging span to reveal a +4 step inside an active segment', () => {
+    const prevProgress = {
+      ...createBlindRevealAnchorState(4, 1),
+      segment: { page: 4, maxLockedIndex: 12 },
+    };
+    const options = { prevProgress, lockedPage: 4, lockedPageWordIndex: 16 };
+    const unbridged = computeContiguousBlindRevealUpdate({ ...options, lockedSpanStartIndex: 14 });
+    expect(unbridged.cursorAccepted).toBe(false);
+    expect(unbridged.manualRevealTokens).toEqual([]);
+    expect(unbridged.nextProgress.pendingJump).toEqual({ page: 4, maxLockedIndex: 16 });
+
+    const bridged = computeContiguousBlindRevealUpdate({ ...options, lockedSpanStartIndex: 13 });
+    expect(bridged.cursorAccepted).toBe(true);
+    expect(bridged.revealCount).toBeNull();
+    expect(bridged.manualRevealTokens.map(({ index }) => index)).toEqual([12, 13, 14, 15, 16]);
+    expect(bridged.nextProgress.pendingJump).toBeNull();
+  });
+
   it('reveals and moves cursor together on contiguous locks while blocking unconfirmed skips and dumps', () => {
     // Locking word 0 moves cursor AND reveals word 0 (no empty-placeholder highlight)
     const w0 = computeContiguousBlindRevealUpdate({

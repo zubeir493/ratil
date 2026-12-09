@@ -234,7 +234,7 @@
   "settings.aboutTranslationLabel": "الترجمة",
   "settings.aboutCreditTranslation": "The Clear Quran (د. مصطفى خطاب)",
   "settings.aboutTafsirLabel": "التفسير",
-  "settings.aboutCreditTafsir": "تفسير السعدي",
+  "settings.aboutCreditTafsir": "تفسير السعدي · مركز تفسير للدراسات القرآنية (tafsir.net) · CC BY 4.0",
   "settings.aboutDevelopedBy": "تطوير",
 
   "dashboard.title": "خطة الحفظ",
@@ -533,7 +533,8 @@
   "ayahSheet.tafsirTitle": "تفسير السعدي",
   "ayahSheet.tafsirAuthor": "الشيخ عبد الرحمن السعدي",
   "ayahSheet.loadingCommentary": "جاري التحميل…",
-  "ayahSheet.offlineCommentary": "اتصل بالإنترنت مرة واحدة لحفظ السورة للقراءة دون اتصال.",
+  "ayahSheet.unavailableTranslation": "ترجمة هذه الآية غير متاحة.",
+  "ayahSheet.unavailableTafsir": "تفسير هذه الآية غير متاح.",
   "ayahSheet.groupedAyahNote": "ضمن تفسير الآيات بدءًا من الآية {{ayah}}",
   "ayahSheet.copy": "نسخ",
   "ayahSheet.copied": "تم النسخ",

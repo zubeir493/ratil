@@ -458,7 +458,7 @@ export interface BlindRevealProgressState {
   prefix: BlindRevealAnchor | null;
   /** Sequential recitation cursor active after starting mid-page or resuming past a skip. */
   segment: BlindRevealAnchor | null;
-  /** Single non-contiguous jump awaiting 1 sequential step (<= 2 tokens) to confirm. */
+  /** Single non-contiguous jump awaiting a nearby forward lock to confirm. */
   pendingJump: BlindRevealAnchor | null;
 }
 
@@ -514,6 +514,9 @@ function pushTokenRange(
   }
 }
 
+const MAX_CONTIGUOUS_STEP = 3;
+const MAX_INITIAL_ACQUIRE_OFFSET = 5;
+
 /**
  * Computes how far Blind Mode should reveal words sequentially and whether the live cursor
  * should move to the incoming lock without ever dumping skipped gaps or leaving the
@@ -523,6 +526,7 @@ export function computeContiguousBlindRevealUpdate(options: {
   prevProgress: BlindRevealProgressState | null;
   lockedPage: number;
   lockedPageWordIndex: number;
+  lockedSpanStartIndex?: number;
   targetStartPage?: number;
   targetStartWordIndex?: number;
   prevPageTotalWords?: number;
@@ -539,6 +543,7 @@ export function computeContiguousBlindRevealUpdate(options: {
     prevProgress,
     lockedPage,
     lockedPageWordIndex,
+    lockedSpanStartIndex,
     targetStartPage,
     targetStartWordIndex,
     prevPageTotalWords,
@@ -563,15 +568,19 @@ export function computeContiguousBlindRevealUpdate(options: {
 
   // Always keep the accepted highlighted word visible (no empty-placeholder highlights).
   const revealCountFor = (idx: number) => idx + 1;
+  const continuesFrom = (idx: number) =>
+    lockedPageWordIndex - idx <= MAX_CONTIGUOUS_STEP ||
+    (lockedSpanStartIndex !== undefined && lockedSpanStartIndex <= idx + 1);
 
-  // 1a. Initial contiguous lock near target start (tolerates <= 3 tokens for initial ~10-phoneme acquire)
+  // The first lock can land farther into the opening words during acquisition.
   if (!state.prefix && !state.segment) {
     const isAtTargetStart =
       targetStartPage === undefined ||
       targetStartWordIndex === undefined ||
       (lockedPage === targetStartPage &&
         lockedPageWordIndex >= targetStartWordIndex &&
-        lockedPageWordIndex - targetStartWordIndex <= 3);
+        (lockedPageWordIndex - targetStartWordIndex <= MAX_INITIAL_ACQUIRE_OFFSET ||
+          (lockedSpanStartIndex !== undefined && lockedSpanStartIndex <= targetStartWordIndex + 1)));
 
     if (isAtTargetStart) {
       return {
@@ -611,7 +620,7 @@ export function computeContiguousBlindRevealUpdate(options: {
           };
         }
       }
-      if (!state.segment && lockedPageWordIndex - state.prefix.maxLockedIndex <= 1) {
+      if (!state.segment && continuesFrom(state.prefix.maxLockedIndex)) {
         return {
           nextProgress: {
             prefix: { page: lockedPage, maxLockedIndex: lockedPageWordIndex },
@@ -669,7 +678,7 @@ export function computeContiguousBlindRevealUpdate(options: {
           cursorAccepted: true,
         };
       }
-      if (lockedPageWordIndex - state.segment.maxLockedIndex <= 1) {
+      if (continuesFrom(state.segment.maxLockedIndex)) {
         pushTokenRange(
           manualRevealTokens,
           lockedPage,
@@ -717,7 +726,7 @@ export function computeContiguousBlindRevealUpdate(options: {
     }
   }
 
-  // 3. Pending jump confirmation: wait for 1 sequential step (+1) before moving cursor or revealing
+  // 3. Confirm a pending jump with a nearby forward lock, keeping the skipped gap masked.
   if (state.pendingJump && lockedPage === state.pendingJump.page) {
     if (lockedPageWordIndex === state.pendingJump.maxLockedIndex) {
       if (options.revealInclusive) {
@@ -746,7 +755,7 @@ export function computeContiguousBlindRevealUpdate(options: {
     }
     if (
       lockedPageWordIndex > state.pendingJump.maxLockedIndex &&
-      lockedPageWordIndex - state.pendingJump.maxLockedIndex <= 1
+      lockedPageWordIndex - state.pendingJump.maxLockedIndex <= MAX_CONTIGUOUS_STEP
     ) {
       pushTokenRange(
         manualRevealTokens,

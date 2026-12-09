@@ -46,6 +46,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     [
+      'expo-build-properties',
+      {
+        android: {
+          enableProguardInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          abiFilters: ['arm64-v8a'], // use ['arm64-v8a', 'armeabi-v7a'] for Play Store .aab
+        },
+      },
+    ],
+    [
       '@siteed/audio-studio',
       {
         enableBackgroundAudio: false,

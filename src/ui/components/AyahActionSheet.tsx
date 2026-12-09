@@ -26,7 +26,6 @@ import {
 import { RatilButton, RatilSwitch } from '@/components/ui';
 import {
   getAyahCommentary,
-  getCommentaryResourceIdForKind,
   type AyahCommentaryKind,
   type AyahCommentaryResult,
 } from '@/data/ayahContent';
@@ -134,34 +133,6 @@ export function AyahActionSheet({
         const db = await getRatilDatabase();
         const saved = await db.isAyahBookmarked(target.surah, target.ayah);
         if (active) setIsBookmarked(saved);
-
-        const preloaded: Partial<Record<AyahCommentaryKind, AyahCommentaryResult>> = {};
-        for (const kind of COMMENTARY_KINDS) {
-          const resId = getCommentaryResourceIdForKind(kind);
-          const cachedMap = await db.getCachedSurahTranslations(target.surah, resId);
-          const direct = cachedMap[target.ayah];
-          const fallbackFrom =
-            !direct && kind === 'tafsir'
-              ? [1, 2, 3, 4].find((d) => target.ayah - d >= 1 && Boolean(cachedMap[target.ayah - d]))
-              : undefined;
-          const resolvedText =
-            direct ?? (fallbackFrom !== undefined ? cachedMap[target.ayah - fallbackFrom] : undefined);
-          if (resolvedText) {
-            preloaded[kind] = {
-              kind,
-              resourceId: resId,
-              surah: target.surah,
-              ayah: target.ayah,
-              resolvedFromAyah:
-                fallbackFrom !== undefined ? target.ayah - fallbackFrom : undefined,
-              text: resolvedText,
-              fromCache: true,
-            };
-          }
-        }
-        if (active && Object.keys(preloaded).length > 0) {
-          setCommentaryByKind(preloaded);
-        }
       } catch {
         // ignore prefill failure
       }
@@ -264,21 +235,10 @@ export function AyahActionSheet({
     async (kind: AyahCommentaryKind): Promise<string | null> => {
       const existing = commentaryByKind[kind]?.text;
       if (existing) return existing;
-      if (!target) return null;
-      try {
-        const db = await getRatilDatabase();
-        const cached = await db.getCachedSurahTranslations(
-          target.surah,
-          getCommentaryResourceIdForKind(kind)
-        );
-        if (cached[target.ayah]) return cached[target.ayah]!;
-        const fetched = await loadCommentary(kind);
-        return fetched?.text ?? null;
-      } catch {
-        return null;
-      }
+      const commentary = await loadCommentary(kind);
+      return commentary?.text ?? null;
     },
-    [commentaryByKind, loadCommentary, target]
+    [commentaryByKind, loadCommentary]
   );
 
   const handleToggleShareTranslation = useCallback(
@@ -682,7 +642,7 @@ export function AyahActionSheet({
                         ) : isError ? (
                           <View style={styles.offlineBox}>
                             <Text style={[styles.offlineText, { color: tok.textMuted, textAlign }]}>
-                              {t('ayahSheet.offlineCommentary')}
+                              {t(isTafsir ? 'ayahSheet.unavailableTafsir' : 'ayahSheet.unavailableTranslation')}
                             </Text>
                             <Pressable
                               accessibilityRole="button"

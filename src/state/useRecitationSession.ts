@@ -860,7 +860,7 @@ export function useRecitationSession({
   const applyApprovedPosition = useCallback(
     (
       word: WordRef,
-      options?: { revealInclusive?: boolean; suppressNavigation?: boolean }
+      options?: { revealInclusive?: boolean; suppressNavigation?: boolean; spanStart?: WordRef | null }
     ) => {
       const targetPage = getPageForWord(word);
       const targetPageData = getMushafPage(targetPage);
@@ -868,6 +868,19 @@ export function useRecitationSession({
         matchesWordRef(token, word)
       );
       if (!matched) return;
+
+      let lockedSpanStartIndex: number | undefined;
+      if (options?.spanStart) {
+        const spanStart = options.spanStart;
+        const spanPage = getPageForWord(spanStart);
+        if (spanPage === targetPage) {
+          lockedSpanStartIndex = targetPageData.recitableTokens.find((token) =>
+            matchesWordRef(token, spanStart)
+          )?.pageWordIndex;
+        } else if (spanPage < targetPage) {
+          lockedSpanStartIndex = 0;
+        }
+      }
 
       const targetStartPage = scopedTurnRef.current
         ? scopedTurnRef.current.startPage
@@ -915,6 +928,7 @@ export function useRecitationSession({
         prevProgress,
         lockedPage: targetPage,
         lockedPageWordIndex: matched.pageWordIndex,
+        lockedSpanStartIndex,
         targetStartPage,
         targetStartWordIndex,
         prevPageTotalWords,
@@ -1462,11 +1476,12 @@ export function useRecitationSession({
         sessionLastLockedWordRef.current = word;
         approvedLockedWordRef.current = word;
         if (!isStopping) {
-          applyApprovedPosition(word);
+          applyApprovedPosition(word, { spanStart });
         } else if (!activeTurn && !errorGateRef.current) {
           applyApprovedPosition(word, {
             revealInclusive: true,
             suppressNavigation: true,
+            spanStart,
           });
         }
 
