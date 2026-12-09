@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, {
   Easing,
@@ -31,6 +31,10 @@ const BURGUNDY_EDGE = '#4A1120';
 export interface RatilOpeningScreenProps {
   /** Whether bundled fonts and initial app setup are ready before fading out. */
   readyToExit: boolean;
+  /** Whether the native splash has hidden so the launch draw animation can start cleanly. */
+  started?: boolean;
+  /** Called when the calligraphy stroke draw completes, right before exit settle/fade. */
+  onDrawComplete?: () => void;
   /** Called once the exit fade finishes so the launch overlay unmounts cleanly. */
   onComplete: () => void;
 }
@@ -45,15 +49,6 @@ function DrawnStroke({ stroke, progress }: DrawnStrokeProps) {
   const dashArray = useMemo(() => `${dashSpan} ${dashSpan}`, [dashSpan]);
   const span = Math.max(0.01, stroke.t1 - stroke.t0);
 
-  const goldTipProps = useAnimatedProps(() => {
-    const local = Math.max(0, Math.min(1, (progress.value - stroke.t0) / span));
-    const tip = Math.min(1, local + 0.085);
-    return {
-      strokeDashoffset: dashSpan * (1 - tip),
-      opacity: local <= 0.004 || local >= 0.999 ? 0 : 1,
-    };
-  });
-
   const ivoryBodyProps = useAnimatedProps(() => {
     const local = Math.max(0, Math.min(1, (progress.value - stroke.t0) / span));
     return {
@@ -63,28 +58,16 @@ function DrawnStroke({ stroke, progress }: DrawnStrokeProps) {
   });
 
   return (
-    <>
-      <AnimatedPath
-        d={stroke.d}
-        fill="none"
-        stroke={BRAND_GOLD}
-        strokeWidth={stroke.width + 4}
-        strokeDasharray={dashArray}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        animatedProps={goldTipProps}
-      />
-      <AnimatedPath
-        d={stroke.d}
-        fill="none"
-        stroke={BRAND_IVORY}
-        strokeWidth={stroke.width}
-        strokeDasharray={dashArray}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        animatedProps={ivoryBodyProps}
-      />
-    </>
+    <AnimatedPath
+      d={stroke.d}
+      fill="none"
+      stroke={BRAND_IVORY}
+      strokeWidth={stroke.width}
+      strokeDasharray={dashArray}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      animatedProps={ivoryBodyProps}
+    />
   );
 }
 
@@ -92,7 +75,12 @@ function DrawnStroke({ stroke, progress }: DrawnStrokeProps) {
  * Branded burgundy launch screen that draws the Arabic `رَتِّلْ` wordmark
  * sequentially from right to left across each letter and harakah.
  */
-export function RatilOpeningScreen({ readyToExit, onComplete }: RatilOpeningScreenProps) {
+export function RatilOpeningScreen({
+  readyToExit,
+  started = true,
+  onDrawComplete,
+  onComplete,
+}: RatilOpeningScreenProps) {
   const reduced = useReducedMotion();
   const baseId = useId().replace(/:/g, '_');
   const gradId = `bg_${baseId}`;
@@ -100,6 +88,10 @@ export function RatilOpeningScreen({ readyToExit, onComplete }: RatilOpeningScre
 
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const onDrawCompleteRef = useRef(onDrawComplete);
+  onDrawCompleteRef.current = onDrawComplete;
+  const drawStartedRef = useRef(false);
+  const [drawCompleted, setDrawCompleted] = useState(false);
 
   const drawProgress = useSharedValue(reduced ? 1 : 0);
   const settleOpacity = useSharedValue(reduced ? 1 : 0);
@@ -107,17 +99,37 @@ export function RatilOpeningScreen({ readyToExit, onComplete }: RatilOpeningScre
   const containerOpacity = useSharedValue(1);
 
   useEffect(() => {
+    if (reduced && !drawStartedRef.current) {
+      drawProgress.value = 1;
+      settleOpacity.value = 1;
+      logoScale.value = 1;
+    }
+    if (!started || drawStartedRef.current) return;
+    drawStartedRef.current = true;
+
+    const notifyDrawComplete = () => {
+      setDrawCompleted(true);
+      onDrawCompleteRef.current?.();
+    };
+
     if (reduced) {
       drawProgress.value = 1;
       settleOpacity.value = 1;
       logoScale.value = 1;
+      notifyDrawComplete();
       return;
     }
 
-    drawProgress.value = withTiming(1, {
-      duration: 1450,
-      easing: Easing.bezier(0.24, 0.88, 0.28, 1),
-    });
+    drawProgress.value = withTiming(
+      1,
+      {
+        duration: 1450,
+        easing: Easing.bezier(0.24, 0.88, 0.28, 1),
+      },
+      (finished) => {
+        if (finished) runOnJS(notifyDrawComplete)();
+      }
+    );
 
     settleOpacity.value = withDelay(
       1260,
@@ -128,13 +140,13 @@ export function RatilOpeningScreen({ readyToExit, onComplete }: RatilOpeningScre
       withTiming(1.012, { duration: 1380, easing: Easing.out(Easing.cubic) }),
       withTiming(1, { duration: 280, easing: Easing.inOut(Easing.cubic) })
     );
-  }, [drawProgress, logoScale, reduced, settleOpacity]);
+  }, [drawProgress, logoScale, reduced, settleOpacity, started]);
 
   useEffect(() => {
-    if (!readyToExit) return;
+    if (!started || !readyToExit || !drawCompleted) return;
 
     const notifyComplete = () => onCompleteRef.current();
-    const minDelayMs = reduced ? 240 : 1680;
+    const minDelayMs = reduced ? 240 : 230;
     const timer = setTimeout(() => {
       containerOpacity.value = withTiming(
         0,
@@ -146,7 +158,7 @@ export function RatilOpeningScreen({ readyToExit, onComplete }: RatilOpeningScre
     }, minDelayMs);
 
     return () => clearTimeout(timer);
-  }, [containerOpacity, readyToExit, reduced]);
+  }, [containerOpacity, drawCompleted, readyToExit, reduced, started]);
 
   const containerStyle = useAnimatedStyle(() => ({
     opacity: containerOpacity.value,
@@ -181,7 +193,7 @@ export function RatilOpeningScreen({ readyToExit, onComplete }: RatilOpeningScre
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradId})`} />
       </Svg>
 
-      <Animated.View style={[styles.logoBox, logoWrapStyle]}>
+      <Animated.View renderToHardwareTextureAndroid style={[styles.logoBox, logoWrapStyle]}>
         <Svg width={216} height={167} viewBox={RATIL_LOGO_VIEWBOX}>
           <Defs>
             <ClipPath id={clipId}>

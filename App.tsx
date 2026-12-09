@@ -29,14 +29,19 @@ function ReaderApp() {
   const { t } = useI18n();
   const initialTheme = THEMES[initialUx.themeId] ?? DEFAULT_THEME;
   const [fontsLoaded, setFontsLoaded] = useState(false);
+  const [splashHidden, setSplashHidden] = useState(false);
+  const [drawFinished, setDrawFinished] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
   const nativeSplashHiddenRef = useRef(false);
+  const handleDrawComplete = useCallback(() => setDrawFinished(true), []);
   const handleSplashComplete = useCallback(() => setSplashDone(true), []);
   const handleRootLayout = useCallback(() => {
     if (nativeSplashHiddenRef.current) return;
     nativeSplashHiddenRef.current = true;
-    void SplashScreen.hideAsync().catch(() => {});
+    void SplashScreen.hideAsync()
+      .catch(() => {})
+      .finally(() => setSplashHidden(true));
   }, []);
 
   useEffect(() => {
@@ -72,7 +77,7 @@ function ReaderApp() {
       onLayout={handleRootLayout}
       style={[styles.root, { backgroundColor: initialTheme.background }]}
     >
-      {fontsLoaded ? (
+      {fontsLoaded && drawFinished ? (
         <>
           {fontError ? (
             <View style={[styles.fontWarn, { backgroundColor: DEFAULT_THEME.surface }]}>
@@ -86,7 +91,12 @@ function ReaderApp() {
       ) : null}
       {!splashDone ? (
         <>
-          <RatilOpeningScreen readyToExit={fontsLoaded} onComplete={handleSplashComplete} />
+          <RatilOpeningScreen
+            started={splashHidden}
+            readyToExit={fontsLoaded}
+            onDrawComplete={handleDrawComplete}
+            onComplete={handleSplashComplete}
+          />
           <StatusBar style="light" />
         </>
       ) : null}
