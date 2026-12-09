@@ -5,6 +5,7 @@ import {
   OfflineAudioUnavailableError,
   QARI_CATALOG,
   QariAudioCache,
+  buildAyahAudioKey,
   buildAyahPlaybackQueue,
   buildEveryAyahUrl,
   buildMp3QuranChapterUrl,
@@ -18,7 +19,7 @@ import {
   computeEchoPauseDurationMs,
   computeNextPlaybackStep,
 } from '@/audio/qariPlaybackEngine';
-import { getMushafPage, getPageAyahRanges } from '@/data/mushafRepository';
+import { getMushafPage, getPageAyahRanges, getSurahList } from '@/data/mushafRepository';
 import { measureMushaf } from '@/ui/components/mushafGeometry';
 import {
   createMushafHtml,
@@ -105,23 +106,34 @@ function createMemoryQariFs(): {
 
 describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Engine', () => {
   it('excludes Alafasy, includes requested reciters, and builds EveryAyah + MP3Quran URLs', () => {
-    expect(QARI_CATALOG.some((q) => q.id === 'alafasy')).toBe(false);
-    expect(getQariById('ahmad_taleb').shortName).toBe('Ahmad bin Taleb');
+    for (const id of ['alafasy', 'ahmad_taleb', 'ayyub', 'luhaidan', 'sudais']) {
+      expect(QARI_CATALOG.some((q) => q.id === id)).toBe(false);
+      expect(getQariById(id).id).toBe(DEFAULT_QARI_ID);
+    }
     expect(getQariById('shuraim').everyAyahFolder).toBe('Saood_ash-Shuraym_128kbps');
-    expect(getQariById('ayyub').everyAyahFolder).toBe('Muhammad_Ayyoub_128kbps');
-    expect(getQariById('luhaidan').shortName).toBe('Al-Luhaidan');
+    for (const [id, folder] of [
+      ['tunaiji', 'khalefa_al_tunaiji_64kbps'],
+      ['basfar', 'Abdullah_Basfar_192kbps'],
+      ['shatri', 'Abu_Bakr_Ash-Shaatree_128kbps'],
+    ] as const) {
+      const qari = getQariById(id);
+      expect(qari).toMatchObject({ id, sourceType: 'everyayah' });
+      expect(buildEveryAyahUrl(qari, 114, 6)).toBe(`https://everyayah.com/data/${folder}/114006.mp3`);
+    }
 
     const husary = getQariById(DEFAULT_QARI_ID);
     expect(buildEveryAyahUrl(husary, 2, 255)).toBe(
       'https://everyayah.com/data/Husary_128kbps/002255.mp3'
     );
-    const ahmad = getQariById('ahmad_taleb');
-    expect(buildMp3QuranChapterUrl(ahmad, 18)).toBe(
-      'https://cdn.mp3quran.net/audio/ahmad-humaid/r1/018.mp3'
-    );
-    expect(ahmad.supportsAyahTiming).toBe(false);
-    expect(isSurahSupportedByQari(ahmad, 9)).toBe(false);
-    expect(isSurahSupportedByQari(ahmad, 18)).toBe(true);
+    const chapterReciter = {
+      ...husary,
+      sourceType: 'mp3quran-chapter' as const,
+      mp3QuranBaseUrl: 'https://audio.example.test/reciter/',
+      availableSurahs: [1, 18],
+    };
+    expect(buildMp3QuranChapterUrl(chapterReciter, 18)).toBe('https://audio.example.test/reciter/018.mp3');
+    expect(isSurahSupportedByQari(chapterReciter, 9)).toBe(false);
+    expect(isSurahSupportedByQari(chapterReciter, 18)).toBe(true);
 
     const page604Segments = getPageAyahRanges(getMushafPage(604));
     const { queue, initialIndex } = buildAyahPlaybackQueue(page604Segments, {
@@ -165,25 +177,32 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
     expect(cache.getSurahDownloadStats('husary', 1).cachedTracks).toBe(0);
   });
 
-  it('downloads and skips cached chapters cleanly for Whole Quran downloads', async () => {
+  it('downloads missing ayahs and skips cached tracks for Whole Quran downloads', async () => {
     const mem = createMemoryQariFs();
     const cache = new QariAudioCache(mem.fs);
+    const reciterId = 'shatri';
+    for (const { id, versesCount } of getSurahList()) {
+      if (id === 114) continue;
+      for (let ayah = 1; ayah <= versesCount; ayah++) {
+        mem.files.set(`${mem.fs.getCacheBaseUri()}/${buildAyahAudioKey(reciterId, id, ayah)}`, 24_000);
+      }
+    }
     const progressEvents: number[] = [];
 
-    const stats = await cache.downloadWholeQuran('luhaidan', {
+    const stats = await cache.downloadWholeQuran(reciterId, {
       onProgress: (p) => progressEvents.push(p.completed),
     });
 
-    expect(stats.total).toBe(114);
-    expect(stats.completed).toBe(114);
+    expect(stats.total).toBe(6236);
+    expect(stats.completed).toBe(6236);
     expect(stats.failed).toBe(0);
-    expect(progressEvents.length).toBeGreaterThan(2);
-    expect(cache.getWholeQuranDownloadStats('luhaidan').isComplete).toBe(true);
+    expect(progressEvents[0]).toBe(6230);
+    expect(mem.downloadCount()).toBe(6);
+    expect(cache.getWholeQuranDownloadStats(reciterId).isComplete).toBe(true);
 
-    // Second run skips all 114 cached surahs with zero new downloads
     const before = mem.downloadCount();
-    const stats2 = await cache.downloadWholeQuran('luhaidan');
-    expect(stats2.completed).toBe(114);
+    const stats2 = await cache.downloadWholeQuran(reciterId);
+    expect(stats2.completed).toBe(6236);
     expect(mem.downloadCount()).toBe(before);
   });
 

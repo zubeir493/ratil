@@ -1,6 +1,6 @@
 ﻿import React, { useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
 import { DEFAULT_QARI_ID, QARI_CATALOG, getQariById } from '@/audio/qariAudio';
 import { RatilSwitch } from '@/components/ui';
@@ -512,32 +512,32 @@ export function SettingsContent({
                 {[
                   {
                     label: t('settings.aboutRecitationLabel'),
-                    value: t('settings.aboutCreditTilawa'),
+                    value: 'Tilawa',
                     url: 'https://tilawa.dev',
                   },
                   {
-                    label: t('settings.aboutQuranScriptLabel'),
-                    value: t('settings.aboutCreditQul'),
-                    url: 'https://qul.tarteel.com',
+                    label: t('settings.aboutQuranDataLabel'),
+                    value: 'Quran Universal Library',
+                    url: 'https://qul.tarteel.ai',
                   },
                   {
                     label: t('settings.aboutAudioLabel'),
-                    value: t('settings.aboutCreditEveryAyah'),
+                    value: 'EveryAyah',
                     url: 'https://everyayah.com',
                   },
                   {
                     label: t('settings.aboutTranslationLabel'),
-                    value: t('settings.aboutCreditTranslation'),
-                    url: 'https://theclearquran.org',
+                    value: 'The Clear Quran',
+                    url: 'https://theclearquran.com',
                   },
                   {
-                    label: t('settings.aboutTafsirLabel'),
-                    value: t('settings.aboutCreditTafsir'),
-                    url: 'https://huggingface.co/datasets/tafsircenter/tafsir-mcp-data/blob/dbbfa77518a724a10e72d8d7fd48d2d36a50fa9e/README.md',
+                    label: t('settings.aboutTimingsLabel'),
+                    value: 'Quran.com',
+                    url: 'https://quran.com',
                   },
                   {
                     label: t('settings.aboutDevelopedBy'),
-                    value: 'zubeyr.pro',
+                    value: 'ZubeyrPro',
                     url: 'https://zubeyr.pro',
                   },
                 ].map((item) => (
@@ -558,18 +558,15 @@ export function SettingsContent({
                       <Text style={[styles.aboutCreditLabel, { color: tok.textMuted, textAlign }]}>
                         {item.label}
                       </Text>
-                      <View style={styles.aboutLinkWrap}>
-                        <Text
-                          numberOfLines={2}
-                          style={[
-                            styles.aboutLinkText,
-                            { color: tok.accentText, textAlign: isRTL ? 'left' : 'right' },
-                          ]}
-                        >
-                          {item.value}
-                        </Text>
-                        <ArrowUpRight size={13.5} strokeWidth={2} color={tok.accentText} />
-                      </View>
+                      <Text
+                        numberOfLines={2}
+                        style={[
+                          styles.aboutLinkText,
+                          { color: tok.accentText, textAlign: isRTL ? 'left' : 'right' },
+                        ]}
+                      >
+                        {item.value}
+                      </Text>
                     </Pressable>
                   </React.Fragment>
                 ))}
@@ -720,15 +717,8 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 18,
   },
-  aboutLinkWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 4,
-  },
   aboutLinkText: {
-    flexShrink: 1,
+    flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12.5,
     lineHeight: 18,

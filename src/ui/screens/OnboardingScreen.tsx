@@ -1166,7 +1166,7 @@ export function OnboardingScreen({
                 style={isRTL ? { transform: [{ scaleX: -1 }] } : undefined}
               />
             </Pressable>
-          ) : (
+          ) : !isEditing ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('settings.language')}
@@ -1185,7 +1185,7 @@ export function OnboardingScreen({
                 {language === 'en' ? t('settings.langAr') : t('settings.langEn')}
               </Text>
             </Pressable>
-          )}
+          ) : null}
         </View>
 
         <View style={styles.crestCluster}>
@@ -2451,7 +2451,7 @@ const styles = StyleSheet.create({
   hadithArabic: {
     fontFamily: FONT_FAMILIES.arabicDisplayBold,
     fontSize: 19.5,
-    lineHeight: 30,
+    lineHeight: 38,
     textAlign: 'center',
   },
   hadithCaption: {

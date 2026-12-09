@@ -202,6 +202,15 @@ describe('uxPersistence synchronous store', () => {
     expect(validated.themeId).toBe('ivory');
   });
 
+  it('falls back to Al-Husary for retired reciters and preserves the new selections', () => {
+    for (const reciterId of ['ahmad_taleb', 'ayyub', 'luhaidan', 'sudais']) {
+      expect(validatePersistedUxState({ reciterId }).reciterId).toBe('husary');
+    }
+    for (const reciterId of ['tunaiji', 'basfar', 'shatri']) {
+      expect(validatePersistedUxState({ reciterId }).reciterId).toBe(reciterId);
+    }
+  });
+
   it('falls back safely when JSON is corrupt, truncated, or structurally invalid', () => {
     const corruptMem = createMemoryStorage({
       [UX_STATE_FILENAME]: '{ "activePage": 52, "themeId": ',

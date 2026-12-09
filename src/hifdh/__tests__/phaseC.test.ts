@@ -336,22 +336,20 @@ describe('Phase C: Alternate Mode Turn Planner & Audio-Safety State Machine', ()
     });
   });
 
-  it('filters ayah-timed reciters, falls back from untimed full-surah reciters, and prefetches upcoming Qari turns', () => {
-    expect(isQariSupportedForAlternate(getQariById('luhaidan'))).toBe(false);
-    expect(isQariSupportedForAlternate(getQariById('ahmad_taleb'))).toBe(false);
+  it('filters ayah-timed reciters, resolves removed selections, and prefetches upcoming Qari turns', () => {
     expect(isQariSupportedForAlternate(getQariById('husary'))).toBe(true);
+    expect(isQariSupportedForAlternate({
+      ...getQariById('husary'),
+      sourceType: 'mp3quran-chapter',
+      supportsAyahTiming: false,
+    })).toBe(false);
 
     const catalog = getAlternateQariCatalog();
-    expect(catalog.some((q) => q.id === 'luhaidan')).toBe(false);
-    expect(catalog.some((q) => q.id === 'ahmad_taleb')).toBe(false);
+    expect(catalog.map((q) => q.id)).toEqual(expect.arrayContaining(['tunaiji', 'basfar', 'shatri']));
 
     expect(resolveAlternateQariId('luhaidan')).toEqual({
       qariId: DEFAULT_QARI_ID,
-      fellBackFromUnsupported: true,
-    });
-    expect(resolveAlternateQariId('ahmad_taleb')).toEqual({
-      qariId: DEFAULT_QARI_ID,
-      fellBackFromUnsupported: true,
+      fellBackFromUnsupported: false,
     });
     expect(resolveAlternateQariId('shuraim')).toEqual({
       qariId: 'shuraim',

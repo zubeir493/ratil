@@ -791,7 +791,7 @@ export function useQariPlayer({
             }
             commitActiveWord(resolveWordForProgress(item.surah, item.ayah, 0));
           } else {
-            // Untimed chapter reciter (e.g. Al-Luhaidan): continuous surah stream
+            // Untimed chapter reciters play a continuous surah stream.
             activeModeKindRef.current = 'chapter-untimed';
             chapterTimingRef.current = null;
             commitActiveWord(null);

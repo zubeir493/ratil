@@ -27,15 +27,6 @@ export interface QariProfile {
   supportsAyahTiming?: boolean;
 }
 
-const AHMAD_TALEB_SURAHS: readonly number[] = [
-  1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15, 18, 19, 20, 21, 22, 25, 26, 27,
-  28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
-  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66,
-  67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85,
-  86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103,
-  104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
-];
-
 export const QARI_CATALOG: readonly QariProfile[] = [
   {
     id: 'husary',
@@ -58,17 +49,13 @@ export const QARI_CATALOG: readonly QariProfile[] = [
     quranComRecitationId: 9,
   },
   {
-    id: 'ahmad_taleb',
-    nameEn: 'Ahmad Talib bin Humaid',
-    shortName: 'Ahmad bin Taleb',
-    nameAr: 'أحمد بن طالب حميد',
-    style: 'Haramain · Full-Surah',
-    sourceType: 'mp3quran-chapter',
-    mp3QuranBaseUrl: 'https://cdn.mp3quran.net/audio/ahmad-humaid/r1',
-    mp3QuranReadId: 137,
-    availableSurahs: AHMAD_TALEB_SURAHS,
-    // Upstream MP3Quran read=137 ayat_timing JSON no longer matches cdn.mp3quran.net/audio/ahmad-humaid/r1 MP3 durations.
-    supportsAyahTiming: false,
+    id: 'tunaiji',
+    nameEn: 'Khalifa Al-Tunaiji',
+    shortName: 'Al-Tunaiji',
+    nameAr: 'خليفة الطنيجي',
+    style: 'Murattal',
+    sourceType: 'everyayah',
+    everyAyahFolder: 'khalefa_al_tunaiji_64kbps',
   },
   {
     id: 'shuraim',
@@ -81,24 +68,22 @@ export const QARI_CATALOG: readonly QariProfile[] = [
     quranComRecitationId: 10,
   },
   {
-    id: 'ayyub',
-    nameEn: 'Muhammad Ayyub',
-    shortName: 'Muhammad Ayyub',
-    nameAr: 'محمد أيوب',
-    style: 'Medinan · Steady clarity',
+    id: 'basfar',
+    nameEn: 'Abdullah Basfar',
+    shortName: 'Abdullah Basfar',
+    nameAr: 'عبد الله بصفر',
+    style: 'Murattal',
     sourceType: 'everyayah',
-    everyAyahFolder: 'Muhammad_Ayyoub_128kbps',
+    everyAyahFolder: 'Abdullah_Basfar_192kbps',
   },
   {
-    id: 'luhaidan',
-    nameEn: 'Muhammad Al-Luhaidan',
-    shortName: 'Al-Luhaidan',
-    nameAr: 'محمد اللحيدان',
-    style: 'Full-Surah Murattal',
-    sourceType: 'mp3quran-chapter',
-    mp3QuranBaseUrl: 'https://cdn.mp3quran.net/audio/muhammad-luhaidan/r1',
-    mp3QuranReadId: 107,
-    supportsAyahTiming: false,
+    id: 'shatri',
+    nameEn: 'Abu Bakr Al-Shatri',
+    shortName: 'Al-Shatri',
+    nameAr: 'أبو بكر الشاطري',
+    style: 'Murattal',
+    sourceType: 'everyayah',
+    everyAyahFolder: 'Abu_Bakr_Ash-Shaatree_128kbps',
   },
   {
     id: 'abdulbasit',
@@ -109,16 +94,6 @@ export const QARI_CATALOG: readonly QariProfile[] = [
     sourceType: 'everyayah',
     everyAyahFolder: 'Abdul_Basit_Murattal_192kbps',
     quranComRecitationId: 2,
-  },
-  {
-    id: 'sudais',
-    nameEn: 'Abdurrahman As-Sudais',
-    shortName: 'As-Sudais',
-    nameAr: 'عبد الرحمن السديس',
-    style: 'Haramain Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Abdurrahmaan_As-Sudais_192kbps',
-    quranComRecitationId: 3,
   },
   {
     id: 'muaiqly',
