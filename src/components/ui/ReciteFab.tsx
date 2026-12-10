@@ -8,14 +8,14 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import { Mic, Pause, Play, Square } from 'lucide-react-native';
 import { getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { useFabPressMotion } from '@/theme/motion';
 import { useReducedMotion } from '@/ui/useReducedMotion';
 
 export type ReciteFabState = 'idle' | 'listening' | 'paused';
-export type ReciteFabIconKind = 'play' | 'mic' | 'test';
+export type ReciteFabIconKind = 'play' | 'mic' | 'filled-mic' | 'test';
 
 export interface ReciteFabProps {
   theme: ThemePalette;
@@ -119,6 +119,16 @@ export function ReciteFab({
     }
     if (state === 'listening') {
       return <Square size={17} strokeWidth={2} color={t.fabIconColor} fill={t.fabIconColor} />;
+    }
+    if (iconKind === 'filled-mic') {
+      return (
+        <Svg width={24} height={24} viewBox="0 0 256 256">
+          <Path
+            d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176Zm80-48a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80,80,0,0,0,72,79.6V232a8,8,0,0,0,16,0V207.6A80,80,0,0,0,208,128Z"
+            fill={t.fabIconColor}
+          />
+        </Svg>
+      );
     }
     if (iconKind === 'mic') {
       return <Mic size={22} strokeWidth={1.9} color={t.fabIconColor} />;

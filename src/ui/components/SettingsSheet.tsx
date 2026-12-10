@@ -526,11 +526,6 @@ export function SettingsContent({
                     url: 'https://everyayah.com',
                   },
                   {
-                    label: t('settings.aboutTranslationLabel'),
-                    value: 'The Clear Quran',
-                    url: 'https://theclearquran.com',
-                  },
-                  {
                     label: t('settings.aboutTimingsLabel'),
                     value: 'Quran.com',
                     url: 'https://quran.com',
@@ -541,7 +536,7 @@ export function SettingsContent({
                     url: 'https://zubeyr.pro',
                   },
                 ].map((item) => (
-                  <React.Fragment key={item.url}>
+                  <React.Fragment key={item.label}>
                     <View style={[styles.qariSubHairline, { backgroundColor: tok.hairline }]} />
                     <Pressable
                       accessibilityRole="link"

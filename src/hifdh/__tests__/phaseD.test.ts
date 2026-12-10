@@ -37,6 +37,15 @@ import {
   measureMushafVerticalHeight,
 } from '@/ui/components/mushafGeometry';
 import { createMushafHtml } from '@/ui/components/mushafHtml';
+import {
+  applyRangeSliderDrag,
+  buildJuzWheelArcGeometry,
+  computeScrubbedPageBounds,
+  getJuzFromRingTouch,
+  getJuzMetaSummary,
+  getPageSpanMetaSummary,
+  selectRangeSliderDragMode,
+} from '@/ui/components/testRangeMath';
 
 function createDeterministicRng(seed = 42): () => number {
   let state = seed >>> 0;
@@ -543,5 +552,60 @@ describe('Phase D: Test Mode Planner, FSRS Weak-Spot Sampling & Grading', () => 
     const spanLeft = Math.min(...lastLineWords.map((w) => w.left));
     const spanRight = Math.max(...lastLineWords.map((w) => w.left + w.width));
     expect((spanLeft + spanRight) / 2).toBeCloseTo(flowGeom.left + flowGeom.lineWidth / 2, 1);
+  });
+
+  it('computes accurate Juz wheel geometry, hit-testing, and scrubbed 604-page spans', () => {
+    // 12 o'clock clockwise mapping: top -> Juz 1, 3 o'clock -> Juz 8, 6 o'clock -> Juz 16
+    expect(getJuzFromRingTouch(1, -100, 64, 142)).toBe(1);
+    expect(getJuzFromRingTouch(100, 0, 64, 142)).toBe(8);
+    expect(getJuzFromRingTouch(0, 100, 64, 142)).toBe(16);
+    expect(getJuzFromRingTouch(-1, -100, 64, 142)).toBe(30);
+    // Inside center medallion or outside ring returns null
+    expect(getJuzFromRingTouch(10, 10, 64, 142)).toBeNull();
+    expect(getJuzFromRingTouch(200, 0, 64, 142)).toBeNull();
+
+    const juz30Arc = buildJuzWheelArcGeometry({
+      juz: 30,
+      cx: 138,
+      cy: 138,
+      innerRadius: 78,
+      outerRadius: 130,
+      labelRadius: 104,
+    });
+    expect(juz30Arc.path).toContain('M ');
+    expect(juz30Arc.labelY).toBeLessThan(138);
+
+    const juz30Meta = getJuzMetaSummary(30);
+    expect(juz30Meta).toEqual({
+      juz: 30,
+      fromPage: 582,
+      toPage: 604,
+      pageCount: 23,
+      firstSurahId: 78,
+      lastSurahId: 114,
+    });
+
+    const pageSummary = getPageSpanMetaSummary(604, 582);
+    expect(pageSummary).toEqual({
+      fromPage: 582,
+      toPage: 604,
+      pageCount: 23,
+      fromJuz: 30,
+      toJuz: 30,
+      firstSurahId: 78,
+      lastSurahId: 114,
+    });
+
+    // Preserves 10-page span width when scrubbing along the 604-page Mushaf track
+    expect(computeScrubbedPageBounds(0, 10, 19)).toEqual({ fromPage: 1, toPage: 10 });
+    expect(computeScrubbedPageBounds(1, 10, 19)).toEqual({ fromPage: 595, toPage: 604 });
+    expect(computeScrubbedPageBounds(0, 10, 19, true)).toEqual({ fromPage: 595, toPage: 604 });
+
+    // Dual-thumb slider mode & drag clamping across 1..604
+    expect(selectRangeSliderDragMode(0, 100, 300)).toBe('from');
+    expect(selectRangeSliderDragMode(0.95, 100, 300)).toBe('to');
+    expect(selectRangeSliderDragMode(200 / 603, 100, 300)).toBe('window');
+    expect(applyRangeSliderDrag('from', 0.8, 100, 300)).toEqual({ fromPage: 300, toPage: 300 });
+    expect(applyRangeSliderDrag('to', 0.05, 100, 300)).toEqual({ fromPage: 100, toPage: 100 });
   });
 });

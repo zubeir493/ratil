@@ -1360,7 +1360,7 @@ export function ModeActionBar({
                   : activeMode === 'recite'
                     ? listening
                       ? 'mic'
-                      : 'play'
+                      : 'filled-mic'
                     : 'play'
               }
               customIcon={fabCustomIcon}

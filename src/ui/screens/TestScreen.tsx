@@ -22,10 +22,8 @@ import {
   ExternalLink,
   Headphones,
   History,
-  Minus,
   Pause,
   Play,
-  Plus,
   Search,
   SkipForward,
   Target,
@@ -33,17 +31,19 @@ import {
 } from 'lucide-react-native';
 import { SegmentedControl, StatusPill } from '@/components/ui';
 import {
-  TOTAL_MUSHAF_PAGES,
   getQpcTokensForAyah,
   getSurahList,
   getSurahMeta,
 } from '@/data/mushafRepository';
 import { QpcGlyphText } from '@/ui/components/QpcGlyphText';
 import {
+  TestJuzWheelPicker,
+  TestPageRangePicker,
+} from '@/ui/components/TestRangePickers';
+import {
   AUTO_NEXT_QUESTION_MS,
   CONTINUATION_LENGTH_OPTIONS,
   TEST_LENGTH_OPTIONS,
-  getJuzPageRange,
   type TestExamSummary,
   type TestScopeType,
 } from '@/hifdh/testEngine';
@@ -59,8 +59,6 @@ export interface TestScreenProps {
   onOpenHistory: () => void;
   onOpenOnMushaf: (page: number) => void;
 }
-
-const ALL_JUZ_NUMBERS = Array.from({ length: 30 }, (_, idx) => idx + 1);
 
 export function TestScreen({
   theme,
@@ -152,8 +150,6 @@ export function TestQuizTopBar({
           <Text numberOfLines={1} style={[styles.quizTopScope, { color: tTokens.textMuted }]}>
             {t('test.topScopeContinue', {
               surah: language === 'ar' ? promptSurahName : promptSurahName.toUpperCase(),
-              s: prompt.promptRef.surah,
-              a: prompt.promptRef.ayah,
               count: prompt.continuationAyahs.length,
             })}
           </Text>
@@ -299,8 +295,6 @@ export function TestActiveOverlay({
                 ? t('test.audioPromptSubtitle', { reciter: qariName })
                 : t('test.textPromptSubtitle', {
                     surah: formatSurahName(prompt.promptRef.surah),
-                    s: prompt.promptRef.surah,
-                    a: prompt.promptRef.ayah,
                     count: session.config.continuationLength,
                   })}
             </Text>
@@ -477,8 +471,6 @@ export function TestActiveOverlay({
                 {nextPrompt
                   ? t('test.upNext', {
                       surah: formatSurahName(nextPrompt.promptRef.surah),
-                      s: nextPrompt.promptRef.surah,
-                      a: nextPrompt.promptRef.ayah,
                       count: nextPrompt.continuationAyahs.length,
                     })
                   : t('test.summaryReadySub', { total })}
@@ -565,6 +557,7 @@ function TestHubSetupView({
   const { language, isRTL, dirStyle, textAlign, t, formatSurahName } = useI18n();
   const [surahModalOpen, setSurahModalOpen] = useState(false);
   const [qariDrawerOpen, setQariDrawerOpen] = useState(false);
+  const [rangeScrollLocked, setRangeScrollLocked] = useState(false);
 
   const scopeOptions: { id: Exclude<TestScopeType, 'weak-spots'>; label: string }[] = useMemo(
     () => [
@@ -578,10 +571,6 @@ function TestHubSetupView({
   const selectedSurahMeta = getSurahMeta(session.config.surahId);
   const pageSeedSurahId = session.getCurrentPageSeedSurah();
   const pageSeedSurahMeta = getSurahMeta(pageSeedSurahId);
-  const juzInfo = useMemo(
-    () => getJuzPageRange(session.config.juzNumber),
-    [session.config.juzNumber]
-  );
 
   const primaryRange = session.weakSnapshot.ranges[0] ?? null;
   const weakCandidateCount = session.weakInfo.candidates.length;
@@ -595,6 +584,7 @@ function TestHubSetupView({
   return (
     <View style={[styles.root, dirStyle, { backgroundColor: theme.background }]}>
       <ScrollView
+        scrollEnabled={!rangeScrollLocked}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.hubScrollContent}
       >
@@ -630,6 +620,7 @@ function TestHubSetupView({
             theme={theme}
             onSelect={(id) => {
               setQariDrawerOpen(false);
+              setRangeScrollLocked(false);
               session.updateScope(id);
             }}
           />
@@ -696,212 +687,23 @@ function TestHubSetupView({
             )}
 
             {session.config.scope === 'juz' && (
-              <>
-                <View style={styles.listRow}>
-                  <View style={styles.rowTextStack}>
-                    <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
-                      {t('common.juzNum', { juz: juzInfo.juz })}
-                    </Text>
-                    <Text style={[styles.listRowMeta, { color: tok.textMuted, textAlign }]}>
-                      {t('common.pagesRange', { from: juzInfo.fromPage, to: juzInfo.toPage })}
-                    </Text>
-                  </View>
-                  <View style={styles.stepperButtons}>
-                    <Pressable
-                      accessibilityLabel={t('jumpSheet.previous')}
-                      disabled={session.config.juzNumber <= 1}
-                      onPress={() => session.updateJuzNumber(session.config.juzNumber - 1)}
-                      style={[
-                        styles.roundStepperBtn,
-                        {
-                          backgroundColor: tok.mushafPaper,
-                          borderColor: tok.borderStrong,
-                          opacity: session.config.juzNumber <= 1 ? 0.45 : 1,
-                        },
-                      ]}
-                    >
-                      <Minus size={14} strokeWidth={1.9} color={tok.brandPrimary} />
-                    </Pressable>
-                    <Text style={[styles.stepperValue, { color: tok.mushafInk }]}>
-                      {juzInfo.juz}
-                    </Text>
-                    <Pressable
-                      accessibilityLabel={t('jumpSheet.next')}
-                      disabled={session.config.juzNumber >= 30}
-                      onPress={() => session.updateJuzNumber(session.config.juzNumber + 1)}
-                      style={[
-                        styles.roundStepperBtn,
-                        {
-                          backgroundColor: tok.mushafPaper,
-                          borderColor: tok.borderStrong,
-                          opacity: session.config.juzNumber >= 30 ? 0.45 : 1,
-                        },
-                      ]}
-                    >
-                      <Plus size={14} strokeWidth={1.9} color={tok.brandPrimary} />
-                    </Pressable>
-                  </View>
-                </View>
-                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
-                <ScrollView
-                  horizontal
-                  style={{ direction: 'ltr' }}
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.juzRailContent}
-                >
-                  {(isRTL ? [...ALL_JUZ_NUMBERS].reverse() : ALL_JUZ_NUMBERS).map((j) => {
-                    const active = session.config.juzNumber === j;
-                    return (
-                      <Pressable
-                        key={j}
-                        onPress={() => {
-                          triggerRatilHaptic('selection');
-                          session.updateJuzNumber(j);
-                        }}
-                        style={[
-                          styles.juzPill,
-                          {
-                            backgroundColor: active ? tok.brandPrimary : tok.mushafPaper,
-                            borderColor: active ? tok.brandPrimary : tok.hairline,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.juzPillText,
-                            { color: active ? tok.onBrand : tok.mushafInk },
-                          ]}
-                        >
-                          {j}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </>
+              <TestJuzWheelPicker
+                theme={theme}
+                selectedJuz={session.config.juzNumber}
+                currentPage={currentPage}
+                onSelectJuz={session.updateJuzNumber}
+                onInteractionLockChange={setRangeScrollLocked}
+              />
             )}
 
             {session.config.scope === 'page-range' && (
-              <>
-                <View style={styles.listRow}>
-                  <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
-                    {t('test.startPage')}
-                  </Text>
-                  <View style={styles.stepperButtons}>
-                    <Pressable
-                      accessibilityLabel={t('test.startPage')}
-                      onPress={() =>
-                        session.updatePageBounds(
-                          Math.max(1, session.config.fromPage - 1),
-                          session.config.toPage
-                        )
-                      }
-                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
-                    >
-                      <Minus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
-                    </Pressable>
-                    <Text style={[styles.stepperValue, { color: tok.mushafInk }]}>
-                      {session.config.fromPage}
-                    </Text>
-                    <Pressable
-                      accessibilityLabel={t('test.startPage')}
-                      onPress={() =>
-                        session.updatePageBounds(
-                          Math.min(TOTAL_MUSHAF_PAGES, session.config.fromPage + 1),
-                          Math.max(session.config.toPage, session.config.fromPage + 1)
-                        )
-                      }
-                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
-                    >
-                      <Plus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
-                    </Pressable>
-                  </View>
-                </View>
-                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
-                <View style={styles.listRow}>
-                  <Text style={[styles.listRowLabel, { color: tok.mushafInk, textAlign }]}>
-                    {t('test.endPage')}
-                  </Text>
-                  <View style={styles.stepperButtons}>
-                    <Pressable
-                      accessibilityLabel={t('test.endPage')}
-                      onPress={() => {
-                        const nextTo = Math.max(1, session.config.toPage - 1);
-                        session.updatePageBounds(
-                          Math.min(session.config.fromPage, nextTo),
-                          nextTo
-                        );
-                      }}
-                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
-                    >
-                      <Minus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
-                    </Pressable>
-                    <Text style={[styles.stepperValue, { color: tok.mushafInk }]}>
-                      {session.config.toPage}
-                    </Text>
-                    <Pressable
-                      accessibilityLabel={t('test.endPage')}
-                      onPress={() =>
-                        session.updatePageBounds(
-                          session.config.fromPage,
-                          Math.min(TOTAL_MUSHAF_PAGES, session.config.toPage + 1)
-                        )
-                      }
-                      style={[styles.roundStepperBtn, { borderColor: tok.borderStrong }]}
-                    >
-                      <Plus size={14} strokeWidth={1.85} color={tok.brandPrimary} />
-                    </Pressable>
-                  </View>
-                </View>
-                <View style={[styles.rowHairline, { backgroundColor: tok.hairline }]} />
-                <View style={styles.presetFooterRow}>
-                  <Pressable
-                    onPress={() => session.applySetupPresetRange(currentPage, currentPage)}
-                    style={[
-                      styles.miniChip,
-                      { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
-                    ]}
-                  >
-                    <Text style={[styles.miniChipText, { color: tok.mushafInk }]}>
-                      {t('common.pageNum', { page: currentPage })}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() =>
-                      session.applySetupPresetRange(
-                        currentPage,
-                        Math.min(TOTAL_MUSHAF_PAGES, currentPage + 4)
-                      )
-                    }
-                    style={[
-                      styles.miniChip,
-                      { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
-                    ]}
-                  >
-                    <Text style={[styles.miniChipText, { color: tok.mushafInk }]}>
-                      {t('test.plus5Pages')}
-                    </Text>
-                  </Pressable>
-                  {primaryRange && (
-                    <Pressable
-                      onPress={() =>
-                        session.applySetupPresetRange(
-                          primaryRange.startPage,
-                          primaryRange.endPage
-                        )
-                      }
-                      style={[
-                        styles.miniChip,
-                        { backgroundColor: tok.goldTintBg, borderColor: tok.goldTintBorder },
-                      ]}
-                    >
-                      <Text style={[styles.miniChipText, { color: tok.brandGoldText }]}>
-                        {primaryRange.label}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              </>
+              <TestPageRangePicker
+                theme={theme}
+                fromPage={session.config.fromPage}
+                toPage={session.config.toPage}
+                onChangeBounds={session.updatePageBounds}
+                onInteractionLockChange={setRangeScrollLocked}
+              />
             )}
           </View>
         </View>
@@ -2009,31 +1811,6 @@ const styles = StyleSheet.create({
   rowTextStack: {
     gap: 1,
   },
-  juzRailContent: {
-    gap: 7,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  juzPill: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  juzPillText: {
-    fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-  },
-  presetFooterRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
   inlineSegment: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2212,26 +1989,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-  },
-  stepperButtons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  roundStepperBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperValue: {
-    minWidth: 30,
-    textAlign: 'center',
-    fontFamily: FONT_FAMILIES.monoMedium,
-    fontSize: 13.5,
-    fontVariant: ['tabular-nums'],
   },
   chipRow: {
     flexDirection: 'row',

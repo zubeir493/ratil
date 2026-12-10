@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   AyahCommentaryUnavailableError,
-  CLEAR_QURAN_RESOURCE_ID,
+  SAHEEH_INTERNATIONAL_RESOURCE_ID,
   TAFSIR_SADI_RESOURCE_ID,
   getAyahCommentary,
   sanitizeCommentaryHtml,
@@ -54,7 +54,7 @@ describe('Ayah bookmarks and offline commentary', () => {
     expect(await db.isAyahBookmarked(2, 255)).toBe(false);
   });
 
-  it('opens bundled Clear Quran (EN) on first use without consulting the database or network', async () => {
+  it('opens bundled Saheeh International (EN) on first use without consulting the database or network', async () => {
     const db = makeDb();
     const readCache = vi.spyOn(db, 'getCachedSurahTranslations');
     const writeCache = vi.spyOn(db, 'saveSurahTranslationsCache');
@@ -73,7 +73,7 @@ describe('Ayah bookmarks and offline commentary', () => {
     });
     expect(first).toMatchObject({
       kind: 'translation',
-      resourceId: CLEAR_QURAN_RESOURCE_ID,
+      resourceId: SAHEEH_INTERNATIONAL_RESOURCE_ID,
       surah: 112,
       ayah: 1,
       fromCache: false,
@@ -81,12 +81,12 @@ describe('Ayah bookmarks and offline commentary', () => {
     expect(first.text).toContain('One');
     expect(fourth).toMatchObject({
       kind: 'translation',
-      resourceId: CLEAR_QURAN_RESOURCE_ID,
+      resourceId: SAHEEH_INTERNATIONAL_RESOURCE_ID,
       surah: 112,
       ayah: 4,
       fromCache: false,
     });
-    expect(fourth.text).toContain('comparable');
+    expect(fourth.text).toContain('equivalent');
     expect(readCache).not.toHaveBeenCalled();
     expect(writeCache).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -122,7 +122,7 @@ describe('Ayah bookmarks and offline commentary', () => {
       .rejects.toBeInstanceOf(AyahCommentaryUnavailableError);
   });
 
-  it('serves both bundled Clear Quran translation and bundled Tafseer for all 6,236 ayahs offline', async () => {
+  it('serves both bundled Saheeh International translation and bundled Tafseer for all 6,236 ayahs offline', async () => {
     let verifiedAyahs = 0;
     const fetchImpl = vi.fn(async () => { throw new Error('Network offline'); });
     for (const { id, versesCount } of chapters) {

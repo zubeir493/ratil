@@ -1,7 +1,7 @@
 import type { RatilDatabase } from '@/data/db';
 import type { AppLanguage } from '@/i18n/useI18n';
 
-export const CLEAR_QURAN_RESOURCE_ID = 131;
+export const SAHEEH_INTERNATIONAL_RESOURCE_ID = 20;
 export const TAFSIR_SADI_RESOURCE_ID = 91;
 
 export type AyahCommentaryKind = 'translation' | 'tafsir';
@@ -25,7 +25,7 @@ export class AyahCommentaryUnavailableError extends Error {
 
 const COMMENTARY_BUNDLES: Record<AyahCommentaryKind, () => readonly (readonly string[])[]> = {
   tafsir: () => require('./commentary/tafsir-as-sadi.json'),
-  translation: () => require('./commentary/clear-quran-khattab.json'),
+  translation: () => require('./commentary/saheeh-international.json'),
 };
 
 /** Strips HTML tags/footnotes and decodes HTML entities cleanly into readable prose. */
@@ -51,15 +51,15 @@ export function sanitizeCommentaryHtml(raw: string): string {
 }
 
 export function getCommentaryResourceIdForKind(kind: AyahCommentaryKind): number {
-  return kind === 'tafsir' ? TAFSIR_SADI_RESOURCE_ID : CLEAR_QURAN_RESOURCE_ID;
+  return kind === 'tafsir' ? TAFSIR_SADI_RESOURCE_ID : SAHEEH_INTERNATIONAL_RESOURCE_ID;
 }
 
 export function getCommentaryResourceId(language: AppLanguage): number {
-  return language === 'ar' ? TAFSIR_SADI_RESOURCE_ID : CLEAR_QURAN_RESOURCE_ID;
+  return language === 'ar' ? TAFSIR_SADI_RESOURCE_ID : SAHEEH_INTERNATIONAL_RESOURCE_ID;
 }
 
 /**
- * Reads As-Sa'di's Arabic tafseer and Dr. Mustafa Khattab's Clear Quran English translation
+ * Reads As-Sa'di's Arabic tafseer and Saheeh International's English translation
  * directly from the bundled offline JSON datasets.
  */
 export async function getAyahCommentary(params: {

@@ -6,10 +6,10 @@ The Arabic text of *Taysir al-Karim al-Rahman* by Sheikh Abdur-Rahman As-Sa’di
 
 SHA-256 `165d319352f5c2ea0ce8f1ed37b950fa0230e2e6ca1e36af89e3b63b7f38dc83`
 
-# Bundled Translation — The Clear Quran
+# Bundled Translation — Saheeh International
 
-The English translation *The Clear Quran* by Dr. Mustafa Khattab comes from `eng-mustafakhattaba` in the [fawazahmed0/quran-api](https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/eng-mustafakhattaba.json) dataset ([theclearquran.org](https://theclearquran.org)).
+The English translation *Saheeh International* comes from Quran.com API v4 resource `20` ([quran.com](https://quran.com), endpoint `https://api.quran.com/api/v4/quran/translations/20`).
 
-`clear-quran-khattab.json` stores the normalized translation text (non-breaking spaces converted to standard spaces) in nested arrays indexed by `surah - 1` and `ayah - 1`, verified across all 114 surahs and 6,236 ayahs against `quran-meta.json`.
+`saheeh-international.json` stores the normalized translation text (inline `<sup foot_note=...>` footnote markers stripped and whitespace normalized) in nested arrays indexed by `surah - 1` and `ayah - 1`, verified across all 114 surahs and 6,236 ayahs against `quran-meta.json`.
 
-SHA-256 `9779817bb6a001b6fc2fc968a0a4bf20d80ec686024a399eb8c12258cb99e894`
+SHA-256 `d00604e5b11c43c7955659b781bddeedaa67e991d24a8251d3a93d0693a13584`

@@ -15,7 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: 'automatic',
   ios: {
     supportsTablet: true,
-    bundleIdentifier: 'com.ratil.app',
+    bundleIdentifier: 'com.zubeyrpro.ratil',
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSMicrophoneUsageDescription:
@@ -23,7 +23,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
-    package: 'com.ratil.app',
+    package: 'com.zubeyrpro.ratil',
     adaptiveIcon: {
       backgroundColor: '#4A1120',
       foregroundImage: './assets/android-icon-foreground.png',
@@ -49,7 +49,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-build-properties',
       {
         android: {
-          buildArchs: ['arm64-v8a'], //When you build the .aab for Google Play later, change buildArchs to ['arm64-v8a', 'armeabi-v7a']
+          buildArchs: ['arm64-v8a', 'armeabi-v7a'], //When you build the .aab for Google Play later, change buildArchs to ['arm64-v8a', 'armeabi-v7a']
           enableMinifyInReleaseBuilds: true,
           enableShrinkResourcesInReleaseBuilds: true,
           useLegacyPackaging: true,
