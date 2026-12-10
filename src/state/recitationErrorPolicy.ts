@@ -31,6 +31,8 @@ export interface PositionJumpDecision {
  * - Blocks out-of-target locks and mid-surah cross-surah teleports (unless valid surah-end continuation)
  * - Blocks any >1-ayah forward skip inside the surah so the error gate freezes on skipped verses
  *   instead of jumping ahead or exposing Blind Mode text past the gap
+ * - Blocks any >1-ayah backward jump inside the surah (unless explicitly allowed for Takrar loops)
+ *   so same-surah Mutashabih slips don't turn the page backward
  */
 export function shouldAcceptPositionLock(options: {
   approvedWord: WordRef | null;
@@ -39,8 +41,15 @@ export function shouldAcceptPositionLock(options: {
   activePage: number;
   targetSegments?: readonly PageAyahRange[];
   allowSurahContinuation?: boolean;
+  allowBackwardJump?: boolean;
 }): PositionJumpDecision {
-  const { approvedWord, nextWord, targetSegments, allowSurahContinuation } = options;
+  const {
+    approvedWord,
+    nextWord,
+    targetSegments,
+    allowSurahContinuation,
+    allowBackwardJump = false,
+  } = options;
 
   if (
     targetSegments &&
@@ -67,6 +76,14 @@ export function shouldAcceptPositionLock(options: {
     nextWord.ayah - approvedWord.ayah > 1
   ) {
     return { accept: false, reason: 'forward_ayah_skip' };
+  }
+
+  if (
+    !allowBackwardJump &&
+    nextWord.surah === approvedWord.surah &&
+    approvedWord.ayah - nextWord.ayah > 1
+  ) {
+    return { accept: false, reason: 'backward_ayah_jump' };
   }
 
   return { accept: true };

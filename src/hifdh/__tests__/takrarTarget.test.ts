@@ -130,6 +130,7 @@ describe('Recite Target Scopes & Real Tilawa Takrar Counting', () => {
         spanStart: { surah: 67, ayah: 1, word: 1 },
         activePage: 564,
         targetSegments: mulkSegments,
+        allowBackwardJump: true,
       })
     ).toEqual({ accept: true });
 
@@ -183,6 +184,7 @@ describe('Recite Target Scopes & Real Tilawa Takrar Counting', () => {
           spanStart: ev.observed[0].span.start,
           activePage: 4,
           targetSegments: target.segments,
+          allowBackwardJump: true,
         });
         if (!ok.accept) return;
         approved = w;
@@ -266,6 +268,7 @@ describe('Recite Target Scopes & Real Tilawa Takrar Counting', () => {
           spanStart: ev.observed[0].span.start,
           activePage: 604,
           targetSegments: target.segments,
+          allowBackwardJump: true,
         });
         if (!ok.accept) return;
         approved = w;

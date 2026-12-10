@@ -101,6 +101,40 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     });
     expect(crossSurahTeleport).toEqual({ accept: false, reason: 'cross_surah_teleport' });
 
+    // Same-surah Mutashabih backward teleport (e.g. Taha 20:71 -> 20:61): REJECT!
+    expect(getPageForAyah(20, 71)).toBe(316);
+    expect(getPageForAyah(20, 61)).toBe(315);
+    const backwardMutashabihTeleport = shouldAcceptPositionLock({
+      approvedWord: { surah: 20, ayah: 71, word: 1 },
+      nextWord: { surah: 20, ayah: 61, word: 1 },
+      spanStart: { surah: 20, ayah: 61, word: 1 },
+      activePage: 316,
+    });
+    expect(backwardMutashabihTeleport).toEqual({
+      accept: false,
+      reason: 'backward_ayah_jump',
+    });
+
+    // Immediate 1-ayah backward reconnect stays accepted, and explicit allowBackwardJump bypasses guard:
+    expect(
+      shouldAcceptPositionLock({
+        approvedWord: { surah: 20, ayah: 71, word: 1 },
+        nextWord: { surah: 20, ayah: 70, word: 4 },
+        spanStart: { surah: 20, ayah: 70, word: 1 },
+        activePage: 316,
+      })
+    ).toEqual({ accept: true });
+
+    expect(
+      shouldAcceptPositionLock({
+        approvedWord: { surah: 20, ayah: 71, word: 1 },
+        nextWord: { surah: 20, ayah: 61, word: 1 },
+        spanStart: { surah: 20, ayah: 61, word: 1 },
+        activePage: 316,
+        allowBackwardJump: true,
+      })
+    ).toEqual({ accept: true });
+
     // Natural surah-end continuation when explicitly allowed: ACCEPT!
     const validContinuation = shouldAcceptPositionLock({
       approvedWord: { surah: 1, ayah: 7, word: 9 },

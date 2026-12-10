@@ -1424,12 +1424,14 @@ export function useRecitationSession({
             activePage: activePageRef.current,
             targetSegments: targetSegs,
             allowSurahContinuation: Boolean(targetSegs?.length) || isValidContinuation,
+            allowBackwardJump: !activeTurn && Boolean(targetSegs?.length),
           });
           if (!jumpCheck.accept) {
             if (
               !isStopping &&
               pauseOnMistakeRef.current &&
               (jumpCheck.reason === 'forward_ayah_skip' ||
+                jumpCheck.reason === 'backward_ayah_jump' ||
                 jumpCheck.reason === 'cross_surah_teleport')
             ) {
               const expectedWord = findNextExpectedWordForWatchdog({
