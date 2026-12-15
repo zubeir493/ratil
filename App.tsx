@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { useKeepAwake } from 'expo-keep-awake';
 import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import {
@@ -25,6 +26,7 @@ export default function App() {
 }
 
 function ReaderApp() {
+  useKeepAwake('ratil-app-always-awake');
   const [initialUx] = useState(() => loadUxStateSync());
   const { t } = useI18n();
   const initialTheme = THEMES[initialUx.themeId] ?? DEFAULT_THEME;

@@ -14,7 +14,7 @@ import { getCachedMushafPageFontSync, loadMushafPageFont } from '@/data/QcfFontM
 import decorations from '@/data/mushafDecoration.json';
 import { isWordVisibleInMask, type AutoRevealState } from '@/hifdh/autoRevealController';
 import { useI18n } from '@/i18n/useI18n';
-import { FONT_FAMILIES, type ThemePalette } from '@/theme/tokens';
+import { FONT_FAMILIES, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import {
   MUSHAF_PAGE_FOOTER_HEIGHT,
   measureMushaf,
@@ -60,6 +60,7 @@ export interface MushafPageProps {
   onDoubleTapWord: (token: MushafWordToken) => void;
   onPressAyahMarker: (surah: number, ayah: number) => void;
   onLongPressAyah?: (surah: number, ayah: number) => void;
+  onTapPage?: () => void;
 }
 
 interface GlyphCanvasProps {
@@ -174,8 +175,10 @@ export const MushafPage = React.memo(function MushafPage({
   onDoubleTapWord,
   onPressAyahMarker,
   onLongPressAyah,
+  onTapPage,
 }: MushafPageProps) {
-  const { t } = useI18n();
+  const { t, dirStyle, isRTL, formatSurahName } = useI18n();
+  const tok = getRatilTokens(theme);
   const uniqueFontPages = useMemo(() => {
     const pages = new Set<number>();
     pages.add(pageData.page);
@@ -389,6 +392,56 @@ export const MushafPage = React.memo(function MushafPage({
         />
       )}
 
+      {!vertical ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.printHeader,
+              dirStyle,
+              { left, width: lineWidth },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.printMetaText,
+                { color: tok.textMuted, textAlign: isRTL ? 'right' : 'left' },
+              ]}
+            >
+              {pageData.surahs.length > 1
+                ? `${formatSurahName(pageData.surahs[0]!)} – ${formatSurahName(pageData.surahs[pageData.surahs.length - 1]!)}`
+                : formatSurahName(pageData.surahs[0] ?? 1)}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.printMetaText,
+                { color: tok.textMuted, textAlign: isRTL ? 'left' : 'right' },
+              ]}
+            >
+              {`${t('common.juzNum', { juz: pageData.juz })} · ${t('common.hizbNum', { hizb: pageData.hizb })}`}
+            </Text>
+          </View>
+
+          <View
+            pointerEvents="none"
+            style={[
+              styles.printFooter,
+              { left, width: lineWidth },
+            ]}
+          >
+            <View style={styles.printPageBadge}>
+              <View style={[styles.printPageRule, { backgroundColor: tok.hairline }]} />
+              <Text style={[styles.printPageText, { color: tok.textMuted }]}>
+                {pageData.page}
+              </Text>
+              <View style={[styles.printPageRule, { backgroundColor: tok.hairline }]} />
+            </View>
+          </View>
+        </>
+      ) : null}
+
       {rendered && !failed ? (
         <View
           collapsable={false}
@@ -438,6 +491,7 @@ export const MushafPage = React.memo(function MushafPage({
                 onDoubleTapWord={onDoubleTapWord}
                 onPressAyahMarker={blindMode || autoReveal.active ? onPressAyahMarker : undefined}
                 onLongPressAyah={onLongPressAyah}
+                onTapBlank={!vertical ? onTapPage : undefined}
               />
             );
           })}
@@ -494,6 +548,46 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pageFooterText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: FONT_FAMILIES.uiMedium,
+    fontVariant: ['tabular-nums'],
+  },
+  printHeader: {
+    position: 'absolute',
+    top: 16,
+    height: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  printMetaText: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontFamily: FONT_FAMILIES.uiMedium,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  printFooter: {
+    position: 'absolute',
+    bottom: 18,
+    height: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  printPageBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  printPageRule: {
+    width: 16,
+    height: StyleSheet.hairlineWidth,
+  },
+  printPageText: {
     fontSize: 12,
     lineHeight: 16,
     fontFamily: FONT_FAMILIES.uiMedium,

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RotateCw } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
@@ -44,6 +44,7 @@ import { useAutoReveal } from '@/state/useAutoReveal';
 import { useQariPlayer } from '@/state/useQariPlayer';
 import { useRecitationSession } from '@/state/useRecitationSession';
 import { useTestSession } from '@/state/useTestSession';
+import { useReducedMotion } from '@/ui/useReducedMotion';
 import {
   flushUxStateSync,
   loadUxStateSync,
@@ -153,6 +154,7 @@ export function MushafScreen() {
   const [recentSearches, setRecentSearches] = useState<string[]>(initialUx.recentSearches);
 
   const [activeMode, setActiveMode] = useState<AppMode>(initialUx.activeMode);
+  const [chromeHidden, setChromeHidden] = useState(false);
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [placeholderNotice, setPlaceholderNotice] = useState<string | null>(null);
   const [activePage, setActivePage] = useState(initialUx.activePage);
@@ -366,6 +368,9 @@ export function MushafScreen() {
     const transition = runModeTransition(activeMode, nextMode, stopAllActiveSessions);
     if (!transition.changed) return;
     setActiveMode(nextMode);
+    if (nextMode === 'test' || nextMode === 'reveal') {
+      setChromeHidden(false);
+    }
     patchUxState({ activeMode: nextMode });
     if (nextMode === 'reveal') enterRevealMode(activePageData);
   }, [activeMode, activePageData, enterRevealMode, stopAllActiveSessions]);
@@ -523,6 +528,34 @@ export function MushafScreen() {
     );
   }, [canvasSize.width, isTestLiveCanvas, testSession.continuousQuestionPageData]);
 
+  const canHideChrome = activeMode !== 'test' && activeMode !== 'reveal';
+  const effectiveChromeHidden =
+    chromeHidden &&
+    canHideChrome &&
+    panel === null &&
+    !modePickerOpen &&
+    selectedAyah === null &&
+    onboardingState === 'closed';
+  const reducedMotion = useReducedMotion();
+  const topBarAnim = useRef(new Animated.Value(effectiveChromeHidden ? 0 : 1)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(topBarAnim, {
+      toValue: effectiveChromeHidden ? 0 : 1,
+      duration: reducedMotion ? 0 : 180,
+      easing: effectiveChromeHidden ? Easing.in(Easing.quad) : Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [effectiveChromeHidden, reducedMotion, topBarAnim]);
+
+  const handleToggleChrome = useCallback(() => {
+    if (activeMode !== 'test' && activeMode !== 'reveal') {
+      setChromeHidden((prev) => !prev);
+    }
+  }, [activeMode]);
+
   const handleLongPressAyah = useCallback((surah: number, ayah: number) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const page = getPageForAyah(surah, ayah) || activePageRef.current;
@@ -580,13 +613,14 @@ export function MushafScreen() {
         onDoubleTapWord={recitation.handleDoubleTapWord}
         onPressAyahMarker={handlePressAyahMarker}
         onLongPressAyah={handleLongPressAyah}
+        onTapPage={canHideChrome ? handleToggleChrome : undefined}
       />
     );
   }, [
     activeListenPage, activeListenWordPage, activeMode, activePage, activeQariTurnWordPage,
     alternate.activeQariTurnAyahs, alternate.activeQariTurnWord, alternate.visibleAyahKeys,
-    burgundyAyahMarks, canvasSize.height, canvasSize.width,
-    getEffectiveRevealedCount, handleLongPressAyah, handlePressAyahMarker, lockedPage,
+    burgundyAyahMarks, canHideChrome, canvasSize.height, canvasSize.width,
+    getEffectiveRevealedCount, handleLongPressAyah, handlePressAyahMarker, handleToggleChrome, lockedPage,
     overlays.bookmarksByPage, overlays.errorsByPage, qari.activeAyah, qari.activeWord,
     qari.supportsAyahTracking, recitation.blockedWordIds, recitation.handleDoubleTapWord,
     recitation.handleTapErrorWord, recitation.lockedWord, reveal.autoReveal,
@@ -638,7 +672,7 @@ export function MushafScreen() {
   );
 
   const pageMeta = getPageMeta(activePage);
-  const noticeTop = insets.top + 62;
+  const noticeTop = effectiveChromeHidden ? insets.top + 12 : insets.top + 62;
   const pageBookmarksCount =
     Object.keys(overlays.bookmarksByPage[activePage] ?? EMPTY_BOOKMARKS).length +
     ayahBookmarks.filter((b) => b.pageNumber === activePage).length;
@@ -678,36 +712,84 @@ export function MushafScreen() {
     <View style={[styles.root, { backgroundColor: theme.background, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <StatusBar barStyle={theme.tokens.isDark ? 'light-content' : 'dark-content'} />
 
-      {activeMode === 'test' && testSession.viewPhase !== 'setup' ? (
-        isTestLiveCanvas ? (
-          <TestQuizTopBar theme={theme} session={testSession} />
-        ) : null
+      {activeMode === 'test' ? (
+        testSession.viewPhase !== 'setup' ? (
+          isTestLiveCanvas ? (
+            <TestQuizTopBar theme={theme} session={testSession} />
+          ) : null
+        ) : (
+          <TopBar
+            theme={theme}
+            topInset={insets.top}
+            activeMode={activeMode}
+            activePage={activePage}
+            destination={destination}
+            surahName={formatSurahName(pageMeta.surahs[0] ?? 1)}
+            juz={pageMeta.juz}
+            hizb={pageMeta.hizb}
+            hasBookmarks={pageBookmarksCount > 0}
+            onRequestPage={requestPage}
+            onOpenContents={() => setPanel('contents')}
+            onOpenSearch={() => setPanel('search')}
+            onOpenSettings={openSettingsPanel}
+            onOpenMenu={() => {
+              setMenuTab('dashboard');
+              setPanel('menu');
+            }}
+          />
+        )
       ) : (
-        <TopBar
-          theme={theme}
-          topInset={insets.top}
-          activeMode={activeMode}
-          activePage={activePage}
-          destination={destination}
-          surahName={formatSurahName(pageMeta.surahs[0] ?? 1)}
-          juz={pageMeta.juz}
-          hizb={pageMeta.hizb}
-          hasBookmarks={pageBookmarksCount > 0}
-          onRequestPage={requestPage}
-          onOpenContents={() => setPanel('contents')}
-          onOpenSearch={() => setPanel('search')}
-          onOpenSettings={openSettingsPanel}
-          onOpenMenu={() => {
-            setMenuTab('dashboard');
-            setPanel('menu');
-          }}
-        />
+        <Animated.View
+          pointerEvents={effectiveChromeHidden ? 'none' : 'box-none'}
+          accessibilityElementsHidden={effectiveChromeHidden}
+          importantForAccessibility={effectiveChromeHidden ? 'no-hide-descendants' : 'auto'}
+          style={[
+            styles.topBarOverlay,
+            {
+              opacity: topBarAnim,
+              transform: [
+                {
+                  translateY: reducedMotion
+                    ? effectiveChromeHidden
+                      ? -140
+                      : 0
+                    : topBarAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [-(insets.top + 80), 0],
+                      }),
+                },
+              ],
+            },
+          ]}
+        >
+          <TopBar
+            theme={theme}
+            topInset={insets.top}
+            activeMode={activeMode}
+            activePage={activePage}
+            destination={destination}
+            surahName={formatSurahName(pageMeta.surahs[0] ?? 1)}
+            juz={pageMeta.juz}
+            hizb={pageMeta.hizb}
+            hasBookmarks={pageBookmarksCount > 0}
+            onRequestPage={requestPage}
+            onOpenContents={() => setPanel('contents')}
+            onOpenSearch={() => setPanel('search')}
+            onOpenSettings={openSettingsPanel}
+            onOpenMenu={() => {
+              setMenuTab('dashboard');
+              setPanel('menu');
+            }}
+          />
+        </Animated.View>
       )}
 
       <View
         style={[
           styles.canvas,
-          { marginBottom: collapsedBarHeight },
+          activeMode === 'test'
+            ? { marginBottom: collapsedBarHeight }
+            : { marginTop: insets.top, marginBottom: insets.bottom },
         ]}
         onLayout={({ nativeEvent: { layout: { width, height } } }) => {
           if (width > 0 && height > 0) {
@@ -783,6 +865,7 @@ export function MushafScreen() {
                   page={activePage} destination={destination} retry={retry}
                   width={canvasSize.width} height={canvasSize.height}
                   onRequestPage={requestPage} onPageChange={commitPage} onPageFailure={failPage}
+                  onTapPage={canHideChrome ? handleToggleChrome : undefined}
                   backgroundColor={theme.background} renderPage={renderPage}
                 />
               )}
@@ -833,7 +916,7 @@ export function MushafScreen() {
       )}
 
       <ModeActionBar
-        theme={theme} bottomInset={insets.bottom} topInset={insets.top} activeMode={activeMode}
+        theme={theme} bottomInset={insets.bottom} topInset={insets.top} hidden={effectiveChromeHidden} activeMode={activeMode}
         reciteSubMode={recitation.reciteSubMode} targetScope={recitation.targetScope}
         ayahRange={recitation.ayahRange} targetSurahId={recitation.targetSurahId}
         pageSurahs={activePageData.surahs} activeTarget={recitation.activeTarget}
@@ -1034,6 +1117,13 @@ export function MushafScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   canvas: { flex: 1, minHeight: 0 },
+  topBarOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 18,
+  },
   notice: {
     position: 'absolute',
     alignSelf: 'center',

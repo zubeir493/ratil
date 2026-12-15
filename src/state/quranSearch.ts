@@ -21,6 +21,11 @@ interface CompactPage {
   l: CompactLine[];
 }
 
+export interface WordSearchVariant {
+  stripped: string;
+  expanded: string;
+}
+
 export interface SearchableAyah {
   key: string;
   surah: number;
@@ -28,10 +33,12 @@ export interface SearchableAyah {
   page: number;
   surahNameSimple: string;
   surahNameArabic: string;
+  surahArNorm: string;
   text: string;
   strippedFull: string;
   expandedFull: string;
-  wordVariants: { stripped: string; expanded: string }[];
+  words: string[];
+  wordVariants?: WordSearchVariant[];
 }
 
 export interface QuranSearchResult {
@@ -133,11 +140,18 @@ function ensureIndex(): { list: SearchableAyah[]; map: Map<string, SearchableAya
     }
   }
 
+  const surahNormCache = new Map<number, string>();
+
   for (const [key, entry] of wordsByKey) {
     const surahMeta = getSurahMeta(entry.surah);
+    const surahNameArabic = surahMeta?.nameArabic ?? '';
+    let surahArNorm = surahNormCache.get(entry.surah);
+    if (surahArNorm === undefined) {
+      surahArNorm = stripMarksAndNormalizeLetters(surahNameArabic);
+      surahNormCache.set(entry.surah, surahArNorm);
+    }
     const fullText = entry.words.join(' ');
     const fullForms = normalizeArabicSearchForms(fullText);
-    const wordVariants = entry.words.map((w) => normalizeArabicSearchForms(w));
 
     const item: SearchableAyah = {
       key,
@@ -145,11 +159,12 @@ function ensureIndex(): { list: SearchableAyah[]; map: Map<string, SearchableAya
       ayah: entry.ayah,
       page: entry.page,
       surahNameSimple: surahMeta?.nameSimple ?? `Surah ${entry.surah}`,
-      surahNameArabic: surahMeta?.nameArabic ?? '',
+      surahNameArabic,
+      surahArNorm,
       text: fullText,
       strippedFull: fullForms.stripped,
       expandedFull: fullForms.expanded,
-      wordVariants,
+      words: entry.words,
     };
     list.push(item);
     map.set(key, item);
@@ -160,19 +175,36 @@ function ensureIndex(): { list: SearchableAyah[]; map: Map<string, SearchableAya
   return { list, map };
 }
 
+/** Pre-builds the in-memory ayah search index ahead of keystrokes. */
+export function warmQuranSearchIndex(): void {
+  ensureIndex();
+}
+
+function getWordVariants(item: SearchableAyah): WordSearchVariant[] {
+  if (!item.wordVariants) {
+    item.wordVariants = item.words.map((w) => normalizeArabicSearchForms(w));
+  }
+  return item.wordVariants;
+}
+
 function matchesMixedWordSequence(
   item: SearchableAyah,
   queryTokens: string[]
 ): boolean {
   const n = queryTokens.length;
-  if (n === 0 || n > item.wordVariants.length) return false;
-  const limit = item.wordVariants.length - n;
+  if (n === 0 || n > item.words.length) return false;
+  const firstTok = queryTokens[0]!;
+  if (!item.strippedFull.includes(firstTok) && !item.expandedFull.includes(firstTok)) {
+    return false;
+  }
+  const variants = getWordVariants(item);
+  const limit = variants.length - n;
 
   for (let start = 0; start <= limit; start++) {
     let matched = true;
     for (let j = 0; j < n; j++) {
       const qTok = queryTokens[j]!;
-      const word = item.wordVariants[start + j]!;
+      const word = variants[start + j]!;
       const isLast = j === n - 1;
       const isFirst = j === 0;
       const hit = isFirst && isLast
@@ -304,8 +336,7 @@ export function searchQuranAyahs(rawQuery: string, limit = 40): QuranSearchResul
 
   for (const item of list) {
     if (item.ayah === 1) {
-      const surahArNorm = stripMarksAndNormalizeLetters(item.surahNameArabic);
-      if (surahArNorm && (surahArNorm === qStripped || surahArNorm.includes(qStripped))) {
+      if (item.surahArNorm && (item.surahArNorm === qStripped || item.surahArNorm.includes(qStripped))) {
         surahHeaderMatches.push({
           key: item.key,
           surah: item.surah,

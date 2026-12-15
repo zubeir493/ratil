@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Check,
   ChevronUp,
@@ -53,6 +53,7 @@ import {
 } from '@/state/appMode';
 import type { QariPlaybackStatus } from '@/state/useQariPlayer';
 import { useI18n } from '@/i18n/useI18n';
+import { useReducedMotion } from '@/ui/useReducedMotion';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { AlternateSetupPanel } from './AlternateSetupPanel';
@@ -70,6 +71,7 @@ export interface ModeActionBarProps {
   theme: ThemePalette;
   bottomInset: number;
   topInset?: number;
+  hidden?: boolean;
   activeMode: AppMode;
   reciteSubMode: ReciteSubMode;
   targetScope: ReciteTargetScope;
@@ -194,6 +196,7 @@ const TAKRAR_GOALS = [3, 5, 10, 20] as const;
 export function ModeActionBar({
   theme,
   bottomInset,
+  hidden = false,
   activeMode,
   reciteSubMode,
   targetScope,
@@ -315,6 +318,25 @@ export function ModeActionBar({
   ];
   const { language, isRTL, dirStyle, textAlign, t: localize, formatSurahName } = useI18n();
   const [revealPaceOpen, setRevealPaceOpen] = useState(false);
+  const reduced = useReducedMotion();
+  const chromeProgress = useRef(new Animated.Value(hidden ? 0 : 1)).current;
+
+  useEffect(() => {
+    if (hidden) {
+      setReciteOptionsOpen(false);
+      setListenOptionsOpen(false);
+      setAlternateOptionsOpen(false);
+      setRevealPaceOpen(false);
+    }
+    const anim = Animated.timing(chromeProgress, {
+      toValue: hidden ? 0 : 1,
+      duration: reduced ? 0 : 180,
+      easing: hidden ? Easing.in(Easing.quad) : Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [chromeProgress, hidden, reduced]);
   const [reciteOptionsOpen, setReciteOptionsOpen] = useState(false);
   const [listenOptionsOpen, setListenOptionsOpen] = useState(false);
   const [alternateOptionsOpen, setAlternateOptionsOpen] = useState(false);
@@ -522,7 +544,29 @@ export function ModeActionBar({
 
   return (
     <>
-      <View pointerEvents="box-none" style={styles.overlayCollapsed}>
+      <Animated.View
+        pointerEvents={hidden ? 'none' : 'box-none'}
+        accessibilityElementsHidden={hidden}
+        importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+        style={[
+          styles.overlayCollapsed,
+          {
+            opacity: chromeProgress,
+            transform: [
+              {
+                translateY: reduced
+                  ? hidden
+                    ? 160
+                    : 0
+                  : chromeProgress.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [110, 0],
+                    }),
+              },
+            ],
+          },
+        ]}
+      >
         <View
           style={[
             styles.wrapper,
@@ -1373,7 +1417,7 @@ export function ModeActionBar({
             />
           </View>
         </View>
-      </View>
+      </Animated.View>
 
       <ReaderSheet
         visible={trayOpen}

@@ -5,6 +5,8 @@ export const MAX_JUSTIFIED_GAP_EM = 0.78;
 
 export const MUSHAF_PAGE_TOP_PADDING = 12;
 export const MUSHAF_PAGE_FOOTER_HEIGHT = 28;
+export const MUSHAF_PRINT_HEADER_HEIGHT = 58;
+export const MUSHAF_PRINT_FOOTER_HEIGHT = 76;
 export const TEST_MUSHAF_FONT_SCALE = 1.25;
 // Classic 15-line Madani Mushaf fits ~17.8em per full line; anchor scaled test text to that baseline.
 const BASE_MUSHAF_LINE_EM = 17.8;
@@ -59,9 +61,16 @@ function resolvePageMetrics(
   const margin = Math.min(opening ? 26 : 24, Math.max(10, safeWidth * (opening ? 0.06 : 0.035)));
   const lineWidth = Math.max(1, Math.min(630, safeWidth - margin * 2));
   const left = (safeWidth - lineWidth) / 2;
-  const rowHeight = Math.min(Math.max(1, height - 10) / page.lines.length, lineWidth / (opening ? 8.2 : 8.7));
-  const extraHeight = height - page.lines.length * rowHeight;
-  const top = extraHeight * (opening ? 0.43 : 0.5);
+  const availableHeight = Math.max(
+    1,
+    height - MUSHAF_PRINT_HEADER_HEIGHT - MUSHAF_PRINT_FOOTER_HEIGHT
+  );
+  const rowHeight = Math.min(
+    availableHeight / page.lines.length,
+    lineWidth / (opening ? 8.2 : 8.7)
+  );
+  const extraHeight = availableHeight - page.lines.length * rowHeight;
+  const top = MUSHAF_PRINT_HEADER_HEIGHT + extraHeight * (opening ? 0.43 : 0.5);
   return { left, top, lineWidth, rowHeight };
 }
 

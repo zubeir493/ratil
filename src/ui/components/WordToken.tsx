@@ -17,6 +17,7 @@ interface WordTokenProps {
   onDoubleTapWord: (token: MushafWordToken) => void;
   onPressAyahMarker?: (surah: number, ayah: number) => void;
   onLongPressAyah?: (surah: number, ayah: number) => void;
+  onTapBlank?: () => void;
 }
 
 export const WordToken = React.memo(function WordToken({
@@ -29,9 +30,11 @@ export const WordToken = React.memo(function WordToken({
   onDoubleTapWord,
   onPressAyahMarker,
   onLongPressAyah,
+  onTapBlank,
 }: WordTokenProps) {
   const lastTap = useRef(0);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const didLongPressRef = useRef(false);
 
@@ -42,7 +45,17 @@ export const WordToken = React.memo(function WordToken({
     }
   };
 
-  useEffect(() => clearLongPressTimer, []);
+  const clearSingleTapTimer = () => {
+    if (singleTapTimerRef.current !== null) {
+      clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => {
+    clearLongPressTimer();
+    clearSingleTapTimer();
+  }, []);
 
   if (token.isMarkerOnly && !onPressAyahMarker) {
     return <View style={style} accessible accessibilityRole="text" accessibilityLabel={`Ayah ${token.ayah}`} />;
@@ -92,13 +105,25 @@ export const WordToken = React.memo(function WordToken({
       return;
     }
     const now = Date.now();
-    if (now - lastTap.current < 280) {
+    if (now - lastTap.current < 260) {
+      clearSingleTapTimer();
       lastTap.current = 0;
       onDoubleTapWord(token);
       return;
     }
     lastTap.current = now;
-    if (!visible) onPeekWord(token.id);
+    if (!visible) {
+      onPeekWord(token.id);
+      return;
+    }
+    if (onTapBlank) {
+      clearSingleTapTimer();
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        lastTap.current = 0;
+        onTapBlank();
+      }, 260);
+    }
   }
 
   return (

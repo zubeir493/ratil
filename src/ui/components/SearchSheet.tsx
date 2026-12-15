@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -10,16 +12,77 @@ import {
 } from 'react-native';
 import { Mic, Search, Square, X } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
-import { getQpcTokensForAyah } from '@/data/mushafRepository';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  normalizeArabicSearchForms,
   resolveVoiceSearchResults,
   searchQuranAyahs,
+  warmQuranSearchIndex,
   type QuranSearchResult,
 } from '@/state/quranSearch';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
-import { QpcGlyphText } from './QpcGlyphText';
 import { ReaderSheet } from './ReaderSheet';
+
+const EMPTY_TOKENS: readonly string[] = [];
+const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+
+function toArabicIndicDigits(value: number): string {
+  return String(value).replace(/\d/g, (d) => ARABIC_INDIC_DIGITS[Number(d)] ?? d);
+}
+
+function AyahSearchText({
+  text,
+  ayahNumber,
+  queryTokens,
+  inkColor,
+  accentColor,
+  highlightBg,
+  highlightText,
+}: {
+  text: string;
+  ayahNumber: number;
+  queryTokens: readonly string[];
+  inkColor: string;
+  accentColor: string;
+  highlightBg: string;
+  highlightText: string;
+}) {
+  const words = useMemo(() => text.split(' '), [text]);
+  const marker = ` \u06DD${toArabicIndicDigits(ayahNumber)}`;
+
+  if (queryTokens.length === 0) {
+    return (
+      <Text numberOfLines={3} style={[styles.ayahText, { color: inkColor }]}>
+        {text}
+        <Text style={{ color: accentColor }}>{marker}</Text>
+      </Text>
+    );
+  }
+
+  return (
+    <Text numberOfLines={3} style={[styles.ayahText, { color: inkColor }]}>
+      {words.map((word, idx) => {
+        const forms = normalizeArabicSearchForms(word);
+        const isHit = queryTokens.some(
+          (tok) =>
+            (forms.stripped && forms.stripped.includes(tok)) ||
+            (forms.expanded && forms.expanded.includes(tok))
+        );
+        return (
+          <React.Fragment key={`${idx}:${word}`}>
+            {idx > 0 ? ' ' : null}
+            {isHit ? (
+              <Text style={{ backgroundColor: highlightBg, color: highlightText }}>{word}</Text>
+            ) : (
+              word
+            )}
+          </React.Fragment>
+        );
+      })}
+      <Text style={{ color: accentColor }}>{marker}</Text>
+    </Text>
+  );
+}
 
 export interface SearchSheetProps {
   visible: boolean;
@@ -50,26 +113,63 @@ export function SearchSheet({
   onStopVoiceSearch,
 }: SearchSheetProps) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [voiceResults, setVoiceResults] = useState<QuranSearchResult[]>([]);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [startingVoice, setStartingVoice] = useState(false);
 
   useEffect(() => {
     if (!visible) {
+      setQuery('');
       setVoiceResults([]);
       setVoiceError(null);
       setStartingVoice(false);
+      return;
     }
+    const warmTimer = setTimeout(() => {
+      warmQuranSearchIndex();
+    }, 60);
+    const focusTimer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 150);
+    return () => {
+      clearTimeout(warmTimer);
+      clearTimeout(focusTimer);
+    };
   }, [visible]);
 
+  const effectiveQuery = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return '';
+    if (/^[\d:\/\s٠-٩۰-۹]+$/.test(trimmed)) return query;
+    return deferredQuery;
+  }, [deferredQuery, query]);
+
   const textResults = useMemo(() => {
-    if (!visible || !query.trim()) return [];
-    return searchQuranAyahs(query, 40);
-  }, [query, visible]);
+    if (!visible || !effectiveQuery.trim()) return [];
+    return searchQuranAyahs(effectiveQuery, 40);
+  }, [effectiveQuery, visible]);
+
+  const highlightTokens = useMemo(() => {
+    const trimmed = effectiveQuery.trim();
+    if (!trimmed || /^[\d:\/\sa-zA-Z'-]+$/.test(trimmed)) return [];
+    const forms = normalizeArabicSearchForms(trimmed);
+    const set = new Set<string>();
+    for (const tok of forms.stripped.split(' ')) {
+      if (tok.length >= 2) set.add(tok);
+    }
+    for (const tok of forms.expanded.split(' ')) {
+      if (tok.length >= 2) set.add(tok);
+    }
+    return Array.from(set);
+  }, [effectiveQuery]);
 
   const activeResults = isVoiceSearching || voiceResults.length > 0 ? voiceResults : textResults;
 
   const handleClose = () => {
+    Keyboard.dismiss();
+    setQuery('');
     if (isVoiceSearching || startingVoice) {
       void onStopVoiceSearch();
     }
@@ -77,6 +177,7 @@ export function SearchSheet({
   };
 
   const handleToggleVoice = async () => {
+    Keyboard.dismiss();
     setVoiceError(null);
     if (isVoiceSearching) {
       await onStopVoiceSearch();
@@ -108,6 +209,8 @@ export function SearchSheet({
     if (trimmed) {
       onRecordSearch?.(trimmed);
     }
+    Keyboard.dismiss();
+    setQuery('');
     if (isVoiceSearching || startingVoice) {
       void onStopVoiceSearch();
     }
@@ -130,6 +233,7 @@ export function SearchSheet({
         >
           <Search size={18} strokeWidth={1.75} color={theme.textMuted} />
           <TextInput
+            ref={inputRef}
             accessibilityLabel={t('searchSheet.placeholder')}
             value={query}
             onChangeText={(text) => {
@@ -144,11 +248,17 @@ export function SearchSheet({
             placeholder={t('searchSheet.placeholder')}
             placeholderTextColor={theme.textMuted}
             autoCorrect={false}
+            autoCapitalize="none"
             returnKeyType="search"
             onSubmitEditing={() => {
               const trimmed = query.trim();
               if (trimmed && textResults.length > 0) {
                 onRecordSearch?.(trimmed);
+                if (textResults.length === 1) {
+                  handleSelectResult(textResults[0]!);
+                } else {
+                  Keyboard.dismiss();
+                }
               }
             }}
             style={[styles.input, { color: theme.textPrimary, textAlign, writingDirection }]}
@@ -248,6 +358,11 @@ export function SearchSheet({
           data={activeResults}
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           ListEmptyComponent={
             <Text style={[styles.emptyText, { color: theme.textMuted, textAlign }]}>
               {isVoiceSearching
@@ -288,16 +403,14 @@ export function SearchSheet({
                   </View>
                 </View>
               </View>
-              <QpcGlyphText
-                items={getQpcTokensForAyah(item.surah, item.ayah, {
-                  includeMarker: true,
-                  pageHint: item.page,
-                })}
-                theme={theme}
-                fontSize={21}
-                lineHeight={36}
-                maxLines={3}
-                align="right"
+              <AyahSearchText
+                text={item.text}
+                ayahNumber={item.ayah}
+                queryTokens={item.matchedBy === 'text' ? highlightTokens : EMPTY_TOKENS}
+                inkColor={tok.mushafInk}
+                accentColor={tok.brandPrimary}
+                highlightBg={theme.accentSoft}
+                highlightText={tok.accentText}
               />
             </Pressable>
           )}
@@ -432,5 +545,12 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 11,
     fontVariant: ['tabular-nums'],
+  },
+  ayahText: {
+    fontFamily: FONT_FAMILIES.uthmanicHafs,
+    fontSize: 22,
+    lineHeight: 38,
+    textAlign: 'right',
+    writingDirection: 'rtl',
   },
 });
