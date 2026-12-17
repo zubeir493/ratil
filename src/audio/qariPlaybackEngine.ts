@@ -67,6 +67,79 @@ export function computeNextPlaybackStep(
   };
 }
 
+export const CONTINUOUS_HANDOFF_LEAD_MS = 75;
+export const CONTINUOUS_TAIL_FADE_MS = 100;
+export const CONTINUOUS_LOOKAHEAD_WINDOW_MS = 260;
+
+export interface ContinuousHandoffTimingInput {
+  currentTimeSec: number;
+  durationSec: number;
+  playbackRate: number;
+  echoPauseEnabled: boolean;
+  hasNextStep: boolean;
+  lookaheadWindowMs?: number;
+}
+
+/**
+ * Returns delay (ms) until the next pre-buffered ayah should begin playing so
+ * consecutive per-ayah MP3 tracks overlap/cross-fade seamlessly without a cut.
+ * Returns `null` when playback should wait for normal EOF (echo pause, final
+ * track, invalid/ultra-short track, or before the lookahead window is reached).
+ */
+export function computeContinuousHandoffDelayMs(
+  input: ContinuousHandoffTimingInput
+): number | null {
+  const {
+    currentTimeSec,
+    durationSec,
+    playbackRate,
+    echoPauseEnabled,
+    hasNextStep,
+    lookaheadWindowMs = CONTINUOUS_LOOKAHEAD_WINDOW_MS,
+  } = input;
+
+  if (
+    !hasNextStep ||
+    echoPauseEnabled ||
+    !Number.isFinite(durationSec) ||
+    durationSec < 0.45 ||
+    !Number.isFinite(currentTimeSec) ||
+    currentTimeSec < 0
+  ) {
+    return null;
+  }
+
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const remainingRealMs = ((durationSec - currentTimeSec) / safeRate) * 1000;
+  if (remainingRealMs > lookaheadWindowMs) {
+    return null;
+  }
+
+  return Math.max(0, Math.round(remainingRealMs - CONTINUOUS_HANDOFF_LEAD_MS));
+}
+
+export function collectUpcomingQueueTargets<T extends { surah: number; ayah: number }>(
+  queue: readonly T[],
+  currentIndex: number,
+  count: number,
+  loopRange: boolean
+): T[] {
+  if (queue.length === 0 || count <= 0) return [];
+  const result: T[] = [];
+  const seen = new Set<number>();
+  const maxItems = Math.min(count, queue.length);
+  for (let offset = 1; offset <= queue.length && result.length < maxItems; offset++) {
+    const rawIdx = currentIndex + offset;
+    if (rawIdx >= queue.length && !loopRange) break;
+    const idx = rawIdx % queue.length;
+    if (idx === currentIndex || seen.has(idx)) continue;
+    seen.add(idx);
+    const item = queue[idx];
+    if (item) result.push(item);
+  }
+  return result;
+}
+
 export function computeEchoPauseDurationMs(
   trackDurationSeconds: number,
   playbackSpeed: number

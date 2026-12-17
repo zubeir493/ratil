@@ -16,6 +16,9 @@ import {
   type QariCacheFileSystem,
 } from '@/audio/qariAudio';
 import {
+  CONTINUOUS_HANDOFF_LEAD_MS,
+  collectUpcomingQueueTargets,
+  computeContinuousHandoffDelayMs,
   computeEchoPauseDurationMs,
   computeNextPlaybackStep,
 } from '@/audio/qariPlaybackEngine';
@@ -262,6 +265,55 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
     expect(computeEchoPauseDurationMs(4.0, 1.25)).toBe(3200);
     expect(computeEchoPauseDurationMs(0.4, 1.0)).toBe(1200);
     expect(computeEchoPauseDurationMs(30.0, 0.75)).toBe(20000);
+
+    // Continuous handoff lookahead scheduling respects echo pause, speed scaling, and lead window
+    expect(
+      computeContinuousHandoffDelayMs({
+        currentTimeSec: 3.0,
+        durationSec: 4.0,
+        playbackRate: 1.0,
+        echoPauseEnabled: false,
+        hasNextStep: true,
+      })
+    ).toBeNull();
+    expect(
+      computeContinuousHandoffDelayMs({
+        currentTimeSec: 3.9,
+        durationSec: 4.0,
+        playbackRate: 1.0,
+        echoPauseEnabled: true,
+        hasNextStep: true,
+      })
+    ).toBeNull();
+    expect(
+      computeContinuousHandoffDelayMs({
+        currentTimeSec: 3.85,
+        durationSec: 4.0,
+        playbackRate: 1.0,
+        echoPauseEnabled: false,
+        hasNextStep: true,
+      })
+    ).toBe(150 - CONTINUOUS_HANDOFF_LEAD_MS);
+    expect(
+      computeContinuousHandoffDelayMs({
+        currentTimeSec: 3.7,
+        durationSec: 4.0,
+        playbackRate: 1.5,
+        echoPauseEnabled: false,
+        hasNextStep: true,
+      })
+    ).toBe(200 - CONTINUOUS_HANDOFF_LEAD_MS);
+
+    const sampleQueue = [
+      { surah: 114, ayah: 1, page: 604 },
+      { surah: 114, ayah: 2, page: 604 },
+      { surah: 114, ayah: 3, page: 604 },
+    ];
+    expect(collectUpcomingQueueTargets(sampleQueue, 2, 2, false)).toEqual([]);
+    expect(collectUpcomingQueueTargets(sampleQueue, 2, 2, true)).toEqual([
+      { surah: 114, ayah: 1, page: 604 },
+      { surah: 114, ayah: 2, page: 604 },
+    ]);
   });
 
   it('highlights Listen word cursor with light-pink --locked cursor and zero underlines', () => {

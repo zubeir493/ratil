@@ -126,6 +126,23 @@ describe('Phase A: Offline Arabic Quran Search (mushaf-qpc4)', () => {
     expect(fatirEn.some((r) => r.surah === 35 && r.ayah === 1)).toBe(true);
     const fatirAr = searchQuranAyahs('فاطر');
     expect(fatirAr.some((r) => r.surah === 35 && r.ayah === 1)).toBe(true);
+
+    // Apostrophe-free, hyphen-free, article-tolerant, spelling-variant, & Surah+Ayah queries
+    expect(searchQuranAyahs('Anam')[0]?.surah).toBe(6);
+    expect(searchQuranAyahs("An'am")[0]?.surah).toBe(6);
+    expect(searchQuranAyahs('An’am')[0]?.surah).toBe(6);
+    expect(searchQuranAyahs('Al Anam')[0]?.surah).toBe(6);
+    expect(searchQuranAyahs('Imran')[0]?.surah).toBe(3);
+    expect(searchQuranAyahs('Alaq')[0]?.surah).toBe(96);
+    expect(searchQuranAyahs('Waqiah')[0]?.surah).toBe(56);
+    expect(searchQuranAyahs('Muminun')[0]?.surah).toBe(23);
+    expect(searchQuranAyahs('Rad')[0]?.surah).toBe(13);
+    expect(searchQuranAyahs('Al-Rahman')[0]?.surah).toBe(55);
+    expect(searchQuranAyahs('Yaseen')[0]?.surah).toBe(36);
+    expect(searchQuranAyahs('Fatiha')[0]?.surah).toBe(1);
+    expect(searchQuranAyahs('Anbiya')[0]?.surah).toBe(21);
+    expect(searchQuranAyahs('Anam 15')[0]?.key).toBe('6:15');
+    expect(searchQuranAyahs('Baqarah 255')[0]?.key).toBe('2:255');
   });
 
   it('resolves Tilawa PositionEvent candidates into SearchSheet voice results', () => {

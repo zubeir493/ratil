@@ -994,7 +994,7 @@ export class QariAudioCache {
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(2, pending.length) }, () => worker())
+      Array.from({ length: Math.min(3, pending.length) }, () => worker())
     );
   }
 

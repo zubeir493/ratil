@@ -153,7 +153,7 @@ export function SearchSheet({
 
   const highlightTokens = useMemo(() => {
     const trimmed = effectiveQuery.trim();
-    if (!trimmed || /^[\d:\/\sa-zA-Z'-]+$/.test(trimmed)) return [];
+    if (!trimmed || !/[\u0600-\u06FF]/.test(trimmed)) return [];
     const forms = normalizeArabicSearchForms(trimmed);
     const set = new Set<string>();
     for (const tok of forms.stripped.split(' ')) {
