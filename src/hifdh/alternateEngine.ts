@@ -64,7 +64,7 @@ export function oppositeSpeaker(speaker: AlternateSpeaker): AlternateSpeaker {
 }
 
 export function isQariSupportedForAlternate(reciter: QariProfile): boolean {
-  return reciter.sourceType === 'everyayah' || reciter.supportsAyahTiming === true;
+  return reciter.supportsAyahTiming === true;
 }
 
 export function getAlternateQariCatalog(): QariProfile[] {

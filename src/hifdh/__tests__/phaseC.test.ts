@@ -340,12 +340,12 @@ describe('Phase C: Alternate Mode Turn Planner & Audio-Safety State Machine', ()
     expect(isQariSupportedForAlternate(getQariById('husary'))).toBe(true);
     expect(isQariSupportedForAlternate({
       ...getQariById('husary'),
-      sourceType: 'mp3quran-chapter',
       supportsAyahTiming: false,
     })).toBe(false);
 
     const catalog = getAlternateQariCatalog();
-    expect(catalog.map((q) => q.id)).toEqual(expect.arrayContaining(['tunaiji', 'basfar', 'shatri']));
+    expect(catalog.map((q) => q.id)).toEqual(expect.arrayContaining(['tunaiji', 'sudais', 'shatri']));
+    expect(catalog).toHaveLength(12);
 
     expect(resolveAlternateQariId('luhaidan')).toEqual({
       qariId: DEFAULT_QARI_ID,

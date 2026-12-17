@@ -577,5 +577,11 @@
   "tajweed.focusTitle": "أولويات التجويد",
   "tajweed.focusSubtitle": "آخر ٧ أيام · أكثر الملاحظات تكرارًا",
   "tajweed.focusCountOne": "ملاحظة واحدة",
-  "tajweed.focusCountMany": "{{count}} ملاحظات"
+  "tajweed.focusCountMany": "{{count}} ملاحظات",
+  "tajweed.appliesNextRecitation": "تُسري التغييرات على التلاوة القادمة.",
+
+  "qariStyle.murattal": "مرتّل",
+  "qariStyle.muallim": "المعلّم",
+  "qariStyle.kidsRepeat": "ترديد الأطفال",
+  "qariStyle.mujawwad": "مجوّد"
 }

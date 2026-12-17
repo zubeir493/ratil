@@ -8,110 +8,144 @@ import {
 } from '@/data/mushafRepository';
 import type { PassageRange } from '@/hifdh/sessionReducer';
 
-export type QariSourceType = 'everyayah' | 'mp3quran-chapter';
+export type QariSourceType = 'qdc-chapter';
+
+export type QariStyle = 'Murattal' | 'Muallim' | 'Kids Repeat' | 'Mujawwad';
 
 export interface QariProfile {
   id: string;
+  quranComRecitationId: number;
   nameEn: string;
   shortName: string;
   nameAr: string;
-  style: string;
+  style: QariStyle;
   sourceType: QariSourceType;
-  everyAyahFolder?: string;
-  quranComRecitationId?: number;
-  mp3QuranBaseUrl?: string;
-  mp3QuranReadId?: number;
-  /** Defined only if the chapter source omits some surahs (all 1..114 when omitted). */
+  /** Defined only if a reciter omits some surahs (all 1..114 when omitted). */
   availableSurahs?: readonly number[];
-  /** Whether per-ayah seek boundaries exist for chapter-MP3 sources. */
-  supportsAyahTiming?: boolean;
+  /** True for all QDC chapter sources with timestamp metadata. */
+  supportsAyahTiming: boolean;
 }
 
 export const QARI_CATALOG: readonly QariProfile[] = [
   {
     id: 'husary',
+    quranComRecitationId: 6,
     nameEn: 'Mahmoud Khalil Al-Husary',
     shortName: 'Al-Husary',
     nameAr: 'محمود خليل الحصري',
-    style: 'Murattal · Clear Hifdh pace',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Husary_128kbps',
-    quranComRecitationId: 6,
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
+  },
+  {
+    id: 'husary-muallim',
+    quranComRecitationId: 12,
+    nameEn: 'Mahmoud Khalil Al-Husary',
+    shortName: 'Al-Husary (Muallim)',
+    nameAr: 'محمود خليل الحصري (المعلّم)',
+    style: 'Muallim',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
   },
   {
     id: 'minshawy',
-    nameEn: 'Muhammad Siddiq Al-Minshawy',
-    shortName: 'Al-Minshawy',
-    nameAr: 'محمد صديق المنشاوي',
-    style: 'Murattal · Classical precision',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Minshawy_Murattal_128kbps',
     quranComRecitationId: 9,
-  },
-  {
-    id: 'tunaiji',
-    nameEn: 'Khalifa Al-Tunaiji',
-    shortName: 'Al-Tunaiji',
-    nameAr: 'خليفة الطنيجي',
+    nameEn: 'Muhammad Siddiq Al-Minshawi',
+    shortName: 'Al-Minshawi',
+    nameAr: 'محمد صديق المنشاوي',
     style: 'Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'khalefa_al_tunaiji_64kbps',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
   },
   {
-    id: 'shuraim',
-    nameEn: 'Saood Ash-Shuraim',
-    shortName: 'Ash-Shuraim',
-    nameAr: 'سعود الشريم',
-    style: 'Haramain · Crisp Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Saood_ash-Shuraym_128kbps',
-    quranComRecitationId: 10,
-  },
-  {
-    id: 'basfar',
-    nameEn: 'Abdullah Basfar',
-    shortName: 'Abdullah Basfar',
-    nameAr: 'عبد الله بصفر',
-    style: 'Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Abdullah_Basfar_192kbps',
-  },
-  {
-    id: 'shatri',
-    nameEn: 'Abu Bakr Al-Shatri',
-    shortName: 'Al-Shatri',
-    nameAr: 'أبو بكر الشاطري',
-    style: 'Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Abu_Bakr_Ash-Shaatree_128kbps',
+    id: 'minshawy-kids',
+    quranComRecitationId: 168,
+    nameEn: 'Muhammad Siddiq Al-Minshawi',
+    shortName: 'Al-Minshawi (Kids Repeat)',
+    nameAr: 'محمد صديق المنشاوي (ترديد الأطفال)',
+    style: 'Kids Repeat',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
   },
   {
     id: 'abdulbasit',
-    nameEn: 'Abdul Basit Abdus Samad',
+    quranComRecitationId: 2,
+    nameEn: 'Abdul Basit Abdul Samad',
     shortName: 'Abdul Basit',
     nameAr: 'عبد الباسط عبد الصمد',
     style: 'Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Abdul_Basit_Murattal_192kbps',
-    quranComRecitationId: 2,
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
   },
   {
-    id: 'muaiqly',
-    nameEn: 'Maher Al-Muaiqly',
-    shortName: 'Al-Muaiqly',
-    nameAr: 'ماهر المعيقلي',
-    style: 'Smooth steady pace',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'MaherAlMuaiqly128kbps',
+    id: 'abdulbasit-mujawwad',
+    quranComRecitationId: 1,
+    nameEn: 'Abdul Basit Abdul Samad',
+    shortName: 'Abdul Basit (Mujawwad)',
+    nameAr: 'عبد الباسط عبد الصمد (مجوّد)',
+    style: 'Mujawwad',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
+  },
+  {
+    id: 'shuraim',
+    quranComRecitationId: 10,
+    nameEn: "Sa'ud ash-Shuraim",
+    shortName: 'Ash-Shuraim',
+    nameAr: 'سعود الشريم',
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
+  },
+  {
+    id: 'shatri',
+    quranComRecitationId: 4,
+    nameEn: 'Abu Bakr al-Shatri',
+    shortName: 'Al-Shatri',
+    nameAr: 'أبو بكر الشاطري',
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
   },
   {
     id: 'dussary',
-    nameEn: 'Yasser Ad-Dussary',
+    quranComRecitationId: 97,
+    nameEn: 'Yasser ad-Dussary',
     shortName: 'Ad-Dussary',
     nameAr: 'ياسر الدوسري',
-    style: 'Emotional Murattal',
-    sourceType: 'everyayah',
-    everyAyahFolder: 'Yasser_Ad-Dussary_128kbps',
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
+  },
+  {
+    id: 'tunaiji',
+    quranComRecitationId: 161,
+    nameEn: 'Khalifah Al Tunaiji',
+    shortName: 'Al Tunaiji',
+    nameAr: 'خليفة الطنيجي',
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
+  },
+  {
+    id: 'sudais',
+    quranComRecitationId: 3,
+    nameEn: 'Abdur-Rahman as-Sudais',
+    shortName: 'As-Sudais',
+    nameAr: 'عبد الرحمن السديس',
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
+  },
+  {
+    id: 'rifai',
+    quranComRecitationId: 5,
+    nameEn: 'Hani ar-Rifai',
+    shortName: 'Ar-Rifai',
+    nameAr: 'هاني الرفاعي',
+    style: 'Murattal',
+    sourceType: 'qdc-chapter',
+    supportsAyahTiming: true,
   },
 ] as const;
 
@@ -132,32 +166,32 @@ export interface QueuedAyah {
   page: number;
 }
 
-/** [wordIdx (1-based), startFrac (0..1), endFrac (0..1)] */
-export type NormalizedWordSegment = readonly [number, number, number];
-export type SurahWordSegmentsMap = Record<string, NormalizedWordSegment[]>;
+/** Raw millisecond word segment in the QDC chapter audio file timeline: [wordIdx (1-based), startMs, endMs]. */
+export type RawWordSegmentMs = readonly [wordIdx: number, startMs: number, endMs: number];
 
-export interface ChapterAyahTiming {
+export interface QdcAyahTiming {
   ayah: number;
   startMs: number;
   endMs: number;
+  segments: readonly RawWordSegmentMs[];
 }
 
-export type ResolvedAudioSource =
-  | {
-      kind: 'ayah-file';
-      uri: string;
-      fromCache: boolean;
-      wordSegments?: NormalizedWordSegment[];
-    }
-  | {
-      kind: 'chapter-file';
-      uri: string;
-      fromCache: boolean;
-      ayahStartMs: number | null;
-      ayahEndMs: number | null;
-      supportsAyahTiming: boolean;
-      wordSegments?: NormalizedWordSegment[];
-    };
+export interface QdcChapterTimingManifest {
+  surah: number;
+  recitationId: number;
+  audioUrl: string | null;
+  ayahs: readonly QdcAyahTiming[];
+}
+
+export interface ResolvedAudioSource {
+  kind: 'chapter-file';
+  uri: string;
+  fromCache: boolean;
+  ayahStartMs: number | null;
+  ayahEndMs: number | null;
+  supportsAyahTiming: boolean;
+  wordSegments: readonly RawWordSegmentMs[];
+}
 
 export interface QariDownloadProgress {
   reciterId: string;
@@ -189,24 +223,15 @@ export interface WholeQuranDownloadStats {
   bytes: number;
 }
 
-export function buildAyahAudioKey(reciterId: string, surah: number, ayah: number): string {
-  return `${reciterId}/${surah}_${ayah}.mp3`;
-}
-
 export function buildSurahAudioKey(reciterId: string, surah: number): string {
   return `${reciterId}/surah_${surah}.mp3`;
 }
 
-export function buildEveryAyahUrl(reciter: QariProfile, surah: number, ayah: number): string {
-  const sss = String(Math.max(1, Math.trunc(surah))).padStart(3, '0');
-  const aaa = String(Math.max(1, Math.trunc(ayah))).padStart(3, '0');
-  return `https://everyayah.com/data/${reciter.everyAyahFolder ?? 'Husary_128kbps'}/${sss}${aaa}.mp3`;
-}
-
-export function buildMp3QuranChapterUrl(reciter: QariProfile, surah: number): string {
-  const sss = String(Math.max(1, Math.trunc(surah))).padStart(3, '0');
-  const base = (reciter.mp3QuranBaseUrl ?? '').replace(/\/+$/, '');
-  return `${base}/${sss}.mp3`;
+export function buildQdcChapterRecitationUrl(
+  quranComRecitationId: number,
+  surah: number
+): string {
+  return `https://api.quran.com/api/v4/chapter_recitations/${quranComRecitationId}/${Math.trunc(surah)}?segments=true`;
 }
 
 export function buildAyahPlaybackQueue(
@@ -361,8 +386,9 @@ export function createExpoQariCacheFileSystem(): QariCacheFileSystem {
   };
 }
 
-interface QuranComTimestampsResponse {
+export interface QuranComChapterRecitationResponse {
   audio_file?: {
+    audio_url?: string;
     timestamps?: {
       verse_key?: string;
       timestamp_from?: number;
@@ -372,52 +398,84 @@ interface QuranComTimestampsResponse {
   };
 }
 
-interface Mp3QuranTimingItem {
-  ayah?: number;
-  start_time?: number;
-  end_time?: number;
+function normalizeAudioUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('//')) return `https:${trimmed}`;
+  return trimmed;
 }
 
-export function normalizeQuranComSurahSegments(
-  payload: QuranComTimestampsResponse
-): SurahWordSegmentsMap {
-  const result: SurahWordSegmentsMap = {};
-  const list = payload?.audio_file?.timestamps;
-  if (!Array.isArray(list)) return result;
+/**
+ * Parses a Quran.com QDC `chapter_recitations/{id}/{surah}?segments=true` payload into
+ * a raw millisecond timing manifest preserving `audio_url`, per-ayah `[startMs, endMs]`,
+ * and per-word `[wordIdx, startMs, endMs]` without `0..1` normalization.
+ */
+export function parseQdcChapterRecitationResponse(
+  payload: QuranComChapterRecitationResponse,
+  surah: number,
+  recitationId: number
+): QdcChapterTimingManifest {
+  const audioUrl = normalizeAudioUrl(payload?.audio_file?.audio_url);
+  const rawTimestamps = payload?.audio_file?.timestamps;
+  const ayahs: QdcAyahTiming[] = [];
 
-  for (const entry of list) {
-    const key = entry?.verse_key;
-    const from = entry?.timestamp_from;
-    const to = entry?.timestamp_to;
-    const rawSegs = entry?.segments;
-    if (
-      typeof key !== 'string' ||
-      typeof from !== 'number' ||
-      typeof to !== 'number' ||
-      !Array.isArray(rawSegs) ||
-      to <= from
-    ) {
-      continue;
-    }
-    const span = to - from;
-    const normalized: NormalizedWordSegment[] = [];
-    for (const seg of rawSegs) {
-      if (!Array.isArray(seg) || seg.length < 3) continue;
-      const wordIdx = Math.trunc(seg[0]!);
-      const sMs = seg[1]!;
-      const eMs = seg[2]!;
-      if (!Number.isFinite(wordIdx) || !Number.isFinite(sMs) || !Number.isFinite(eMs) || wordIdx <= 0) {
+  if (Array.isArray(rawTimestamps)) {
+    for (const entry of rawTimestamps) {
+      const key = entry?.verse_key;
+      const from = entry?.timestamp_from;
+      const to = entry?.timestamp_to;
+      if (
+        typeof key !== 'string' ||
+        typeof from !== 'number' ||
+        typeof to !== 'number' ||
+        !Number.isFinite(from) ||
+        !Number.isFinite(to) ||
+        to <= from
+      ) {
         continue;
       }
-      const startFrac = Math.max(0, Math.min(1, (sMs - from) / span));
-      const endFrac = Math.max(startFrac, Math.min(1, (eMs - from) / span));
-      normalized.push([wordIdx, Number(startFrac.toFixed(4)), Number(endFrac.toFixed(4))]);
-    }
-    if (normalized.length > 0) {
-      result[key] = normalized;
+      const colonIdx = key.indexOf(':');
+      const ayahNum = Number.parseInt(colonIdx >= 0 ? key.slice(colonIdx + 1) : key, 10);
+      if (!Number.isFinite(ayahNum) || ayahNum <= 0) continue;
+
+      const segments: RawWordSegmentMs[] = [];
+      if (Array.isArray(entry.segments)) {
+        for (const seg of entry.segments) {
+          if (!Array.isArray(seg) || seg.length < 3) continue;
+          const wordIdx = Math.trunc(seg[0]!);
+          const sMs = seg[1]!;
+          const eMs = seg[2]!;
+          if (
+            !Number.isFinite(wordIdx) ||
+            !Number.isFinite(sMs) ||
+            !Number.isFinite(eMs) ||
+            wordIdx <= 0 ||
+            eMs < sMs
+          ) {
+            continue;
+          }
+          segments.push([wordIdx, Math.round(sMs), Math.round(eMs)]);
+        }
+        segments.sort((a, b) => a[1] - b[1] || a[2] - b[2] || a[0] - b[0]);
+      }
+
+      ayahs.push({
+        ayah: ayahNum,
+        startMs: Math.max(0, Math.round(from)),
+        endMs: Math.round(to),
+        segments,
+      });
     }
   }
-  return result;
+
+  ayahs.sort((a, b) => a.ayah - b.ayah);
+  return {
+    surah,
+    recitationId,
+    audioUrl,
+    ayahs,
+  };
 }
 
 const ayahTokensCache = new Map<string, MushafWordToken[]>();
@@ -449,88 +507,78 @@ export function getTokensForAyah(surah: number, ayah: number): MushafWordToken[]
   return tokens;
 }
 
-function bareArabicWeight(text: string): number {
-  const stripped = text.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED۞\s]/g, '');
-  return Math.max(2, stripped.length + 1);
-}
-
 /**
- * Resolves the active 1-based word index inside `(surah, ayah)` at normalized
- * playback fraction `progress01` (`0..1`), preferring real Quran.com segments
- * when cached and falling back to Arabic glyph-length-weighted interpolation.
+ * Resolves the active Mushaf word at `currentMs` (raw chapter timeline milliseconds)
+ * strictly from QDC `[wordIdx, startMs, endMs]` segments, mapping QPC `word..wordEnd`
+ * spans accurately. Returns `null` when word segments are missing or unavailable.
  */
-export function resolveWordForProgress(
+export function resolveWordForTimestampMs(
   surah: number,
   ayah: number,
-  progress01: number,
-  segments?: readonly NormalizedWordSegment[]
+  currentMs: number,
+  segments?: readonly RawWordSegmentMs[]
 ): { surah: number; ayah: number; word: number } | null {
+  if (!segments || segments.length === 0 || !Number.isFinite(currentMs)) {
+    return null;
+  }
   const tokens = getTokensForAyah(surah, ayah);
   if (tokens.length === 0) return null;
 
-  const clamped = Math.max(0, Math.min(0.999999, progress01));
+  let matched: RawWordSegmentMs | undefined;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (currentMs >= seg[1] && currentMs <= seg[2]) {
+      matched = seg;
+    }
+  }
 
-  let targetWordIndex: number | null = null;
-
-  if (segments && segments.length > 0) {
-    let matched: NormalizedWordSegment | undefined = segments.find(
-      (s) => clamped >= s[1] && clamped <= s[2]
-    );
-    if (!matched) {
-      if (clamped < segments[0]![1]) {
-        matched = segments[0];
-      } else {
-        for (let i = segments.length - 1; i >= 0; i--) {
-          if (segments[i]![1] <= clamped) {
-            matched = segments[i];
-            break;
-          }
-        }
+  if (!matched) {
+    if (currentMs < segments[0]![1]) {
+      return null;
+    }
+    for (let i = segments.length - 1; i >= 0; i--) {
+      if (segments[i]![1] <= currentMs) {
+        matched = segments[i];
+        break;
       }
     }
-    if (matched) {
-      targetWordIndex = matched[0];
-    }
   }
 
-  if (targetWordIndex !== null) {
-    const exact = tokens.find(
-      (t) => targetWordIndex! >= t.word && targetWordIndex! <= (t.wordEnd ?? t.word)
-    );
-    if (exact) {
-      return { surah, ayah, word: exact.word };
-    }
-    const clampedIdx = Math.max(
-      0,
-      Math.min(tokens.length - 1, targetWordIndex - 1)
-    );
-    return { surah, ayah, word: tokens[clampedIdx]!.word };
+  if (!matched) return null;
+
+  const targetWordIndex = matched[0];
+  const exact = tokens.find(
+    (t) => targetWordIndex >= t.word && targetWordIndex <= (t.wordEnd ?? t.word)
+  );
+  if (exact) {
+    return { surah, ayah, word: exact.word };
   }
 
-  const weights = tokens.map((t) => bareArabicWeight(t.text));
-  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
-  let acc = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    acc += weights[i]! / totalWeight;
-    if (clamped < acc || i === tokens.length - 1) {
-      return { surah, ayah, word: tokens[i]!.word };
-    }
-  }
-  return { surah, ayah, word: tokens[tokens.length - 1]!.word };
+  return null;
+}
+
+function isValidTimingManifest(
+  parsed: unknown,
+  expectedSurah: number
+): parsed is QdcChapterTimingManifest {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const obj = parsed as Partial<QdcChapterTimingManifest>;
+  return (
+    obj.surah === expectedSurah &&
+    typeof obj.recitationId === 'number' &&
+    Array.isArray(obj.ayahs)
+  );
 }
 
 /**
- * Manages permanent offline MP3 storage in `Paths.document/qari/<reciterId>/...`
- * (with fallback read support from legacy `Paths.cache/qari`), plus cached
- * word-by-word segment JSONs and chapter ayah timings.
+ * Manages permanent offline QDC chapter MP3s (`surah_<surah>.mp3`) and raw ms
+ * timing manifests (`timing_<surah>.json`) in `Paths.document/qari/<reciterId>/...`.
  */
 export class QariAudioCache {
   private readonly fs: QariCacheFileSystem;
-  private readonly inFlight = new Map<string, Promise<string>>();
-  private readonly wordSegMemCache = new Map<string, SurahWordSegmentsMap>();
-  private readonly wordSegInFlight = new Map<string, Promise<SurahWordSegmentsMap | null>>();
-  private readonly timingMemCache = new Map<string, ChapterAyahTiming[]>();
-  private readonly timingInFlight = new Map<string, Promise<ChapterAyahTiming[] | null>>();
+  private readonly inFlightAudio = new Map<string, Promise<string>>();
+  private readonly manifestMemCache = new Map<string, QdcChapterTimingManifest>();
+  private readonly manifestInFlight = new Map<string, Promise<QdcChapterTimingManifest>>();
 
   constructor(fs: QariCacheFileSystem = createExpoQariCacheFileSystem()) {
     this.fs = fs;
@@ -548,35 +596,12 @@ export class QariAudioCache {
     return `${base}/${reciterId}`;
   }
 
-  getAyahFileUri(reciterId: string, surah: number, ayah: number): string {
-    return `${this.getReciterDirUri(reciterId)}/${surah}_${ayah}.mp3`;
-  }
-
   getSurahFileUri(reciterId: string, surah: number): string {
     return `${this.getReciterDirUri(reciterId)}/surah_${surah}.mp3`;
   }
 
-  getWordSegmentsFileUri(reciterId: string, surah: number): string {
-    return `${this.getReciterDirUri(reciterId)}/segments_${surah}.json`;
-  }
-
-  getAyahTimingFileUri(reciterId: string, surah: number): string {
-    return `${this.getReciterDirUri(reciterId)}/ayah_timing_${surah}.json`;
-  }
-
-  getCachedUri(reciterId: string, surah: number, ayah: number): string | null {
-    const primary = this.getAyahFileUri(reciterId, surah, ayah);
-    if (this.fs.exists(primary) && this.fs.sizeOf(primary) >= MIN_VALID_MP3_BYTES) {
-      return primary;
-    }
-    const legacyDir = this.getLegacyReciterDirUri(reciterId);
-    if (legacyDir) {
-      const legacy = `${legacyDir}/${surah}_${ayah}.mp3`;
-      if (this.fs.exists(legacy) && this.fs.sizeOf(legacy) >= MIN_VALID_MP3_BYTES) {
-        return legacy;
-      }
-    }
-    return null;
+  getChapterTimingFileUri(reciterId: string, surah: number): string {
+    return `${this.getReciterDirUri(reciterId)}/timing_${surah}.json`;
   }
 
   getCachedSurahUri(reciterId: string, surah: number): string | null {
@@ -584,209 +609,115 @@ export class QariAudioCache {
     if (this.fs.exists(primary) && this.fs.sizeOf(primary) >= MIN_VALID_MP3_BYTES) {
       return primary;
     }
+    const legacyDir = this.getLegacyReciterDirUri(reciterId);
+    if (legacyDir) {
+      const legacy = `${legacyDir}/surah_${surah}.mp3`;
+      if (this.fs.exists(legacy) && this.fs.sizeOf(legacy) >= MIN_VALID_MP3_BYTES) {
+        return legacy;
+      }
+    }
     return null;
   }
 
-  getCachedWordSegments(reciterId: string, surah: number): SurahWordSegmentsMap | null {
+  getCachedChapterManifest(
+    reciterId: string,
+    surah: number
+  ): QdcChapterTimingManifest | null {
     const memKey = `${reciterId}:${surah}`;
-    const inMem = this.wordSegMemCache.get(memKey);
+    const inMem = this.manifestMemCache.get(memKey);
     if (inMem) return inMem;
 
-    const uri = this.getWordSegmentsFileUri(reciterId, surah);
+    const uri = this.getChapterTimingFileUri(reciterId, surah);
     const raw = this.fs.readTextIfExists?.(uri);
     if (!raw) return null;
     try {
-      const parsed = JSON.parse(raw) as SurahWordSegmentsMap;
-      if (parsed && typeof parsed === 'object') {
-        this.wordSegMemCache.set(memKey, parsed);
+      const parsed = JSON.parse(raw) as unknown;
+      if (isValidTimingManifest(parsed, surah)) {
+        this.manifestMemCache.set(memKey, parsed);
         return parsed;
       }
     } catch {
-      // Corrupt sidecar; re-fetch when online
+      // Corrupt timing manifest; re-fetch when online
     }
     return null;
   }
 
-  async ensureWordSegmentsCached(reciterId: string, surah: number): Promise<SurahWordSegmentsMap | null> {
-    const existing = this.getCachedWordSegments(reciterId, surah);
-    if (existing) return existing;
-
-    const reciter = getQariById(reciterId);
-    if (!reciter.quranComRecitationId) return null;
-
-    const memKey = `${reciter.id}:${surah}`;
-    const inflight = this.wordSegInFlight.get(memKey);
-    if (inflight) return inflight;
-
-    const job = (async (): Promise<SurahWordSegmentsMap | null> => {
-      try {
-        const fetcher = this.fs.fetchJson ?? (async <T,>(url: string) => {
-          const r = await fetch(url);
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return (await r.json()) as T;
-        });
-        const url = `https://api.quran.com/api/v4/chapter_recitations/${reciter.quranComRecitationId}/${surah}?segments=true`;
-        const json = await fetcher<QuranComTimestampsResponse>(url);
-        const normalized = normalizeQuranComSurahSegments(json);
-        if (Object.keys(normalized).length > 0) {
-          this.wordSegMemCache.set(memKey, normalized);
-          this.fs.ensureDirectory(this.getReciterDirUri(reciter.id));
-          this.fs.writeText?.(
-            this.getWordSegmentsFileUri(reciter.id, surah),
-            JSON.stringify(normalized)
-          );
-          return normalized;
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    })();
-
-    this.wordSegInFlight.set(memKey, job);
-    try {
-      return await job;
-    } finally {
-      this.wordSegInFlight.delete(memKey);
-    }
-  }
-
-  getCachedChapterTimings(reciterId: string, surah: number): ChapterAyahTiming[] | null {
-    const memKey = `${reciterId}:${surah}`;
-    const inMem = this.timingMemCache.get(memKey);
-    if (inMem) return inMem;
-
-    const raw = this.fs.readTextIfExists?.(this.getAyahTimingFileUri(reciterId, surah));
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as ChapterAyahTiming[];
-      if (Array.isArray(parsed)) {
-        this.timingMemCache.set(memKey, parsed);
-        return parsed;
-      }
-    } catch {
-      // Ignore corrupt timing file
-    }
-    return null;
-  }
-
-  async ensureChapterTimingsCached(
-    reciterId: string,
-    surah: number
-  ): Promise<ChapterAyahTiming[] | null> {
-    const existing = this.getCachedChapterTimings(reciterId, surah);
-    if (existing) return existing;
-
-    const reciter = getQariById(reciterId);
-    if (reciter.sourceType !== 'mp3quran-chapter' || !reciter.supportsAyahTiming || !reciter.mp3QuranReadId) {
-      return null;
-    }
-
-    const memKey = `${reciter.id}:${surah}`;
-    const inflight = this.timingInFlight.get(memKey);
-    if (inflight) return inflight;
-
-    const job = (async (): Promise<ChapterAyahTiming[] | null> => {
-      try {
-        const fetcher = this.fs.fetchJson ?? (async <T,>(url: string) => {
-          const r = await fetch(url);
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return (await r.json()) as T;
-        });
-        const url = `https://www.mp3quran.net/api/v3/ayat_timing?surah=${surah}&read=${reciter.mp3QuranReadId}`;
-        const list = await fetcher<Mp3QuranTimingItem[]>(url);
-        if (!Array.isArray(list) || list.length === 0) return null;
-        const timings: ChapterAyahTiming[] = [];
-        for (const item of list) {
-          if (
-            typeof item.ayah === 'number' &&
-            item.ayah >= 1 &&
-            typeof item.start_time === 'number' &&
-            typeof item.end_time === 'number' &&
-            item.end_time > item.start_time
-          ) {
-            timings.push({
-              ayah: Math.trunc(item.ayah),
-              startMs: Math.max(0, Math.trunc(item.start_time)),
-              endMs: Math.trunc(item.end_time),
-            });
-          }
-        }
-        if (timings.length > 0) {
-          timings.sort((a, b) => a.ayah - b.ayah);
-          this.timingMemCache.set(memKey, timings);
-          this.fs.ensureDirectory(this.getReciterDirUri(reciter.id));
-          this.fs.writeText?.(
-            this.getAyahTimingFileUri(reciter.id, surah),
-            JSON.stringify(timings)
-          );
-          return timings;
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    })();
-
-    this.timingInFlight.set(memKey, job);
-    try {
-      return await job;
-    } finally {
-      this.timingInFlight.delete(memKey);
-    }
-  }
-
-  async ensureCached(
+  getAyahSegments(
     reciterId: string,
     surah: number,
     ayah: number
-  ): Promise<{ uri: string; fromCache: boolean }> {
-    const existing = this.getCachedUri(reciterId, surah, ayah);
-    if (existing) {
-      return { uri: existing, fromCache: true };
-    }
+  ): readonly RawWordSegmentMs[] | undefined {
+    const manifest = this.getCachedChapterManifest(reciterId, surah);
+    return manifest?.ayahs.find((a) => a.ayah === ayah)?.segments;
+  }
 
-    const key = buildAyahAudioKey(reciterId, surah, ayah);
-    const activeJob = this.inFlight.get(key);
-    if (activeJob) {
-      const uri = await activeJob;
-      return { uri, fromCache: false };
-    }
-
+  async ensureChapterManifestCached(
+    reciterId: string,
+    surah: number
+  ): Promise<QdcChapterTimingManifest> {
     const reciter = getQariById(reciterId);
-    const destUri = this.getAyahFileUri(reciter.id, surah, ayah);
-    const dirUri = this.getReciterDirUri(reciter.id);
-    const url = buildEveryAyahUrl(reciter, surah, ayah);
+    const existing = this.getCachedChapterManifest(reciter.id, surah);
+    if (existing && existing.recitationId === reciter.quranComRecitationId) {
+      return existing;
+    }
 
-    const job = (async () => {
-      this.fs.ensureDirectory(dirUri);
+    const memKey = `${reciter.id}:${surah}`;
+    const inflight = this.manifestInFlight.get(memKey);
+    if (inflight) return inflight;
+
+    const job = (async (): Promise<QdcChapterTimingManifest> => {
       try {
-        await this.fs.downloadAtomically(url, destUri);
-        return destUri;
+        const fetcher =
+          this.fs.fetchJson ??
+          (async <T,>(url: string) => {
+            const r = await fetch(url);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return (await r.json()) as T;
+          });
+        const url = buildQdcChapterRecitationUrl(reciter.quranComRecitationId, surah);
+        const payload = await fetcher<QuranComChapterRecitationResponse>(url);
+        const manifest = parseQdcChapterRecitationResponse(
+          payload,
+          surah,
+          reciter.quranComRecitationId
+        );
+        if (!manifest.audioUrl && manifest.ayahs.length === 0) {
+          throw new OfflineAudioUnavailableError(
+            `Unable to load ${reciter.shortName} Surah ${surah} audio metadata.`
+          );
+        }
+        this.manifestMemCache.set(memKey, manifest);
+        this.fs.ensureDirectory(this.getReciterDirUri(reciter.id));
+        this.fs.writeText?.(
+          this.getChapterTimingFileUri(reciter.id, surah),
+          JSON.stringify(manifest)
+        );
+        return manifest;
       } catch (err) {
+        if (err instanceof OfflineAudioUnavailableError) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         if (/network|offline|internet|unable|failed to connect|enotfound|timed out/i.test(msg)) {
           throw new OfflineAudioUnavailableError();
         }
         throw new OfflineAudioUnavailableError(
-          `Unable to load ayah ${surah}:${ayah} audio (${msg}). Check connection or try another Qari.`
+          `Unable to load ${reciter.shortName} Surah ${surah} timings (${msg}).`
         );
       }
     })();
 
-    this.inFlight.set(key, job);
+    this.manifestInFlight.set(memKey, job);
     try {
-      const uri = await job;
-      return { uri, fromCache: false };
+      return await job;
     } finally {
-      this.inFlight.delete(key);
+      this.manifestInFlight.delete(memKey);
     }
   }
 
   async ensureSurahChapterCached(
     reciterId: string,
-    surah: number
-  ): Promise<{ uri: string; fromCache: boolean }> {
+    surah: number,
+    manifestOverride?: QdcChapterTimingManifest
+  ): Promise<{ uri: string; manifest: QdcChapterTimingManifest; fromCache: boolean }> {
     const reciter = getQariById(reciterId);
     if (!isSurahSupportedByQari(reciter, surah)) {
       const surahName = getSurahMeta(surah)?.nameSimple ?? `Surah ${surah}`;
@@ -795,26 +726,34 @@ export class QariAudioCache {
       );
     }
 
+    const manifest =
+      manifestOverride ?? (await this.ensureChapterManifestCached(reciter.id, surah));
     const existing = this.getCachedSurahUri(reciter.id, surah);
     if (existing) {
-      return { uri: existing, fromCache: true };
+      return { uri: existing, manifest, fromCache: true };
+    }
+
+    if (!manifest.audioUrl) {
+      throw new OfflineAudioUnavailableError(
+        `No downloadable audio URL returned for ${reciter.shortName} Surah ${surah}.`
+      );
     }
 
     const key = buildSurahAudioKey(reciter.id, surah);
-    const activeJob = this.inFlight.get(key);
+    const activeJob = this.inFlightAudio.get(key);
     if (activeJob) {
       const uri = await activeJob;
-      return { uri, fromCache: false };
+      return { uri, manifest, fromCache: false };
     }
 
     const destUri = this.getSurahFileUri(reciter.id, surah);
     const dirUri = this.getReciterDirUri(reciter.id);
-    const url = buildMp3QuranChapterUrl(reciter, surah);
+    const audioUrl = manifest.audioUrl;
 
     const job = (async () => {
       this.fs.ensureDirectory(dirUri);
       try {
-        await this.fs.downloadAtomically(url, destUri);
+        await this.fs.downloadAtomically(audioUrl, destUri);
         return destUri;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -827,29 +766,18 @@ export class QariAudioCache {
       }
     })();
 
-    this.inFlight.set(key, job);
+    this.inFlightAudio.set(key, job);
     try {
       const uri = await job;
-      return { uri, fromCache: false };
+      return { uri, manifest, fromCache: false };
     } finally {
-      this.inFlight.delete(key);
+      this.inFlightAudio.delete(key);
     }
   }
 
   /**
-   * Synchronous fast-path check for word segments in RAM/disk without blocking on network.
-   */
-  getWordSegmentsForAyah(
-    reciterId: string,
-    surah: number,
-    ayah: number
-  ): NormalizedWordSegment[] | undefined {
-    return this.getCachedWordSegments(reciterId, surah)?.[`${surah}:${ayah}`];
-  }
-
-  /**
-   * Synchronous fast-path returning locally cached audio + timings so gapless
-   * playback switches without showing a loading state or awaiting promises.
+   * Synchronous fast-path returning locally cached chapter MP3 + raw millisecond timings
+   * so consecutive ayahs or offline playback start without a network round-trip.
    */
   resolveCachedFast(
     reciterId: string,
@@ -857,43 +785,26 @@ export class QariAudioCache {
     ayah: number
   ): ResolvedAudioSource | null {
     const reciter = getQariById(reciterId);
-    if (reciter.sourceType === 'mp3quran-chapter') {
-      if (!isSurahSupportedByQari(reciter, surah)) return null;
-      const uri = this.getCachedSurahUri(reciter.id, surah);
-      if (!uri) return null;
-      const timings = reciter.supportsAyahTiming
-        ? this.getCachedChapterTimings(reciter.id, surah)
-        : null;
-      if (reciter.supportsAyahTiming && !timings) return null;
-      const entry = timings?.find((t) => t.ayah === ayah) ?? null;
-      if (reciter.supportsAyahTiming && !entry) return null;
-      return {
-        kind: 'chapter-file',
-        uri,
-        fromCache: true,
-        ayahStartMs: entry?.startMs ?? null,
-        ayahEndMs: entry?.endMs ?? null,
-        supportsAyahTiming: Boolean(reciter.supportsAyahTiming && entry),
-      };
-    }
-
-    const uri = this.getCachedUri(reciter.id, surah, ayah);
+    if (!isSurahSupportedByQari(reciter, surah)) return null;
+    const uri = this.getCachedSurahUri(reciter.id, surah);
     if (!uri) return null;
-    const cachedMap = this.getCachedWordSegments(reciter.id, surah);
-    if (!cachedMap && reciter.quranComRecitationId) {
-      void this.ensureWordSegmentsCached(reciter.id, surah);
-    }
+    const manifest = this.getCachedChapterManifest(reciter.id, surah);
+    if (!manifest) return null;
+    const entry = manifest.ayahs.find((t) => t.ayah === ayah) ?? null;
+    if (!entry) return null;
     return {
-      kind: 'ayah-file',
+      kind: 'chapter-file',
       uri,
       fromCache: true,
-      wordSegments: cachedMap?.[`${surah}:${ayah}`],
+      ayahStartMs: entry.startMs,
+      ayahEndMs: entry.endMs,
+      supportsAyahTiming: true,
+      wordSegments: entry.segments,
     };
   }
 
   /**
-   * Resolves the audio file, timings, and word segments for `(reciterId, surah, ayah)`.
-   * Never blocks audio playback waiting on remote word-segment JSON fetches.
+   * Resolves the locally cached QDC chapter MP3 and raw millisecond timings/segments for `(reciterId, surah, ayah)`.
    */
   async resolveAudioForAyah(
     reciterId: string,
@@ -901,50 +812,24 @@ export class QariAudioCache {
     ayah: number
   ): Promise<ResolvedAudioSource> {
     const reciter = getQariById(reciterId);
-
-    if (reciter.sourceType === 'mp3quran-chapter') {
-      if (!isSurahSupportedByQari(reciter, surah)) {
-        const surahName = getSurahMeta(surah)?.nameSimple ?? `Surah ${surah}`;
-        throw new OfflineAudioUnavailableError(
-          `${reciter.shortName} does not include ${surahName} (${surah}). Choose another reciter for this surah.`
-        );
-      }
-
-      const cachedUri = this.getCachedSurahUri(reciter.id, surah);
-      const timings = reciter.supportsAyahTiming
-        ? await this.ensureChapterTimingsCached(reciter.id, surah)
-        : null;
-      const entry = timings?.find((t) => t.ayah === ayah) ?? null;
-
-      if (!cachedUri && reciter.supportsAyahTiming && !timings) {
-        throw new OfflineAudioUnavailableError(
-          `Unable to load ${reciter.shortName} Surah ${surah} timings. Check connection or download Surah for offline use.`
-        );
-      }
-
-      const uri = cachedUri ?? buildMp3QuranChapterUrl(reciter, surah);
-      return {
-        kind: 'chapter-file',
-        uri,
-        fromCache: cachedUri !== null,
-        ayahStartMs: entry?.startMs ?? null,
-        ayahEndMs: entry?.endMs ?? null,
-        supportsAyahTiming: Boolean(reciter.supportsAyahTiming && entry),
-      };
+    if (!isSurahSupportedByQari(reciter, surah)) {
+      const surahName = getSurahMeta(surah)?.nameSimple ?? `Surah ${surah}`;
+      throw new OfflineAudioUnavailableError(
+        `${reciter.shortName} does not include ${surahName} (${surah}). Choose another reciter for this surah.`
+      );
     }
 
-    const audio = await this.ensureCached(reciter.id, surah, ayah);
-    // Non-blocking background word-segment fetch: fallback glyph timing activates immediately.
-    const cachedMap = this.getCachedWordSegments(reciter.id, surah);
-    if (!cachedMap && reciter.quranComRecitationId) {
-      void this.ensureWordSegmentsCached(reciter.id, surah);
-    }
-    const wordSegments = cachedMap?.[`${surah}:${ayah}`];
+    const { uri, manifest, fromCache } = await this.ensureSurahChapterCached(reciter.id, surah);
+    const entry = manifest.ayahs.find((t) => t.ayah === ayah) ?? null;
+
     return {
-      kind: 'ayah-file',
-      uri: audio.uri,
-      fromCache: audio.fromCache,
-      wordSegments,
+      kind: 'chapter-file',
+      uri,
+      fromCache,
+      ayahStartMs: entry?.startMs ?? null,
+      ayahEndMs: entry?.endMs ?? null,
+      supportsAyahTiming: entry !== null,
+      wordSegments: entry?.segments ?? [],
     };
   }
 
@@ -953,49 +838,15 @@ export class QariAudioCache {
     ayahs: readonly { surah: number; ayah: number }[]
   ): Promise<void> {
     const reciter = getQariById(reciterId);
-    if (reciter.sourceType === 'mp3quran-chapter') {
-      if (!reciter.supportsAyahTiming) return;
-      const surahs = [...new Set(ayahs.map((a) => a.surah))];
-      for (const s of surahs) {
-        if (!isSurahSupportedByQari(reciter, s)) continue;
-        try {
-          await this.ensureChapterTimingsCached(reciter.id, s);
-        } catch {
-          // Prefetch is best-effort
-        }
-      }
-      return;
-    }
-
-    const warmedSurahs = new Set<number>();
-    const pending: { surah: number; ayah: number }[] = [];
-    for (const item of ayahs) {
-      if (!warmedSurahs.has(item.surah)) {
-        warmedSurahs.add(item.surah);
-        if (!this.getCachedWordSegments(reciter.id, item.surah)) {
-          void this.ensureWordSegmentsCached(reciter.id, item.surah);
-        }
-      }
-      if (!this.getCachedUri(reciter.id, item.surah, item.ayah)) {
-        pending.push(item);
+    const surahs = [...new Set(ayahs.map((a) => a.surah))];
+    for (const s of surahs) {
+      if (!isSurahSupportedByQari(reciter, s)) continue;
+      try {
+        await this.ensureSurahChapterCached(reciter.id, s);
+      } catch {
+        // Prefetch is best-effort
       }
     }
-
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < pending.length) {
-        const next = pending[cursor++];
-        if (!next) return;
-        try {
-          await this.ensureCached(reciter.id, next.surah, next.ayah);
-        } catch {
-          // Prefetch is best-effort
-        }
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(3, pending.length) }, () => worker())
-    );
   }
 
   private scanReciterFileMap(reciterId: string): Map<string, number> | null {
@@ -1030,50 +881,19 @@ export class QariAudioCache {
     }
 
     const fileMap = this.scanReciterFileMap(reciter.id);
-
-    if (reciter.sourceType === 'mp3quran-chapter') {
-      const size = fileMap
-        ? fileMap.get(`surah_${surah}.mp3`) ?? 0
-        : (() => {
-            const uri = this.getCachedSurahUri(reciter.id, surah);
-            return uri ? this.fs.sizeOf(uri) : 0;
-          })();
-      const cachedTracks = size >= MIN_VALID_MP3_BYTES ? 1 : 0;
-      return {
-        surah,
-        cachedTracks,
-        totalTracks: 1,
-        isComplete: cachedTracks === 1,
-        bytes: size,
-        supported: true,
-      };
-    }
-
-    let cachedTracks = 0;
-    let bytes = 0;
-    if (fileMap) {
-      for (let ayah = 1; ayah <= verses; ayah++) {
-        const size = fileMap.get(`${surah}_${ayah}.mp3`);
-        if (size !== undefined && size >= MIN_VALID_MP3_BYTES) {
-          cachedTracks += 1;
-          bytes += size;
-        }
-      }
-    } else {
-      for (let ayah = 1; ayah <= verses; ayah++) {
-        const uri = this.getCachedUri(reciter.id, surah, ayah);
-        if (uri) {
-          cachedTracks += 1;
-          bytes += this.fs.sizeOf(uri);
-        }
-      }
-    }
+    const size = fileMap
+      ? fileMap.get(`surah_${surah}.mp3`) ?? 0
+      : (() => {
+          const uri = this.getCachedSurahUri(reciter.id, surah);
+          return uri ? this.fs.sizeOf(uri) : 0;
+        })();
+    const cachedTracks = size >= MIN_VALID_MP3_BYTES ? 1 : 0;
     return {
       surah,
       cachedTracks,
-      totalTracks: verses,
-      isComplete: verses > 0 && cachedTracks === verses,
-      bytes,
+      totalTracks: 1,
+      isComplete: cachedTracks === 1,
+      bytes: size,
       supported: true,
     };
   }
@@ -1091,43 +911,17 @@ export class QariAudioCache {
     for (const ch of chapters) {
       if (!isSurahSupportedByQari(reciter, ch.id)) continue;
       totalSurahs += 1;
-      if (reciter.sourceType === 'mp3quran-chapter') {
-        totalTracks += 1;
-        const size = fileMap
-          ? fileMap.get(`surah_${ch.id}.mp3`) ?? 0
-          : (() => {
-              const uri = this.getCachedSurahUri(reciter.id, ch.id);
-              return uri ? this.fs.sizeOf(uri) : 0;
-            })();
-        if (size >= MIN_VALID_MP3_BYTES) {
-          cachedTracks += 1;
-          bytes += size;
-          cachedSurahs += 1;
-        }
-      } else {
-        totalTracks += ch.versesCount;
-        let surahCached = 0;
-        if (fileMap) {
-          for (let ayah = 1; ayah <= ch.versesCount; ayah++) {
-            const size = fileMap.get(`${ch.id}_${ayah}.mp3`);
-            if (size !== undefined && size >= MIN_VALID_MP3_BYTES) {
-              surahCached += 1;
-              bytes += size;
-            }
-          }
-        } else {
-          for (let ayah = 1; ayah <= ch.versesCount; ayah++) {
-            const uri = this.getCachedUri(reciter.id, ch.id, ayah);
-            if (uri) {
-              surahCached += 1;
-              bytes += this.fs.sizeOf(uri);
-            }
-          }
-        }
-        cachedTracks += surahCached;
-        if (ch.versesCount > 0 && surahCached === ch.versesCount) {
-          cachedSurahs += 1;
-        }
+      totalTracks += 1;
+      const size = fileMap
+        ? fileMap.get(`surah_${ch.id}.mp3`) ?? 0
+        : (() => {
+            const uri = this.getCachedSurahUri(reciter.id, ch.id);
+            return uri ? this.fs.sizeOf(uri) : 0;
+          })();
+      if (size >= MIN_VALID_MP3_BYTES) {
+        cachedTracks += 1;
+        bytes += size;
+        cachedSurahs += 1;
       }
     }
 
@@ -1166,65 +960,18 @@ export class QariAudioCache {
       return empty;
     }
 
-    if (reciter.sourceType === 'mp3quran-chapter') {
-      const existing = this.getCachedSurahUri(reciter.id, surah);
-      let completed = existing ? 1 : 0;
-      let failed = 0;
-      let bytes = existing ? this.fs.sizeOf(existing) : 0;
-      const emit = (active: boolean) => {
-        const snap: QariDownloadProgress = {
-          reciterId: reciter.id,
-          scope: 'surah',
-          surahId: surah,
-          completed,
-          total: 1,
-          failed,
-          bytes,
-          active,
-          cancelled: options?.signal?.aborted,
-        };
-        options?.onProgress?.(snap);
-        return snap;
-      };
-      emit(true);
-      if (!existing && !options?.signal?.aborted) {
-        try {
-          const res = await this.ensureSurahChapterCached(reciter.id, surah);
-          completed = 1;
-          bytes = this.fs.sizeOf(res.uri);
-        } catch {
-          failed = 1;
-        }
-      }
-      if (reciter.supportsAyahTiming && !options?.signal?.aborted) {
-        await this.ensureChapterTimingsCached(reciter.id, surah);
-      }
-      return emit(false);
-    }
-
-    const total = meta.versesCount;
-    let completed = 0;
+    const existing = this.getCachedSurahUri(reciter.id, surah);
+    const existingManifest = this.getCachedChapterManifest(reciter.id, surah);
+    let completed = existing ? 1 : 0;
     let failed = 0;
-    let bytes = 0;
-    const pendingAyahs: number[] = [];
-
-    for (let ayah = 1; ayah <= total; ayah++) {
-      const existing = this.getCachedUri(reciter.id, surah, ayah);
-      if (existing) {
-        completed += 1;
-        bytes += this.fs.sizeOf(existing);
-      } else {
-        pendingAyahs.push(ayah);
-      }
-    }
-
-    const emit = (active: boolean): QariDownloadProgress => {
+    let bytes = existing ? this.fs.sizeOf(existing) : 0;
+    const emit = (active: boolean) => {
       const snap: QariDownloadProgress = {
         reciterId: reciter.id,
         scope: 'surah',
         surahId: surah,
         completed,
-        total,
+        total: 1,
         failed,
         bytes,
         active,
@@ -1233,33 +980,16 @@ export class QariAudioCache {
       options?.onProgress?.(snap);
       return snap;
     };
-
-    emit(pendingAyahs.length > 0);
-    if (reciter.quranComRecitationId && !options?.signal?.aborted) {
-      void this.ensureWordSegmentsCached(reciter.id, surah);
-    }
-
-    let cursor = 0;
-    const concurrency = 4;
-    const worker = async () => {
-      while (!options?.signal?.aborted) {
-        const idx = cursor++;
-        if (idx >= pendingAyahs.length) return;
-        const ayah = pendingAyahs[idx]!;
-        try {
-          const res = await this.ensureCached(reciter.id, surah, ayah);
-          completed += 1;
-          bytes += this.fs.sizeOf(res.uri);
-        } catch {
-          failed += 1;
-        }
-        emit(true);
+    emit(true);
+    if ((!existing || !existingManifest) && !options?.signal?.aborted) {
+      try {
+        const res = await this.ensureSurahChapterCached(reciter.id, surah);
+        completed = 1;
+        bytes = this.fs.sizeOf(res.uri);
+      } catch {
+        if (!existing) failed = 1;
       }
-    };
-
-    await Promise.all(
-      Array.from({ length: Math.min(concurrency, pendingAyahs.length) }, () => worker())
-    );
+    }
     return emit(false);
   }
 
@@ -1272,83 +1002,20 @@ export class QariAudioCache {
   ): Promise<QariDownloadProgress> {
     const reciter = getQariById(reciterId);
     const chapters = getSurahList().filter((ch) => isSurahSupportedByQari(reciter, ch.id));
-
-    if (reciter.sourceType === 'mp3quran-chapter') {
-      const total = chapters.length;
-      let completed = 0;
-      let failed = 0;
-      let bytes = 0;
-      const pending: number[] = [];
-
-      for (const ch of chapters) {
-        const existing = this.getCachedSurahUri(reciter.id, ch.id);
-        if (existing) {
-          completed += 1;
-          bytes += this.fs.sizeOf(existing);
-        } else {
-          pending.push(ch.id);
-        }
-      }
-
-      const emit = (active: boolean): QariDownloadProgress => {
-        const snap: QariDownloadProgress = {
-          reciterId: reciter.id,
-          scope: 'quran',
-          completed,
-          total,
-          failed,
-          bytes,
-          active,
-          cancelled: options?.signal?.aborted,
-        };
-        options?.onProgress?.(snap);
-        return snap;
-      };
-
-      emit(pending.length > 0);
-      let cursor = 0;
-      const concurrency = 2;
-      const worker = async () => {
-        while (!options?.signal?.aborted) {
-          const idx = cursor++;
-          if (idx >= pending.length) return;
-          const surah = pending[idx]!;
-          try {
-            const res = await this.ensureSurahChapterCached(reciter.id, surah);
-            if (reciter.supportsAyahTiming && !options?.signal?.aborted) {
-              await this.ensureChapterTimingsCached(reciter.id, surah);
-            }
-            completed += 1;
-            bytes += this.fs.sizeOf(res.uri);
-          } catch {
-            failed += 1;
-          }
-          emit(true);
-        }
-      };
-
-      await Promise.all(
-        Array.from({ length: Math.min(concurrency, pending.length) }, () => worker())
-      );
-      return emit(false);
-    }
-
-    let total = 0;
+    const total = chapters.length;
     let completed = 0;
     let failed = 0;
     let bytes = 0;
-    const pendingTasks: { surah: number; ayah: number }[] = [];
+    const pending: number[] = [];
 
     for (const ch of chapters) {
-      total += ch.versesCount;
-      for (let ayah = 1; ayah <= ch.versesCount; ayah++) {
-        const existing = this.getCachedUri(reciter.id, ch.id, ayah);
-        if (existing) {
-          completed += 1;
-          bytes += this.fs.sizeOf(existing);
-        } else {
-          pendingTasks.push({ surah: ch.id, ayah });
-        }
+      const existing = this.getCachedSurahUri(reciter.id, ch.id);
+      const existingManifest = this.getCachedChapterManifest(reciter.id, ch.id);
+      if (existing && existingManifest) {
+        completed += 1;
+        bytes += this.fs.sizeOf(existing);
+      } else {
+        pending.push(ch.id);
       }
     }
 
@@ -1367,38 +1034,27 @@ export class QariAudioCache {
       return snap;
     };
 
-    emit(pendingTasks.length > 0);
-    const warmedSegs = new Set<number>();
+    emit(pending.length > 0);
     let cursor = 0;
-    let lastEmitAt = 0;
-    const concurrency = 4;
-
+    const concurrency = 2;
     const worker = async () => {
       while (!options?.signal?.aborted) {
         const idx = cursor++;
-        if (idx >= pendingTasks.length) return;
-        const item = pendingTasks[idx]!;
-        if (reciter.quranComRecitationId && !warmedSegs.has(item.surah)) {
-          warmedSegs.add(item.surah);
-          void this.ensureWordSegmentsCached(reciter.id, item.surah);
-        }
+        if (idx >= pending.length) return;
+        const surah = pending[idx]!;
         try {
-          const res = await this.ensureCached(reciter.id, item.surah, item.ayah);
+          const res = await this.ensureSurahChapterCached(reciter.id, surah);
           completed += 1;
           bytes += this.fs.sizeOf(res.uri);
         } catch {
           failed += 1;
         }
-        const now = Date.now();
-        if (now - lastEmitAt >= 180 || completed + failed === total) {
-          lastEmitAt = now;
-          emit(true);
-        }
+        emit(true);
       }
     };
 
     await Promise.all(
-      Array.from({ length: Math.min(concurrency, pendingTasks.length) }, () => worker())
+      Array.from({ length: Math.min(concurrency, pending.length) }, () => worker())
     );
     return emit(false);
   }
@@ -1410,11 +1066,8 @@ export class QariAudioCache {
     if (legacyDir) {
       this.fs.deleteDirectoryIfExists?.(legacyDir);
     }
-    for (const key of this.wordSegMemCache.keys()) {
-      if (key.startsWith(`${reciterId}:`)) this.wordSegMemCache.delete(key);
-    }
-    for (const key of this.timingMemCache.keys()) {
-      if (key.startsWith(`${reciterId}:`)) this.timingMemCache.delete(key);
+    for (const key of this.manifestMemCache.keys()) {
+      if (key.startsWith(`${reciterId}:`)) this.manifestMemCache.delete(key);
     }
   }
 }

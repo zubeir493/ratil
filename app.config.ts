@@ -49,7 +49,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-build-properties',
       {
         android: {
-          buildArchs: ['arm64-v8a', 'armeabi-v7a'], //When you build the .aab for Google Play later, change buildArchs to ['arm64-v8a', 'armeabi-v7a']
+          buildArchs: ['arm64-v8a'], //, 'armeabi-v7a'], //When you build the .aab for Google Play later, change buildArchs to ['arm64-v8a', 'armeabi-v7a']
           enableMinifyInReleaseBuilds: true,
           enableShrinkResourcesInReleaseBuilds: true,
           useLegacyPackaging: true,

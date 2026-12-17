@@ -1055,6 +1055,7 @@ export function MushafScreen() {
         visible={modePickerOpen}
         activeMode={activeMode}
         theme={theme}
+        listening={recitation.isListening || recitation.startingMic}
         pronunciationFeedback={recitation.pronunciationFeedback}
         onClose={() => setModePickerOpen(false)}
         onSelectMode={handleSelectMode}
@@ -1084,11 +1085,18 @@ export function MushafScreen() {
         onPlayAyahAudio={(playTarget) => {
           setSelectedAyah(null);
           setSelectedTajweedNote(null);
-          void qari.startOneShotQueue({
-            queue: [{ surah: playTarget.surah, ayah: playTarget.ayah, page: playTarget.page }],
-            onComplete: () => {},
-            onError: () => {},
-          });
+          void (async () => {
+            if (recitation.isListening || recitation.startingMic) {
+              await stopListening();
+            }
+            await qari.startOneShotQueue({
+              queue: [{ surah: playTarget.surah, ayah: playTarget.ayah, page: playTarget.page }],
+              onComplete: () => {},
+              onError: (msg) => {
+                qari.setPlaybackError(msg);
+              },
+            });
+          })();
         }}
         onClose={() => {
           setSelectedAyah(null);

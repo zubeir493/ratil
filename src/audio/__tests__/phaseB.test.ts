@@ -5,15 +5,16 @@ import {
   OfflineAudioUnavailableError,
   QARI_CATALOG,
   QariAudioCache,
-  buildAyahAudioKey,
   buildAyahPlaybackQueue,
-  buildEveryAyahUrl,
-  buildMp3QuranChapterUrl,
+  buildQdcChapterRecitationUrl,
+  buildSurahAudioKey,
   getQariById,
+  getTokensForAyah,
   isSurahSupportedByQari,
-  normalizeQuranComSurahSegments,
-  resolveWordForProgress,
+  parseQdcChapterRecitationResponse,
+  resolveWordForTimestampMs,
   type QariCacheFileSystem,
+  type RawWordSegmentMs,
 } from '@/audio/qariAudio';
 import {
   CONTINUOUS_HANDOFF_LEAD_MS,
@@ -93,6 +94,34 @@ function createMemoryQariFs(): {
     },
   };
 
+  jsonResponder = (url: string) => {
+    const match = /chapter_recitations\/(\d+)\/(\d+)/.exec(url);
+    const recitationId = match ? Number(match[1]) : 6;
+    const surah = match ? Number(match[2]) : 1;
+    const surahMeta = getSurahList().find((s) => s.id === surah);
+    const versesCount = surahMeta?.versesCount ?? 7;
+    return {
+      audio_file: {
+        audio_url: `https://download.quranicaudio.com/qdc/mock/${recitationId}/${surah}.mp3`,
+        timestamps: Array.from({ length: versesCount }, (_, idx) => {
+          const ayah = idx + 1;
+          const startMs = idx * 4000;
+          return {
+            verse_key: `${surah}:${ayah}`,
+            timestamp_from: startMs,
+            timestamp_to: startMs + 3900,
+            segments: [
+              [1, startMs, startMs + 900],
+              [2, startMs + 900, startMs + 1900],
+              [3, startMs + 1900, startMs + 2900],
+              [4, startMs + 2900, startMs + 3800],
+            ],
+          };
+        }),
+      },
+    };
+  };
+
   return {
     fs,
     files,
@@ -108,35 +137,42 @@ function createMemoryQariFs(): {
 }
 
 describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Engine', () => {
-  it('excludes Alafasy, includes requested reciters, and builds EveryAyah + MP3Quran URLs', () => {
-    for (const id of ['alafasy', 'ahmad_taleb', 'ayyub', 'luhaidan', 'sudais']) {
+  it('excludes Alafasy, basfar, muaiqly and verifies the 12 QDC reciters + chapter URLs', () => {
+    expect(QARI_CATALOG).toHaveLength(12);
+    for (const id of ['alafasy', 'ahmad_taleb', 'ayyub', 'luhaidan', 'basfar', 'muaiqly']) {
       expect(QARI_CATALOG.some((q) => q.id === id)).toBe(false);
       expect(getQariById(id).id).toBe(DEFAULT_QARI_ID);
     }
-    expect(getQariById('shuraim').everyAyahFolder).toBe('Saood_ash-Shuraym_128kbps');
-    for (const [id, folder] of [
-      ['tunaiji', 'khalefa_al_tunaiji_64kbps'],
-      ['basfar', 'Abdullah_Basfar_192kbps'],
-      ['shatri', 'Abu_Bakr_Ash-Shaatree_128kbps'],
-    ] as const) {
-      const qari = getQariById(id);
-      expect(qari).toMatchObject({ id, sourceType: 'everyayah' });
-      expect(buildEveryAyahUrl(qari, 114, 6)).toBe(`https://everyayah.com/data/${folder}/114006.mp3`);
-    }
 
-    const husary = getQariById(DEFAULT_QARI_ID);
-    expect(buildEveryAyahUrl(husary, 2, 255)).toBe(
-      'https://everyayah.com/data/Husary_128kbps/002255.mp3'
-    );
-    const chapterReciter = {
-      ...husary,
-      sourceType: 'mp3quran-chapter' as const,
-      mp3QuranBaseUrl: 'https://audio.example.test/reciter/',
-      availableSurahs: [1, 18],
-    };
-    expect(buildMp3QuranChapterUrl(chapterReciter, 18)).toBe('https://audio.example.test/reciter/018.mp3');
-    expect(isSurahSupportedByQari(chapterReciter, 9)).toBe(false);
-    expect(isSurahSupportedByQari(chapterReciter, 18)).toBe(true);
+    const expectedCatalog: readonly [string, number, string][] = [
+      ['husary', 6, 'Murattal'],
+      ['husary-muallim', 12, 'Muallim'],
+      ['minshawy', 9, 'Murattal'],
+      ['minshawy-kids', 168, 'Kids Repeat'],
+      ['abdulbasit', 2, 'Murattal'],
+      ['abdulbasit-mujawwad', 1, 'Mujawwad'],
+      ['shuraim', 10, 'Murattal'],
+      ['shatri', 4, 'Murattal'],
+      ['dussary', 97, 'Murattal'],
+      ['tunaiji', 161, 'Murattal'],
+      ['sudais', 3, 'Murattal'],
+      ['rifai', 5, 'Murattal'],
+    ];
+
+    for (const [id, qdcId, style] of expectedCatalog) {
+      const qari = getQariById(id);
+      expect(qari).toMatchObject({
+        id,
+        sourceType: 'qdc-chapter',
+        quranComRecitationId: qdcId,
+        style,
+        supportsAyahTiming: true,
+      });
+      expect(buildQdcChapterRecitationUrl(qari.quranComRecitationId, 18)).toBe(
+        `https://api.quran.com/api/v4/chapter_recitations/${qdcId}/18?segments=true`
+      );
+      expect(isSurahSupportedByQari(qari, 18)).toBe(true);
+    }
 
     const page604Segments = getPageAyahRanges(getMushafPage(604));
     const { queue, initialIndex } = buildAyahPlaybackQueue(page604Segments, {
@@ -148,30 +184,35 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
     expect(queue[queue.length - 1]).toEqual({ surah: 114, ayah: 6, page: 604 });
   });
 
-  it('stores permanent offline audio, deduplicates fetches, and supports Surah & Whole Quran downloads + cleanup', async () => {
+  it('stores permanent offline QDC chapter MP3 + raw timing manifests, deduplicates fetches, and supports Surah cleanup', async () => {
     const mem = createMemoryQariFs();
     const cache = new QariAudioCache(mem.fs);
 
     const [first, second] = await Promise.all([
-      cache.ensureCached('husary', 1, 2),
-      cache.ensureCached('husary', 1, 2),
+      cache.resolveAudioForAyah('husary', 1, 2),
+      cache.resolveAudioForAyah('husary', 1, 5),
     ]);
-    expect(first.uri).toBe('file:///mock/document/qari/husary/1_2.mp3');
+    expect(first.kind).toBe('chapter-file');
+    expect(first.uri).toBe('file:///mock/document/qari/husary/surah_1.mp3');
     expect(second.uri).toBe(first.uri);
+    expect(first.ayahStartMs).toBe(4000);
+    expect(first.ayahEndMs).toBe(7900);
+    expect(first.wordSegments).toHaveLength(4);
     expect(mem.downloadCount()).toBe(1);
 
-    // Download rest of Al-Fatihah (1:1..1:7): skips 1:2 already downloaded
+    // Surah 1 download sees surah_1.mp3 + timing_1.json already cached
     const surahProgress = await cache.downloadSurah('husary', 1);
-    expect(surahProgress.completed).toBe(7);
-    expect(surahProgress.total).toBe(7);
-    expect(mem.downloadCount()).toBe(7); // 1 earlier + 6 remaining
+    expect(surahProgress.completed).toBe(1);
+    expect(surahProgress.total).toBe(1);
+    expect(mem.downloadCount()).toBe(1);
     expect(cache.getSurahDownloadStats('husary', 1).isComplete).toBe(true);
 
-    // Offline replay succeeds for cached ayahs
+    // Offline replay succeeds for cached surah 1 ayahs, rejects uncached surah 2
     mem.setOffline(true);
-    const offlineHit = await cache.ensureCached('husary', 1, 5);
+    const offlineHit = await cache.resolveAudioForAyah('husary', 1, 6);
     expect(offlineHit.fromCache).toBe(true);
-    await expect(cache.ensureCached('husary', 2, 1)).rejects.toBeInstanceOf(
+    expect(offlineHit.ayahStartMs).toBe(20000);
+    await expect(cache.resolveAudioForAyah('husary', 2, 1)).rejects.toBeInstanceOf(
       OfflineAudioUnavailableError
     );
 
@@ -180,15 +221,22 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
     expect(cache.getSurahDownloadStats('husary', 1).cachedTracks).toBe(0);
   });
 
-  it('downloads missing ayahs and skips cached tracks for Whole Quran downloads', async () => {
+  it('downloads missing chapter MP3s and skips cached chapters for Whole Quran downloads', async () => {
     const mem = createMemoryQariFs();
     const cache = new QariAudioCache(mem.fs);
     const reciterId = 'shatri';
-    for (const { id, versesCount } of getSurahList()) {
+    for (const { id } of getSurahList()) {
       if (id === 114) continue;
-      for (let ayah = 1; ayah <= versesCount; ayah++) {
-        mem.files.set(`${mem.fs.getCacheBaseUri()}/${buildAyahAudioKey(reciterId, id, ayah)}`, 24_000);
-      }
+      mem.files.set(`${mem.fs.getCacheBaseUri()}/${buildSurahAudioKey(reciterId, id)}`, 24_000);
+      mem.texts.set(
+        `${mem.fs.getCacheBaseUri()}/${reciterId}/timing_${id}.json`,
+        JSON.stringify({
+          surah: id,
+          recitationId: 4,
+          audioUrl: `https://download.quranicaudio.com/qdc/mock/4/${id}.mp3`,
+          ayahs: [],
+        })
+      );
     }
     const progressEvents: number[] = [];
 
@@ -196,48 +244,75 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
       onProgress: (p) => progressEvents.push(p.completed),
     });
 
-    expect(stats.total).toBe(6236);
-    expect(stats.completed).toBe(6236);
+    expect(stats.total).toBe(114);
+    expect(stats.completed).toBe(114);
     expect(stats.failed).toBe(0);
-    expect(progressEvents[0]).toBe(6230);
-    expect(mem.downloadCount()).toBe(6);
+    expect(progressEvents[0]).toBe(113);
+    expect(mem.downloadCount()).toBe(1);
     expect(cache.getWholeQuranDownloadStats(reciterId).isComplete).toBe(true);
 
     const before = mem.downloadCount();
     const stats2 = await cache.downloadWholeQuran(reciterId);
-    expect(stats2.completed).toBe(6236);
+    expect(stats2.completed).toBe(114);
     expect(mem.downloadCount()).toBe(before);
   });
 
-  it('resolves word-by-word cursor via normalized Quran.com segments AND glyph-length fallback', () => {
-    const normalized = normalizeQuranComSurahSegments({
-      audio_file: {
-        timestamps: [
-          {
-            verse_key: '1:1',
-            timestamp_from: 1000,
-            timestamp_to: 5000,
-            segments: [
-              [1, 1000, 1800],
-              [2, 1800, 2800],
-              [3, 2800, 3800],
-              [4, 3800, 4800],
-            ],
-          },
-        ],
+  it('resolves raw millisecond QDC word segments accurately (including wordEnd spans) and returns null without fallback when missing', () => {
+    const manifest = parseQdcChapterRecitationResponse(
+      {
+        audio_file: {
+          audio_url: 'https://download.quranicaudio.com/qdc/husary/murattal/1.mp3',
+          timestamps: [
+            {
+              verse_key: '1:1',
+              timestamp_from: 1000,
+              timestamp_to: 5000,
+              segments: [
+                [1, 1200, 1800],
+                [2, 1800, 2800],
+                [3, 2800, 3800],
+                [4, 3800, 4800],
+              ],
+            },
+          ],
+        },
       },
-    });
+      1,
+      6
+    );
 
-    const segs = normalized['1:1'];
-    expect(segs).toBeDefined();
-    expect(resolveWordForProgress(1, 1, 0.05, segs)).toEqual({ surah: 1, ayah: 1, word: 1 });
-    expect(resolveWordForProgress(1, 1, 0.35, segs)).toEqual({ surah: 1, ayah: 1, word: 2 });
-    expect(resolveWordForProgress(1, 1, 0.6, segs)).toEqual({ surah: 1, ayah: 1, word: 3 });
-    expect(resolveWordForProgress(1, 1, 0.85, segs)).toEqual({ surah: 1, ayah: 1, word: 4 });
+    const segs = manifest.ayahs[0]?.segments;
+    expect(segs).toEqual([
+      [1, 1200, 1800],
+      [2, 1800, 2800],
+      [3, 2800, 3800],
+      [4, 3800, 4800],
+    ]);
 
-    // Proportional glyph-weighted fallback without segments
-    expect(resolveWordForProgress(1, 1, 0.0)).toEqual({ surah: 1, ayah: 1, word: 1 });
-    expect(resolveWordForProgress(1, 1, 0.99)).toEqual({ surah: 1, ayah: 1, word: 4 });
+    // Before the first word starts -> null (no fake pre-roll lock)
+    expect(resolveWordForTimestampMs(1, 1, 1050, segs)).toBeNull();
+    // Exact raw millisecond hits
+    expect(resolveWordForTimestampMs(1, 1, 1250, segs)).toEqual({ surah: 1, ayah: 1, word: 1 });
+    expect(resolveWordForTimestampMs(1, 1, 2100, segs)).toEqual({ surah: 1, ayah: 1, word: 2 });
+    expect(resolveWordForTimestampMs(1, 1, 3100, segs)).toEqual({ surah: 1, ayah: 1, word: 3 });
+    expect(resolveWordForTimestampMs(1, 1, 4500, segs)).toEqual({ surah: 1, ayah: 1, word: 4 });
+
+    // Missing or empty segments MUST return null (never fake letter-weight fallback)
+    expect(resolveWordForTimestampMs(1, 1, 2000)).toBeNull();
+    expect(resolveWordForTimestampMs(1, 1, 2000, [])).toBeNull();
+
+    // Multi-word Mushaf token span (`word <= wordIdx <= wordEnd`, e.g., 37:130 "إِلْ يَاسِينَ" on page 451)
+    // resolves back to the Mushaf token's primary `word` index cleanly.
+    const spannedToken = getTokensForAyah(37, 130).find((t) => t.wordEnd && t.wordEnd > t.word);
+    expect(spannedToken).toBeDefined();
+    if (spannedToken?.wordEnd) {
+      const spanSegments: RawWordSegmentMs[] = [[spannedToken.wordEnd, 5000, 5600]];
+      expect(resolveWordForTimestampMs(37, 130, 5200, spanSegments)).toEqual({
+        surah: 37,
+        ayah: 130,
+        word: spannedToken.word,
+      });
+    }
   });
 
   it('steps through per-ayah repeats (1x, 3x, infinity) and range looping accurately', () => {
@@ -392,20 +467,40 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
         return mem.fs.listDirectoryFiles!(dir);
       },
     };
-    mem.setJsonMock(async () => {
-      await new Promise((r) => setTimeout(r, 250));
-      return {};
+    mem.setJsonMock((url) => {
+      const match = /chapter_recitations\/(\d+)\/(\d+)/.exec(url);
+      const surah = match ? Number(match[2]) : 1;
+      return {
+        audio_file: {
+          audio_url: `https://download.quranicaudio.com/qdc/mock/6/${surah}.mp3`,
+          timestamps: [
+            {
+              verse_key: `${surah}:1`,
+              timestamp_from: 0,
+              timestamp_to: 3500,
+              segments: [[1, 0, 900]],
+            },
+            {
+              verse_key: `${surah}:2`,
+              timestamp_from: 3500,
+              timestamp_to: 7000,
+              segments: [[1, 3500, 4400]],
+            },
+          ],
+        },
+      };
     });
 
     const cache = new QariAudioCache(instrumentedFs);
-    await cache.ensureCached('husary', 1, 1);
+    await cache.resolveAudioForAyah('husary', 1, 1);
 
-    // Synchronous fast-path finds cached track cleanly without async work
+    // Synchronous fast-path finds cached chapter MP3 + raw timing cleanly without async work
     const fast = cache.resolveCachedFast('husary', 1, 1);
-    expect(fast?.kind).toBe('ayah-file');
+    expect(fast?.kind).toBe('chapter-file');
     expect(fast?.fromCache).toBe(true);
+    expect(fast?.ayahStartMs).toBe(0);
 
-    // Whole-Quran scan uses single directory listing rather than 6,236 exists probes
+    // Whole-Quran scan uses single directory listing rather than 114 exists probes
     existsCalls = 0;
     listCalls = 0;
     const stats = cache.getWholeQuranDownloadStats('husary');
@@ -413,9 +508,11 @@ describe('Phase B: Qari Catalog, Offline Downloads, Word Segments & Playback Eng
     expect(listCalls).toBe(2); // document dir + legacy cache dir
     expect(existsCalls).toBe(0);
 
-    // resolveAudioForAyah does NOT wait 250ms for slow Quran.com segments API
+    // Consecutive ayah in same cached chapter resolves instantaneously from disk
     const t0 = Date.now();
-    await cache.resolveAudioForAyah('husary', 1, 2);
+    const secondAyah = await cache.resolveAudioForAyah('husary', 1, 2);
+    expect(secondAyah.fromCache).toBe(true);
+    expect(secondAyah.ayahStartMs).toBe(3500);
     expect(Date.now() - t0).toBeLessThan(150);
   });
 });

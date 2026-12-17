@@ -222,11 +222,24 @@ describe('uxPersistence synchronous store', () => {
     expect(validated.themeId).toBe('ivory');
   });
 
-  it('falls back to Al-Husary for retired reciters and preserves the new selections', () => {
-    for (const reciterId of ['ahmad_taleb', 'ayyub', 'luhaidan', 'sudais']) {
+  it('falls back to Al-Husary for retired reciters and preserves the verified QDC selections', () => {
+    for (const reciterId of ['ahmad_taleb', 'ayyub', 'luhaidan', 'basfar', 'muaiqly', 'alafasy']) {
       expect(validatePersistedUxState({ reciterId }).reciterId).toBe('husary');
     }
-    for (const reciterId of ['tunaiji', 'basfar', 'shatri']) {
+    for (const reciterId of [
+      'husary',
+      'husary-muallim',
+      'minshawy',
+      'minshawy-kids',
+      'abdulbasit',
+      'abdulbasit-mujawwad',
+      'shuraim',
+      'shatri',
+      'dussary',
+      'tunaiji',
+      'sudais',
+      'rifai',
+    ]) {
       expect(validatePersistedUxState({ reciterId }).reciterId).toBe(reciterId);
     }
   });

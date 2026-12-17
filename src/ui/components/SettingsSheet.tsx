@@ -397,8 +397,9 @@ export function SettingsContent({
                   return (
                     <Pressable
                       key={modeOpt}
+                      disabled={listening}
                       accessibilityRole="radio"
-                      accessibilityState={{ checked: active }}
+                      accessibilityState={{ checked: active, disabled: listening }}
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onChangePronunciationFeedback?.(modeOpt);
@@ -408,6 +409,7 @@ export function SettingsContent({
                         {
                           backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
                           borderColor: active ? tok.brandPrimary : tok.hairline,
+                          opacity: listening ? 0.5 : 1,
                         },
                       ]}
                     >
@@ -435,11 +437,14 @@ export function SettingsContent({
                   <View style={[styles.tajweedChipWrap, dirStyle]}>
                     {DEFAULT_PRONUNCIATION_CLASSES.map((ruleGroup) => {
                       const active = pronunciationClasses.includes(ruleGroup);
+                      const isLastActiveRule = active && pronunciationClasses.length <= 1;
+                      const chipDisabled = listening || isLastActiveRule;
                       return (
                         <Pressable
                           key={ruleGroup}
+                          disabled={chipDisabled}
                           accessibilityRole="checkbox"
-                          accessibilityState={{ checked: active }}
+                          accessibilityState={{ checked: active, disabled: chipDisabled }}
                           onPress={() => {
                             triggerRatilHaptic('selection');
                             onTogglePronunciationClass?.(ruleGroup);
@@ -449,6 +454,7 @@ export function SettingsContent({
                             {
                               backgroundColor: active ? tok.goldTintBg : tok.surfaceChrome,
                               borderColor: active ? tok.goldTintBorder : tok.hairline,
+                              opacity: listening ? 0.5 : 1,
                             },
                           ]}
                         >
@@ -471,7 +477,7 @@ export function SettingsContent({
             <View style={[styles.fullHairline, { backgroundColor: tok.hairline }]} />
             <View style={styles.statusFooterRow}>
               <Text style={[styles.rowSub, { color: tok.textMuted, textAlign }]}>
-                {t('tajweed.murattalNote')}
+                {listening ? t('tajweed.appliesNextRecitation') : t('tajweed.murattalNote')}
               </Text>
             </View>
           </View>

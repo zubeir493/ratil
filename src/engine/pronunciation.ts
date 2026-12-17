@@ -117,6 +117,19 @@ export function normalizePronunciationClasses(
   return DEFAULT_PRONUNCIATION_CLASSES.filter((group) => seen.has(group));
 }
 
+export function togglePronunciationRuleSelection(
+  current: readonly PronunciationRuleGroup[],
+  ruleGroup: PronunciationRuleGroup
+): PronunciationRuleGroup[] {
+  const exists = current.includes(ruleGroup);
+  if (exists && current.length <= 1) {
+    return [...current];
+  }
+  return exists
+    ? current.filter((item) => item !== ruleGroup)
+    : normalizePronunciationClasses([...current, ruleGroup]);
+}
+
 export function expandUiPronunciationClassesToEngine(
   groups: readonly PronunciationRuleGroup[]
 ): PronunciationErrorClass[] {

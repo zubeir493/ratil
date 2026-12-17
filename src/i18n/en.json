@@ -577,5 +577,11 @@
   "tajweed.focusTitle": "Tajweed Focus",
   "tajweed.focusSubtitle": "Last 7 days · Top recurring notes",
   "tajweed.focusCountOne": "1 note",
-  "tajweed.focusCountMany": "{{count}} notes"
+  "tajweed.focusCountMany": "{{count}} notes",
+  "tajweed.appliesNextRecitation": "Changes apply to your next recitation.",
+
+  "qariStyle.murattal": "Murattal",
+  "qariStyle.muallim": "Muallim",
+  "qariStyle.kidsRepeat": "Kids Repeat",
+  "qariStyle.mujawwad": "Mujawwad"
 }

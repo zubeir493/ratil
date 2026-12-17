@@ -37,12 +37,14 @@ import {
   buildSessionPronunciationPolicy,
   normalizePronunciationClasses,
   toPronunciationNoteSummary,
+  togglePronunciationRuleSelection,
   type PronunciationFeedbackMode,
   type PronunciationNoteSummary,
   type PronunciationRuleGroup,
 } from '@/engine/pronunciation';
 import {
   addBufferedPronunciationNote,
+  applyScopedStopPronunciationCleanup,
   partitionPronunciationBuffer,
   resolvePronunciationBufferEntry,
   type BufferedPronunciationNote,
@@ -742,6 +744,14 @@ export function useRecitationSession({
     if (vibrateOnMistakeRef.current) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
+  }, []);
+
+  const clearTajweedReviewNotice = useCallback(() => {
+    if (tajweedNoticeTimerRef.current) {
+      clearTimeout(tajweedNoticeTimerRef.current);
+      tajweedNoticeTimerRef.current = null;
+    }
+    setTajweedReviewNotice(null);
   }, []);
 
   const showTajweedReviewNotice = useCallback((count: number, page: number) => {
@@ -2692,19 +2702,25 @@ export function useRecitationSession({
       setLockedWord(null);
       clearToast();
       clearNavigationLocks();
-      flushBufferedPronunciationNotes(() => true);
       lastPronunciationPageRef.current = null;
-      if (!options?.keepHighlights) {
-        setMistakeHighlights({});
-        setPronunciationNotesByWord({});
-        bufferedReviewPronunciationRef.current = [];
-        setTajweedReviewNotice(null);
-      }
+      applyScopedStopPronunciationCleanup({
+        keepHighlights: Boolean(options?.keepHighlights),
+        flushAllBufferedNotes: () => {
+          flushBufferedPronunciationNotes(() => true);
+        },
+        clearTransientHighlightsAndNotice: () => {
+          setMistakeHighlights({});
+          setPronunciationNotesByWord({});
+          bufferedReviewPronunciationRef.current = [];
+          clearTajweedReviewNotice();
+        },
+      });
     },
     [
       clearAllSuspectedTimers,
       clearNavigationLocks,
       clearSurahRotateTimer,
+      clearTajweedReviewNotice,
       clearTakrarEndTimer,
       clearToast,
       flushBufferedPronunciationNotes,
@@ -3078,22 +3094,11 @@ export function useRecitationSession({
 
   const togglePronunciationClass = useCallback((ruleGroup: PronunciationRuleGroup) => {
     setPronunciationClassesState((prev) => {
-      const exists = prev.includes(ruleGroup);
-      const next = exists
-        ? prev.filter((item) => item !== ruleGroup)
-        : normalizePronunciationClasses([...prev, ruleGroup]);
+      const next = togglePronunciationRuleSelection(prev, ruleGroup);
       pronunciationClassesRef.current = next;
       patchUxState({ pronunciationClasses: next });
       return next;
     });
-  }, []);
-
-  const clearTajweedReviewNotice = useCallback(() => {
-    if (tajweedNoticeTimerRef.current) {
-      clearTimeout(tajweedNoticeTimerRef.current);
-      tajweedNoticeTimerRef.current = null;
-    }
-    setTajweedReviewNotice(null);
   }, []);
 
   const resetStabilityHeatmap = useCallback(async () => {
@@ -3101,10 +3106,10 @@ export function useRecitationSession({
       setMistakeHighlights({});
       setPronunciationNotesByWord({});
       bufferedReviewPronunciationRef.current = [];
-      setTajweedReviewNotice(null);
+      clearTajweedReviewNotice();
       setErrorGate(null);
     });
-  }, [heatmap, setErrorGate]);
+  }, [clearTajweedReviewNotice, heatmap, setErrorGate]);
 
   const clearReviewNotice = useCallback(() => {
     setReviewNotice(null);

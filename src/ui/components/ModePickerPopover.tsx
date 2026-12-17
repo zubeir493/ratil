@@ -20,6 +20,7 @@ export interface ModePickerPopoverProps {
   visible: boolean;
   activeMode: AppMode;
   theme: ThemePalette;
+  listening?: boolean;
   pronunciationFeedback?: PronunciationFeedbackMode;
   onClose: () => void;
   onSelectMode: (mode: AppMode) => void;
@@ -47,6 +48,7 @@ export function ModePickerPopover({
   visible,
   activeMode,
   theme,
+  listening = false,
   pronunciationFeedback = 'off',
   onClose,
   onSelectMode,
@@ -154,59 +156,71 @@ export function ModePickerPopover({
           })}
 
           {onToggleTajweedCheck ? (
-            <View style={[styles.tajweedFooter, { borderTopColor: theme.border }]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('tajweed.modePopupTitle')}
-                onPress={() => {
-                  void Haptics.selectionAsync().catch(() => {});
-                  onClose();
-                  onOpenTajweedSettings?.();
-                }}
-                style={styles.tajweedFooterLeft}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[styles.tajweedFooterTitle, { color: theme.textPrimary, textAlign }]}
-                >
-                  {t('tajweed.modePopupTitle')}
-                </Text>
-                <View
-                  style={[
-                    styles.tajweedStateBadge,
-                    {
-                      backgroundColor:
-                        pronunciationFeedback === 'off' ? tok.surfaceChrome : tok.goldTintBg,
-                      borderColor:
-                        pronunciationFeedback === 'off' ? tok.hairline : tok.goldTintBorder,
-                    },
-                  ]}
+            <View style={[styles.tajweedFooterBlock, { borderTopColor: theme.border }]}>
+              <View style={[styles.tajweedFooter, listening && { opacity: 0.55 }]}>
+                <Pressable
+                  disabled={listening}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: listening }}
+                  accessibilityLabel={t('tajweed.modePopupTitle')}
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => {});
+                    onClose();
+                    onOpenTajweedSettings?.();
+                  }}
+                  style={styles.tajweedFooterLeft}
                 >
                   <Text
+                    numberOfLines={1}
+                    style={[styles.tajweedFooterTitle, { color: theme.textPrimary, textAlign }]}
+                  >
+                    {t('tajweed.modePopupTitle')}
+                  </Text>
+                  <View
                     style={[
-                      styles.tajweedStateBadgeText,
+                      styles.tajweedStateBadge,
                       {
-                        color:
-                          pronunciationFeedback === 'off' ? tok.textMuted : tok.brandGoldText,
+                        backgroundColor:
+                          pronunciationFeedback === 'off' ? tok.surfaceChrome : tok.goldTintBg,
+                        borderColor:
+                          pronunciationFeedback === 'off' ? tok.hairline : tok.goldTintBorder,
                       },
                     ]}
                   >
-                    {t(
-                      pronunciationFeedback === 'off'
-                        ? 'tajweed.modeOff'
-                        : pronunciationFeedback === 'review'
-                          ? 'tajweed.modeReview'
-                          : 'tajweed.modeLive'
-                    )}
-                  </Text>
-                </View>
-              </Pressable>
-              <RatilSwitch
-                value={pronunciationFeedback !== 'off'}
-                theme={theme}
-                accessibilityLabel={t('tajweed.modePopupTitle')}
-                onValueChange={() => onToggleTajweedCheck()}
-              />
+                    <Text
+                      style={[
+                        styles.tajweedStateBadgeText,
+                        {
+                          color:
+                            pronunciationFeedback === 'off' ? tok.textMuted : tok.brandGoldText,
+                        },
+                      ]}
+                    >
+                      {t(
+                        pronunciationFeedback === 'off'
+                          ? 'tajweed.modeOff'
+                          : pronunciationFeedback === 'review'
+                            ? 'tajweed.modeReview'
+                            : 'tajweed.modeLive'
+                      )}
+                    </Text>
+                  </View>
+                </Pressable>
+                <RatilSwitch
+                  value={pronunciationFeedback !== 'off'}
+                  theme={theme}
+                  disabled={listening}
+                  accessibilityLabel={t('tajweed.modePopupTitle')}
+                  onValueChange={() => onToggleTajweedCheck()}
+                />
+              </View>
+              {listening ? (
+                <Text
+                  style={[styles.tajweedHelperNote, { color: tok.textMuted, textAlign }]}
+                >
+                  {t('tajweed.appliesNextRecitation')}
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -262,16 +276,24 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 15,
   },
-  tajweedFooter: {
+  tajweedFooterBlock: {
     marginTop: 4,
     paddingTop: 10,
     paddingHorizontal: 10,
     paddingBottom: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+  },
+  tajweedFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  tajweedHelperNote: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 11,
+    lineHeight: 15,
   },
   tajweedFooterLeft: {
     flex: 1,

@@ -50,3 +50,16 @@ export function partitionPronunciationBuffer(
   }
   return { flushed, remaining };
 }
+
+export function applyScopedStopPronunciationCleanup(options: {
+  keepHighlights: boolean;
+  flushAllBufferedNotes: () => void;
+  clearTransientHighlightsAndNotice: () => void;
+}): 'flushed' | 'cleared' {
+  if (options.keepHighlights) {
+    options.flushAllBufferedNotes();
+    return 'flushed';
+  }
+  options.clearTransientHighlightsAndNotice();
+  return 'cleared';
+}

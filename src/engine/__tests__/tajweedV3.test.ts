@@ -15,9 +15,11 @@ import {
   groupPronunciationErrorClass,
   normalizePronunciationClasses,
   toPronunciationNoteSummary,
+  togglePronunciationRuleSelection,
 } from '@/engine/pronunciation';
 import {
   addBufferedPronunciationNote,
+  applyScopedStopPronunciationCleanup,
   partitionPronunciationBuffer,
   resolvePronunciationBufferEntry,
 } from '@/state/pronunciationReviewBuffer';
@@ -279,5 +281,48 @@ describe('Tilawa v3-lite & Opt-In Tajweed / Pronunciation Checking', () => {
       'qalqalah',
     ]);
     expect(normalizePronunciationClasses(null)).toEqual([...DEFAULT_PRONUNCIATION_CLASSES]);
+  });
+
+  it('prevents unchecking the last remaining Tajweed rule class', () => {
+    let selected = togglePronunciationRuleSelection(['madd', 'ghunna'], 'ghunna');
+    expect(selected).toEqual(['madd']);
+
+    // Trying to deselect the sole remaining active rule must keep it enabled so policy stays active.
+    selected = togglePronunciationRuleSelection(selected, 'madd');
+    expect(selected).toEqual(['madd']);
+
+    selected = togglePronunciationRuleSelection(selected, 'qalqalah');
+    expect(selected).toEqual(['madd', 'qalqalah']);
+  });
+
+  it('does not flush buffered review notes or leak notice timers when scoped stop discards highlights', () => {
+    let flushCount = 0;
+    let clearCount = 0;
+
+    const discardedOutcome = applyScopedStopPronunciationCleanup({
+      keepHighlights: false,
+      flushAllBufferedNotes: () => {
+        flushCount += 1;
+      },
+      clearTransientHighlightsAndNotice: () => {
+        clearCount += 1;
+      },
+    });
+    expect(discardedOutcome).toBe('cleared');
+    expect(flushCount).toBe(0);
+    expect(clearCount).toBe(1);
+
+    const preservedOutcome = applyScopedStopPronunciationCleanup({
+      keepHighlights: true,
+      flushAllBufferedNotes: () => {
+        flushCount += 1;
+      },
+      clearTransientHighlightsAndNotice: () => {
+        clearCount += 1;
+      },
+    });
+    expect(preservedOutcome).toBe('flushed');
+    expect(flushCount).toBe(1);
+    expect(clearCount).toBe(1);
   });
 });
