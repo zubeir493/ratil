@@ -33,6 +33,12 @@ import {
   type AppMode,
   type ReciteSubMode,
 } from '@/state/appMode';
+import {
+  DEFAULT_PRONUNCIATION_CLASSES,
+  normalizePronunciationClasses,
+  type PronunciationFeedbackMode,
+  type PronunciationRuleGroup,
+} from '@/engine/pronunciation';
 import { normalizeThemeId, type MushafThemeId } from '@/theme/tokens';
 
 export const UX_STATE_VERSION = 1 as const;
@@ -68,6 +74,8 @@ export interface PersistedUxState {
   reciteSurahId: number | null;
   vibrateOnMistake: boolean;
   pauseOnMistake: boolean;
+  pronunciationFeedback: PronunciationFeedbackMode;
+  pronunciationClasses: PronunciationRuleGroup[];
 
   reciterId: string;
   playbackSpeed: PlaybackSpeedOption;
@@ -164,6 +172,13 @@ function validateReciteSubMode(val: unknown, fallback: ReciteSubMode): ReciteSub
 
 export function validateAppLanguage(val: unknown, fallback: AppLanguage = DEFAULT_APP_LANGUAGE): AppLanguage {
   return val === 'ar' || val === 'en' ? val : fallback;
+}
+
+export function validatePronunciationFeedback(
+  val: unknown,
+  fallback: PronunciationFeedbackMode = 'off'
+): PronunciationFeedbackMode {
+  return val === 'off' || val === 'review' || val === 'live' ? val : fallback;
 }
 
 function validateAyahRange(val: unknown): AyahRangeSelection | null {
@@ -277,6 +292,8 @@ export function createDefaultUxState(activePage = 1): PersistedUxState {
     reciteSurahId: null,
     vibrateOnMistake: true,
     pauseOnMistake: true,
+    pronunciationFeedback: 'off',
+    pronunciationClasses: [...DEFAULT_PRONUNCIATION_CLASSES],
 
     reciterId: DEFAULT_QARI_ID,
     playbackSpeed: 1,
@@ -353,6 +370,14 @@ export function validatePersistedUxState(raw: unknown): PersistedUxState {
     reciteSurahId: validateOptionalSurahId(input.reciteSurahId),
     vibrateOnMistake: asBool(input.vibrateOnMistake, defaults.vibrateOnMistake),
     pauseOnMistake: asBool(input.pauseOnMistake, defaults.pauseOnMistake),
+    pronunciationFeedback: validatePronunciationFeedback(
+      input.pronunciationFeedback,
+      defaults.pronunciationFeedback
+    ),
+    pronunciationClasses: normalizePronunciationClasses(
+      input.pronunciationClasses,
+      defaults.pronunciationClasses
+    ),
 
     reciterId: rawReciter ? getQariById(rawReciter).id : defaults.reciterId,
     playbackSpeed: validatePlaybackSpeed(input.playbackSpeed, defaults.playbackSpeed),

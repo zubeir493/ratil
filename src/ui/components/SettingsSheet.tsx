@@ -3,8 +3,14 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, Vi
 import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
 import { DEFAULT_QARI_ID, QARI_CATALOG, getQariById } from '@/audio/qariAudio';
+import {
+  DEFAULT_PRONUNCIATION_CLASSES,
+  PRONUNCIATION_FEEDBACK_MODES,
+  type PronunciationFeedbackMode,
+  type PronunciationRuleGroup,
+} from '@/engine/pronunciation';
 import { RatilSwitch } from '@/components/ui';
-import { useI18n, type AppLanguage } from '@/i18n/useI18n';
+import { formatTajweedRuleLabel, useI18n, type AppLanguage } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import {
   FONT_FAMILIES,
@@ -24,6 +30,8 @@ export interface SettingsContentProps {
   vibrateOnMistake: boolean;
   pauseOnMistake: boolean;
   showStabilityHeatmap: boolean;
+  pronunciationFeedback?: PronunciationFeedbackMode;
+  pronunciationClasses?: readonly PronunciationRuleGroup[];
   defaultQariId?: string;
   planJuzCount?: number;
   planRevisionPages?: number;
@@ -37,6 +45,8 @@ export interface SettingsContentProps {
   onToggleVibrateOnMistake: (enabled: boolean) => void;
   onTogglePauseOnMistake: (enabled: boolean) => void;
   onToggleStabilityHeatmap: (enabled: boolean) => void;
+  onChangePronunciationFeedback?: (mode: PronunciationFeedbackMode) => void;
+  onTogglePronunciationClass?: (ruleGroup: PronunciationRuleGroup) => void;
   onSelectDefaultQari?: (id: string) => void;
   onResetStabilityHeatmap?: () => Promise<void> | void;
   onOpenOnboarding?: () => void;
@@ -54,6 +64,8 @@ export function SettingsContent({
   vibrateOnMistake,
   pauseOnMistake,
   showStabilityHeatmap,
+  pronunciationFeedback = 'off',
+  pronunciationClasses = DEFAULT_PRONUNCIATION_CLASSES,
   defaultQariId = DEFAULT_QARI_ID,
   planJuzCount,
   planRevisionPages,
@@ -65,6 +77,8 @@ export function SettingsContent({
   onToggleVibrateOnMistake,
   onTogglePauseOnMistake,
   onToggleStabilityHeatmap,
+  onChangePronunciationFeedback,
+  onTogglePronunciationClass,
   onSelectDefaultQari,
   onResetStabilityHeatmap,
   onOpenOnboarding,
@@ -353,6 +367,113 @@ export function SettingsContent({
                 </View>
               </>
             )}
+          </View>
+        </View>
+
+        {/* Section 2b: Tajweed & Pronunciation */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.groupTitle, { color: tok.textMuted, textAlign }]}>
+            {t('tajweed.settingsTitle')}
+          </Text>
+          <View
+            style={[
+              styles.insetGroupCard,
+              { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+            ]}
+          >
+            <View style={styles.row}>
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('tajweed.modeLabel')}
+              </Text>
+              <View style={styles.pillGroup}>
+                {PRONUNCIATION_FEEDBACK_MODES.map((modeOpt) => {
+                  const active = pronunciationFeedback === modeOpt;
+                  const labelKey =
+                    modeOpt === 'off'
+                      ? 'tajweed.modeOff'
+                      : modeOpt === 'review'
+                        ? 'tajweed.modeReview'
+                        : 'tajweed.modeLive';
+                  return (
+                    <Pressable
+                      key={modeOpt}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: active }}
+                      onPress={() => {
+                        triggerRatilHaptic('selection');
+                        onChangePronunciationFeedback?.(modeOpt);
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
+                          borderColor: active ? tok.brandPrimary : tok.hairline,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: active ? tok.onBrand : tok.textSecondary },
+                        ]}
+                      >
+                        {t(labelKey)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {pronunciationFeedback !== 'off' ? (
+              <>
+                <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+                <View style={styles.tajweedRulesBlock}>
+                  <Text style={[styles.rowSub, { color: tok.textMuted, textAlign }]}>
+                    {t('tajweed.rulesLabel')}
+                  </Text>
+                  <View style={[styles.tajweedChipWrap, dirStyle]}>
+                    {DEFAULT_PRONUNCIATION_CLASSES.map((ruleGroup) => {
+                      const active = pronunciationClasses.includes(ruleGroup);
+                      return (
+                        <Pressable
+                          key={ruleGroup}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: active }}
+                          onPress={() => {
+                            triggerRatilHaptic('selection');
+                            onTogglePronunciationClass?.(ruleGroup);
+                          }}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: active ? tok.goldTintBg : tok.surfaceChrome,
+                              borderColor: active ? tok.goldTintBorder : tok.hairline,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              { color: active ? tok.brandGoldText : tok.textSecondary },
+                            ]}
+                          >
+                            {formatTajweedRuleLabel(ruleGroup, language, 'chip')}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              </>
+            ) : null}
+
+            <View style={[styles.fullHairline, { backgroundColor: tok.hairline }]} />
+            <View style={styles.statusFooterRow}>
+              <Text style={[styles.rowSub, { color: tok.textMuted, textAlign }]}>
+                {t('tajweed.murattalNote')}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -647,6 +768,16 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 12,
     lineHeight: 18,
+  },
+  tajweedRulesBlock: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  tajweedChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   trailingValueWrap: {
     flexDirection: 'row',

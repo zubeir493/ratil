@@ -65,6 +65,7 @@ import { MenuHubModal, type HubSection } from '@/ui/components/MenuHubModal';
 import { MistakeToast } from '@/ui/components/MistakeToast';
 import { ModeActionBar, getCollapsedModeBarHeight } from '@/ui/components/ModeActionBar';
 import { ModePickerPopover } from '@/ui/components/ModePickerPopover';
+import type { PronunciationNoteSummary } from '@/engine/pronunciation';
 import { MushafPage } from '@/ui/components/MushafPage';
 import { MushafPager } from '@/ui/components/MushafPager';
 import { MutashabihatModal } from '@/ui/components/MutashabihatModal';
@@ -88,6 +89,8 @@ export function MushafScreen() {
   );
   const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
   const [selectedAyah, setSelectedAyah] = useState<AyahSelectionTarget | null>(null);
+  const [selectedTajweedNote, setSelectedTajweedNote] =
+    useState<PronunciationNoteSummary | null>(null);
   const [ayahBookmarks, setAyahBookmarks] = useState<AyahBookmarkRecord[]>([]);
   const [bookmarksRevision, setBookmarksRevision] = useState(0);
   const [initialBlindSetup] = useState(() => {
@@ -226,6 +229,10 @@ export function MushafScreen() {
     onAdvanceRevealProgress: reveal.advanceMicReveal,
     onClampRevealProgress: reveal.clampMicReveal,
     onManualRevealWord: reveal.revealManualWord,
+    onInspectTajweedNote: (note, page) => {
+      setSelectedTajweedNote(note);
+      setSelectedAyah({ surah: note.surah, ayah: note.ayah, page });
+    },
   });
 
   const { stopListening, stopVoiceSearch, clearToast, clearReviewNotice, clearLiveMistakes } = recitation;
@@ -559,6 +566,7 @@ export function MushafScreen() {
   const handleLongPressAyah = useCallback((surah: number, ayah: number) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const page = getPageForAyah(surah, ayah) || activePageRef.current;
+    setSelectedTajweedNote(null);
     setSelectedAyah({ surah, ayah, page });
   }, []);
 
@@ -688,6 +696,13 @@ export function MushafScreen() {
         }
       : qari.playbackError
       ? { text: qari.playbackError, accent: false, onPress: qari.clearPlaybackError, icon: false }
+      : recitation.tajweedReviewNotice
+      ? {
+          text: recitation.tajweedReviewNotice,
+          accent: true,
+          onPress: recitation.clearTajweedReviewNotice,
+          icon: false,
+        }
       : recitation.reviewNotice && !recitation.isListening
       ? { text: recitation.reviewNotice, accent: true, onPress: recitation.clearReviewNotice, icon: false }
       : pageError !== null
@@ -1037,8 +1052,18 @@ export function MushafScreen() {
       />
 
       <ModePickerPopover
-        visible={modePickerOpen} activeMode={activeMode} theme={theme}
-        onClose={() => setModePickerOpen(false)} onSelectMode={handleSelectMode}
+        visible={modePickerOpen}
+        activeMode={activeMode}
+        theme={theme}
+        pronunciationFeedback={recitation.pronunciationFeedback}
+        onClose={() => setModePickerOpen(false)}
+        onSelectMode={handleSelectMode}
+        onToggleTajweedCheck={() => {
+          recitation.setPronunciationFeedback(
+            recitation.pronunciationFeedback === 'off' ? 'review' : 'off'
+          );
+        }}
+        onOpenTajweedSettings={openSettingsPanel}
       />
 
       <JumpSheet
@@ -1055,10 +1080,24 @@ export function MushafScreen() {
         visible={selectedAyah !== null}
         theme={theme}
         target={selectedAyah}
-        onClose={() => setSelectedAyah(null)}
+        tajweedNote={selectedTajweedNote}
+        onPlayAyahAudio={(playTarget) => {
+          setSelectedAyah(null);
+          setSelectedTajweedNote(null);
+          void qari.startOneShotQueue({
+            queue: [{ surah: playTarget.surah, ayah: playTarget.ayah, page: playTarget.page }],
+            onComplete: () => {},
+            onError: () => {},
+          });
+        }}
+        onClose={() => {
+          setSelectedAyah(null);
+          setSelectedTajweedNote(null);
+        }}
         onBookmarksChanged={bumpAyahBookmarks}
         onOpenMutashabihat={(slip) => {
           setSelectedAyah(null);
+          setSelectedTajweedNote(null);
           recitation.setModalMutashabihatSlip(slip);
         }}
       />

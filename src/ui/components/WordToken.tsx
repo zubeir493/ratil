@@ -2,7 +2,7 @@
 import { Pressable, View, type GestureResponderEvent, type ViewStyle } from 'react-native';
 import type { MushafWordToken } from '@/data/mushafRepository';
 
-export type WordErrorTone = 'confirmed' | 'resolved' | 'hesitation' | null;
+export type WordErrorTone = 'confirmed' | 'resolved' | 'hesitation' | 'pronunciation' | null;
 
 const LONG_PRESS_DELAY_MS = 500;
 const LONG_PRESS_MOVE_SLOP_PX = 8;

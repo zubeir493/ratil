@@ -32,7 +32,7 @@ import {
   type StatsPeriod,
 } from '@/data/db';
 import { getQpcTokensForAyah } from '@/data/mushafRepository';
-import { useI18n, type TranslationKey } from '@/i18n/useI18n';
+import { formatTajweedRuleLabel, useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
 import { QpcGlyphText, type QpcGlyphItem } from '@/ui/components/QpcGlyphText';
@@ -146,7 +146,7 @@ export function HeatmapScreen({
 }: HeatmapScreenProps) {
   const tok = getRatilTokens(theme);
   const insets = useSafeAreaInsets();
-  const { isRTL, dirStyle, textAlign, t, formatSurahName } = useI18n();
+  const { language, isRTL, dirStyle, textAlign, t, formatSurahName } = useI18n();
 
   const [loading, setLoading] = useState(true);
   const [pages, setPages] = useState<PageHeatmapSummary[]>([]);
@@ -1028,6 +1028,70 @@ export function HeatmapScreen({
           </View>
         </View>
 
+        {/* 2b. Tajweed Focus (Shown only when confirmed slips exist in the last 7 days) */}
+        {summary?.tajweedFocus7d && summary.tajweedFocus7d.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            <View style={styles.tajweedSectionHeader}>
+              <Text style={[styles.sectionHeading, { color: tok.mushafInk, textAlign }]}>
+                {t('tajweed.focusTitle')}
+              </Text>
+              <Text style={[styles.tajweedFocusSubtitle, { color: tok.textMuted, textAlign }]}>
+                {t('tajweed.focusSubtitle')}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.insetGroupCard,
+                { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+              ]}
+            >
+              {summary.tajweedFocus7d.map((item, idx) => {
+                const isLast = idx === summary.tajweedFocus7d.length - 1;
+                return (
+                  <React.Fragment key={item.ruleGroup}>
+                    <View style={styles.tajweedFocusRow}>
+                      <View style={styles.tajweedFocusRuleWrap}>
+                        <View
+                          style={[
+                            styles.tajweedRuleDot,
+                            { backgroundColor: tok.brandGold },
+                          ]}
+                        />
+                        <Text
+                          style={[styles.tajweedFocusRuleText, { color: tok.mushafInk, textAlign }]}
+                        >
+                          {formatTajweedRuleLabel(item.ruleGroup, language)}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.tajweedCountPill,
+                          {
+                            backgroundColor: tok.goldTintBg,
+                            borderColor: tok.goldTintBorder,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.tajweedCountText, { color: tok.brandGoldText }]}>
+                          {t(
+                            item.count === 1
+                              ? 'tajweed.focusCountOne'
+                              : 'tajweed.focusCountMany',
+                            { count: item.count }
+                          )}
+                        </Text>
+                      </View>
+                    </View>
+                    {!isLast ? (
+                      <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+                    ) : null}
+                  </React.Fragment>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {/* 3. Needs Review: Top 5 Ayahs Inset-Grouped List (QUL QPC Mushaf Glyph Font) */}
         <View style={styles.sectionBlock}>
           <Text style={[styles.sectionHeading, { color: tok.mushafInk, textAlign }]}>
@@ -1494,5 +1558,52 @@ const styles = StyleSheet.create({
   alignedHairline: {
     height: StyleSheet.hairlineWidth,
     marginStart: 15,
+  },
+  tajweedSectionHeader: {
+    gap: 2,
+  },
+  tajweedFocusSubtitle: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 12,
+    lineHeight: 17,
+    paddingHorizontal: 2,
+  },
+  tajweedFocusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    gap: 12,
+  },
+  tajweedFocusRuleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  tajweedRuleDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  tajweedFocusRuleText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    flexShrink: 1,
+  },
+  tajweedCountPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  tajweedCountText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12,
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'],
   },
 });

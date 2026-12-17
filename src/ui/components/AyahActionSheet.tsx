@@ -22,8 +22,11 @@ import {
   Languages,
   RefreshCw,
   Share2,
+  Sparkles,
+  Volume2,
 } from 'lucide-react-native';
 import { RatilButton, RatilSwitch } from '@/components/ui';
+import type { PronunciationNoteSummary } from '@/engine/pronunciation';
 import {
   getAyahCommentary,
   type AyahCommentaryKind,
@@ -36,7 +39,7 @@ import {
   type MutashabihatCatalogEntry,
   type MutashabihatSlip,
 } from '@/hifdh/mutashabihatDetector';
-import { useI18n } from '@/i18n/useI18n';
+import { formatTajweedRuleLabel, useI18n } from '@/i18n/useI18n';
 import { triggerRatilHaptic } from '@/theme/motion';
 import { FONT_FAMILIES, RADII, getRatilTokens, normalizeThemeId, type ThemePalette } from '@/theme/tokens';
 import {
@@ -57,6 +60,8 @@ interface AyahActionSheetProps {
   visible: boolean;
   theme: ThemePalette;
   target: AyahSelectionTarget | null;
+  tajweedNote?: PronunciationNoteSummary | null;
+  onPlayAyahAudio?: (target: AyahSelectionTarget) => void;
   onClose: () => void;
   onBookmarksChanged: () => void;
   onOpenMutashabihat: (slip: MutashabihatSlip) => void;
@@ -82,12 +87,14 @@ export function AyahActionSheet({
   visible,
   theme,
   target,
+  tajweedNote = null,
+  onPlayAyahAudio,
   onClose,
   onBookmarksChanged,
   onOpenMutashabihat,
 }: AyahActionSheetProps) {
   const tok = getRatilTokens(theme);
-  const { isRTL, dirStyle, textAlign, t, formatSurahName } = useI18n();
+  const { language, isRTL, dirStyle, textAlign, t, formatSurahName } = useI18n();
 
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [togglingBookmark, setTogglingBookmark] = useState(false);
@@ -441,6 +448,67 @@ export function AyahActionSheet({
           </View>
         ) : (
           <View style={[styles.stack, dirStyle]}>
+            {tajweedNote && target && tajweedNote.surah === surah && tajweedNote.ayah === ayah ? (
+              <View
+                style={[
+                  styles.tajweedCard,
+                  { backgroundColor: tok.goldTintBg, borderColor: tok.goldTintBorder },
+                ]}
+              >
+                <View style={styles.tajweedCardHeader}>
+                  <View style={styles.tajweedBadgeRow}>
+                    <Sparkles size={14} strokeWidth={1.9} color={tok.brandGold} />
+                    <Text style={[styles.tajweedCardTitle, { color: tok.brandGoldText }]}>
+                      {t('tajweed.noteCardTitle')} ·{' '}
+                      {formatTajweedRuleLabel(tajweedNote.ruleGroup, language)}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={[styles.tajweedCardBody, { color: tok.mushafInk, textAlign }]}>
+                  {tajweedNote.ruleGroup === 'madd' && tajweedNote.madd
+                    ? t('tajweed.descMaddMeasured', {
+                        held: tajweedNote.madd.held.toFixed(1).replace(/\.0$/, ''),
+                        min: tajweedNote.madd.expected.min,
+                      })
+                    : t(
+                        tajweedNote.ruleGroup === 'makharij'
+                          ? 'tajweed.descMakharij'
+                          : tajweedNote.ruleGroup === 'harakat'
+                            ? 'tajweed.descHarakat'
+                            : tajweedNote.ruleGroup === 'shadda'
+                              ? 'tajweed.descShadda'
+                              : tajweedNote.ruleGroup === 'madd'
+                                ? 'tajweed.descMadd'
+                                : tajweedNote.ruleGroup === 'tafkheem'
+                                  ? 'tajweed.descTafkheem'
+                                  : tajweedNote.ruleGroup === 'ghunna'
+                                    ? 'tajweed.descGhunna'
+                                    : 'tajweed.descQalqalah'
+                      )}
+                </Text>
+                {onPlayAyahAudio ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('tajweed.playAyahAudio')}
+                    onPress={() => {
+                      triggerRatilHaptic('selection');
+                      onPlayAyahAudio(target);
+                    }}
+                    style={({ pressed }) => [
+                      styles.tajweedPlayBtn,
+                      { backgroundColor: tok.brandPrimary },
+                      pressed && { opacity: 0.85 },
+                    ]}
+                  >
+                    <Volume2 size={15} strokeWidth={2} color={tok.onBrand} />
+                    <Text style={[styles.tajweedPlayBtnText, { color: tok.onBrand }]}>
+                      {t('tajweed.playAyahAudio')}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
             {/* Arabic Ayah Preview in authentic QUL Mushaf Glyph Font */}
             <View
               style={[
@@ -934,5 +1002,47 @@ const styles = StyleSheet.create({
   },
   shareBtnStack: {
     gap: 8,
+  },
+  tajweedCard: {
+    borderWidth: 1,
+    borderRadius: RADII.card,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  tajweedCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tajweedBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tajweedCardTitle: {
+    fontFamily: FONT_FAMILIES.uiBold,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  tajweedCardBody: {
+    fontFamily: FONT_FAMILIES.uiRegular,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  tajweedPlayBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: RADII.pill,
+  },
+  tajweedPlayBtnText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
 });

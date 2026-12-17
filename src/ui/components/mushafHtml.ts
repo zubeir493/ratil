@@ -154,6 +154,7 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
 #highlights {position:fixed;inset:0;pointer-events:none;z-index:-2}
 .hl {position:fixed;border-radius:0;box-sizing:border-box;transition:background-color 140ms ease}
 .hl.confirmed {background:var(--errorBg);border-bottom:2px dashed var(--mistake)}
+.hl.pronunciation {border-bottom:2px dotted var(--gold)}
 .hl.resolved {background:var(--resolvedBg)}
 .hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}
 .hl.qari {background:var(--qariBg)}
@@ -199,7 +200,7 @@ ${paletteSelectors}
 @media (prefers-reduced-motion: reduce) {
   .word bdo {transition:none}
 }
-.word.masked:not(.confirmed, .resolved, .hesitation)::before {
+.word.masked:not(.confirmed, .resolved, .hesitation, .pronunciation)::before {
   content:"";position:absolute;inset:var(--recall-line-top) 0 auto; height:var(--recall-line-height);
   background:var(--mask); opacity:0.65; z-index:-1;
 }
@@ -213,7 +214,7 @@ const highlights = document.getElementById('highlights');
 const hasCursor = Boolean(cursor && cursor !== container);
 const hasHighlights = Boolean(highlights && highlights !== container && typeof document.createElement === 'function');
 const words = container.children;
-const TONES = ['confirmed', 'hesitation', 'resolved'];
+const TONES = ['confirmed', 'pronunciation', 'hesitation', 'resolved'];
 let hasPainted = false;
 let wordBoxes = [];
 let cursorTopOffset = 0;

@@ -6,6 +6,7 @@ import type {
   WordRef,
 } from '@tilawa/core';
 import { getMushafPage, getPageForAyah, getSurahMeta } from '@/data/mushafRepository';
+import { isPronunciationErrorClass } from '@/engine/pronunciation';
 import { compareWordRef } from '@/hifdh/errorGate';
 import {
   detectMutashabihatSlip,
@@ -615,6 +616,10 @@ export function reduceSessionEvent(
 
   if (event.type === 'checker') {
     const nowTimeMs = Math.max(state.lastEventTimeMs, event.timeMs);
+    if (isPronunciationErrorClass(event.errorClass)) {
+      // Tajweed / pronunciation notes are tracked separately so memorization accuracy & FSRS stay pure.
+      return { ...state, lastEventTimeMs: nowTimeMs };
+    }
     const targetSegs = getTargetSegments(state.takrarTarget, null);
     const insideTakrarTarget =
       !targetSegs || isWithinSegments(event.location, targetSegs);

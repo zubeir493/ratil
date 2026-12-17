@@ -39,6 +39,7 @@ import type {
   PersistedWordEventType,
   SessionReducerState,
 } from '@/hifdh/sessionReducer';
+import type { PronunciationRuleGroup } from '@/engine/pronunciation';
 import type { WordErrorTone } from '@/ui/components/WordToken';
 
 export interface SQLiteExecutor {
@@ -193,6 +194,24 @@ export interface DashboardSummary {
   todayPlan: TodayPlanSummary;
   inProgressJuz: number[];
   activity: ActivitySummary;
+  tajweedFocus7d: TajweedFocusItem[];
+}
+
+export interface PronunciationSlipRecordInput {
+  id: string;
+  sessionId?: string | null;
+  surah: number;
+  ayah: number;
+  word: number;
+  pageNumber: number;
+  ruleGroup: PronunciationRuleGroup;
+  errorClass: string;
+  createdAt?: string;
+}
+
+export interface TajweedFocusItem {
+  ruleGroup: PronunciationRuleGroup;
+  count: number;
 }
 
 export interface SaveSessionResult {
@@ -354,6 +373,21 @@ CREATE TABLE IF NOT EXISTS translation_cache (
 
 CREATE INDEX IF NOT EXISTS idx_translation_cache_lookup
   ON translation_cache(resource_id, surah, ayah);
+
+CREATE TABLE IF NOT EXISTS pronunciation_events (
+  id TEXT PRIMARY KEY,
+  session_id TEXT,
+  surah INTEGER NOT NULL,
+  ayah INTEGER NOT NULL,
+  word INTEGER NOT NULL,
+  page_number INTEGER NOT NULL,
+  rule_group TEXT NOT NULL,
+  error_class TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pronunciation_events_recent
+  ON pronunciation_events(created_at, rule_group);
 `;
 
 function clampPage(page: number): number {
@@ -497,6 +531,10 @@ export class RatilDatabase {
       await this.db.runAsync(
         `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
         [2, nowIso]
+      );
+      await this.db.runAsync(
+        `INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
+        [3, nowIso]
       );
       this.initialized = true;
     })();
@@ -1021,6 +1059,7 @@ export class RatilDatabase {
       await this.db.withTransactionAsync(async () => {
         await this.db.runAsync(`DELETE FROM takrar_logs`);
         await this.db.runAsync(`DELETE FROM word_events`);
+        await this.db.runAsync(`DELETE FROM pronunciation_events`);
         await this.db.runAsync(`DELETE FROM fsrs_cards`);
         await this.db.runAsync(`DELETE FROM sessions`);
       });
@@ -2054,7 +2093,66 @@ export class RatilDatabase {
         return Array.from(touchedJuz).sort((a, b) => a - b);
       })(),
       activity,
+      tajweedFocus7d: await this.getTajweedFocusSummary(7, 3),
     };
+  }
+
+  async recordPronunciationSlips(
+    slips: readonly PronunciationSlipRecordInput[]
+  ): Promise<void> {
+    if (slips.length === 0) return;
+    await this.init();
+    const nowIso = new Date().toISOString();
+    await this.enqueueWrite(async () => {
+      await this.db.withTransactionAsync(async () => {
+        for (const slip of slips) {
+          await this.db.runAsync(
+            `INSERT OR IGNORE INTO pronunciation_events (
+              id, session_id, surah, ayah, word, page_number, rule_group, error_class, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              slip.id,
+              slip.sessionId ?? null,
+              slip.surah,
+              slip.ayah,
+              slip.word,
+              clampPage(slip.pageNumber),
+              slip.ruleGroup,
+              slip.errorClass,
+              slip.createdAt ?? nowIso,
+            ]
+          );
+        }
+      });
+    });
+  }
+
+  async deletePronunciationSlip(id: string): Promise<void> {
+    if (!id) return;
+    await this.init();
+    await this.enqueueWrite(async () => {
+      await this.db.runAsync(`DELETE FROM pronunciation_events WHERE id = ?`, [id]);
+    });
+  }
+
+  async getTajweedFocusSummary(days = 7, limit = 3): Promise<TajweedFocusItem[]> {
+    await this.init();
+    const cutoff = new Date(Date.now() - Math.max(1, days) * 86_400_000).toISOString();
+    const rows = await this.db.getAllAsync<{ rule_group: string; cnt: number }>(
+      `SELECT rule_group, COUNT(*) as cnt
+       FROM pronunciation_events
+       WHERE created_at >= ?
+       GROUP BY rule_group
+       ORDER BY cnt DESC, MAX(created_at) DESC
+       LIMIT ?`,
+      [cutoff, Math.max(1, limit)]
+    );
+    return rows
+      .filter((r) => r.cnt > 0)
+      .map((r) => ({
+        ruleGroup: r.rule_group as PronunciationRuleGroup,
+        count: Number(r.cnt) || 0,
+      }));
   }
 }
 

@@ -365,6 +365,7 @@ export const LIVE_CONFIRM_POLICY = {
   evidenceMs: DEFAULT_EVIDENCE_MS,
   lockSessionSurah: true as const,
   acquireMs: DEFAULT_ACQUIRE_MS,
+  pronunciation: false as const,
 } satisfies SessionPolicy;
 
 export function resolveLiveSessionPolicy(policy?: SessionPolicy): SessionPolicy {
@@ -375,6 +376,7 @@ export function resolveLiveSessionPolicy(policy?: SessionPolicy): SessionPolicy 
     evidenceMs: policy?.evidenceMs ?? LIVE_CONFIRM_POLICY.evidenceMs,
     lockSessionSurah: policy?.lockSessionSurah ?? LIVE_CONFIRM_POLICY.lockSessionSurah,
     acquireMs: policy?.acquireMs ?? LIVE_CONFIRM_POLICY.acquireMs,
+    pronunciation: policy?.pronunciation ?? false,
   };
 }
 

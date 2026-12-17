@@ -261,6 +261,7 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     });
     expect(trailingUnpaused).toEqual({
       action: 'confirm',
+      category: 'memorization',
       words: [{ surah: 2, ayah: 12, word: 2 }],
       blocksProgress: false,
     });
@@ -284,6 +285,7 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     });
     expect(aheadNextPageDecision).toEqual({
       action: 'confirm',
+      category: 'memorization',
       words: [{ surah: 2, ayah: 17, word: 1 }],
       blocksProgress: false,
     });
@@ -1232,7 +1234,7 @@ describe('Strict Tarteel Guardrails (Mutashabihat, Watchdog, Ayah Restart, Blind
         sessionStartWord: startWord,
         allowMidPassageStart: true,
       })
-    ).toEqual({ action: 'ignore' });
+    ).toEqual({ action: 'ignore', category: 'memorization' });
 
     expect(
       shouldPromoteSuspectedEventOnSilence(

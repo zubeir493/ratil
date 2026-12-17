@@ -33,6 +33,21 @@ import {
   type RecitationSessionHandle,
 } from '@/engine/RecitationEngineAdapter';
 import {
+  DEFAULT_PRONUNCIATION_CLASSES,
+  buildSessionPronunciationPolicy,
+  normalizePronunciationClasses,
+  toPronunciationNoteSummary,
+  type PronunciationFeedbackMode,
+  type PronunciationNoteSummary,
+  type PronunciationRuleGroup,
+} from '@/engine/pronunciation';
+import {
+  addBufferedPronunciationNote,
+  partitionPronunciationBuffer,
+  resolvePronunciationBufferEntry,
+  type BufferedPronunciationNote,
+} from '@/state/pronunciationReviewBuffer';
+import {
   computePageStartFrontier,
   resolvePassageStartWordIndex,
   type RecallFrontier,
@@ -231,6 +246,7 @@ export interface UseRecitationSessionOptions {
   onAdvanceRevealProgress: (page: number, count: number) => void;
   onClampRevealProgress: (page: number, count: number) => void;
   onManualRevealWord: (wordId: string) => void;
+  onInspectTajweedNote?: (note: PronunciationNoteSummary, page: number) => void;
 }
 
 interface HandleEventOptions {
@@ -248,6 +264,7 @@ export function useRecitationSession({
   onAdvanceRevealProgress,
   onClampRevealProgress,
   onManualRevealWord,
+  onInspectTajweedNote,
 }: UseRecitationSessionOptions) {
   const [initialUx] = useState(() => loadUxStateSync());
   const [initialSelection] = useState(() =>
@@ -273,8 +290,17 @@ export function useRecitationSession({
 
   const [vibrateOnMistake, setVibrateOnMistake] = useState(initialUx.vibrateOnMistake);
   const [pauseOnMistake, setPauseOnMistake] = useState(initialUx.pauseOnMistake);
+  const [pronunciationFeedback, setPronunciationFeedbackState] =
+    useState<PronunciationFeedbackMode>(initialUx.pronunciationFeedback);
+  const [pronunciationClasses, setPronunciationClassesState] =
+    useState<PronunciationRuleGroup[]>(() =>
+      initialUx.pronunciationClasses.length > 0
+        ? initialUx.pronunciationClasses
+        : [...DEFAULT_PRONUNCIATION_CLASSES]
+    );
 
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [tajweedReviewNotice, setTajweedReviewNotice] = useState<string | null>(null);
   const [activeToastSlip, setActiveToastSlip] = useState<MutashabihatSlip | null>(null);
   const [modalMutashabihatSlip, setModalMutashabihatSlip] =
     useState<MutashabihatSlip | null>(null);
@@ -291,6 +317,20 @@ export function useRecitationSession({
   const [mistakeHighlights, setMistakeHighlights] = useState<
     Record<string, { keys: string[]; tone: 'hesitation' | 'confirmed' | 'resolved' }>
   >({});
+  const [pronunciationNotesByWord, setPronunciationNotesByWord] = useState<
+    Record<string, PronunciationNoteSummary>
+  >({});
+  const pronunciationNotesByWordRef = useRef(pronunciationNotesByWord);
+  pronunciationNotesByWordRef.current = pronunciationNotesByWord;
+  const bufferedReviewPronunciationRef = useRef<BufferedPronunciationNote[]>([]);
+  const pronunciationFeedbackRef = useRef(pronunciationFeedback);
+  pronunciationFeedbackRef.current = pronunciationFeedback;
+  const pronunciationClassesRef = useRef(pronunciationClasses);
+  pronunciationClassesRef.current = pronunciationClasses;
+  const lastPronunciationPageRef = useRef<number | null>(null);
+  const onInspectTajweedNoteRef = useRef(onInspectTajweedNote);
+  onInspectTajweedNoteRef.current = onInspectTajweedNote;
+  const tajweedNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const errorsByPage = useMemo(() => {
     const byPage: Record<number, Record<string, WordErrorTone>> = {};
@@ -309,8 +349,19 @@ export function useRecitationSession({
         }
       }
     }
+    for (const key of Object.keys(pronunciationNotesByWord)) {
+      const page = pageFromCoordKey(key);
+      let bucket = byPage[page];
+      if (!bucket) {
+        bucket = {};
+        byPage[page] = bucket;
+      }
+      if (bucket[key] !== 'confirmed') {
+        bucket[key] = 'pronunciation';
+      }
+    }
     return byPage;
-  }, [mistakeHighlights]);
+  }, [mistakeHighlights, pronunciationNotesByWord]);
 
   const liveConfirmedErrorCount = useMemo(() => {
     let count = 0;
@@ -580,6 +631,10 @@ export function useRecitationSession({
         clearTimeout(reviewNoticeTimerRef.current);
         reviewNoticeTimerRef.current = null;
       }
+      if (tajweedNoticeTimerRef.current) {
+        clearTimeout(tajweedNoticeTimerRef.current);
+        tajweedNoticeTimerRef.current = null;
+      }
       if (takrarEndTimerRef.current) {
         clearTimeout(takrarEndTimerRef.current);
         takrarEndTimerRef.current = null;
@@ -688,6 +743,75 @@ export function useRecitationSession({
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
   }, []);
+
+  const showTajweedReviewNotice = useCallback((count: number, page: number) => {
+    if (count <= 0) return;
+    if (tajweedNoticeTimerRef.current) {
+      clearTimeout(tajweedNoticeTimerRef.current);
+      tajweedNoticeTimerRef.current = null;
+    }
+    const key = count === 1 ? 'tajweed.reviewNoticeOne' : 'tajweed.reviewNoticeMany';
+    setTajweedReviewNotice(tCurrent(key, { count, page }));
+    tajweedNoticeTimerRef.current = setTimeout(() => {
+      tajweedNoticeTimerRef.current = null;
+      if (!unmountedRef.current) setTajweedReviewNotice(null);
+    }, 5200);
+  }, []);
+
+  const flushBufferedPronunciationNotes = useCallback(
+    (predicate: (entry: BufferedPronunciationNote) => boolean) => {
+      const current = bufferedReviewPronunciationRef.current;
+      if (current.length === 0) return 0;
+      const { flushed, remaining } = partitionPronunciationBuffer(current, predicate);
+      if (flushed.length === 0) return 0;
+      bufferedReviewPronunciationRef.current = remaining;
+      setPronunciationNotesByWord((previous) => {
+        const next = { ...previous };
+        for (const item of flushed) {
+          next[item.coordKey] = item.note;
+        }
+        return next;
+      });
+      const focusPage = flushed[flushed.length - 1]!.page;
+      showTajweedReviewNotice(flushed.length, focusPage);
+      return flushed.length;
+    },
+    [showTajweedReviewNotice]
+  );
+
+  const persistConfirmedPronunciationNote = useCallback(
+    (note: PronunciationNoteSummary, sessionId: string | null) => {
+      const page = getPageForWord({
+        surah: note.surah,
+        ayah: note.ayah,
+        word: note.word,
+      });
+      void (async () => {
+        try {
+          const db = dbRef.current ?? (await getRatilDatabase());
+          dbRef.current = db;
+          await db.recordPronunciationSlips([
+            {
+              id: note.eventId,
+              sessionId,
+              surah: note.surah,
+              ayah: note.ayah,
+              word: note.word,
+              pageNumber: page,
+              ruleGroup: note.ruleGroup,
+              errorClass: note.errorClass,
+            },
+          ]);
+          if (!unmountedRef.current) {
+            heatmap.bumpHeatmapRevision();
+          }
+        } catch {
+          // Non-fatal SQLite write
+        }
+      })();
+    },
+    [heatmap]
+  );
 
   const clearToast = useCallback(() => {
     if (toastTimerRef.current) {
@@ -1493,6 +1617,21 @@ export function useRecitationSession({
         }
 
         if (!isStopping) {
+          const lockedPageNow = getPageForWord(word);
+          if (
+            lastPronunciationPageRef.current !== null &&
+            lockedPageNow > lastPronunciationPageRef.current
+          ) {
+            if (pronunciationFeedbackRef.current === 'review') {
+              flushBufferedPronunciationNotes((entry) => entry.page < lockedPageNow);
+            }
+            lastPronunciationPageRef.current = lockedPageNow;
+          } else if (lastPronunciationPageRef.current === null) {
+            lastPronunciationPageRef.current = lockedPageNow;
+          }
+        }
+
+        if (!isStopping) {
           if (reciteSubModeRef.current === 'free' && !activeMemorizePassageRef.current) {
             activeMemorizePassageRef.current = {
               surah: word.surah,
@@ -1643,6 +1782,53 @@ export function useRecitationSession({
 
         clearSuspectedTimer(event.id);
 
+        if (decision.category === 'pronunciation') {
+          if (decision.action === 'uncertain') {
+            return;
+          }
+          if (decision.action === 'resolve') {
+            const { nextBuffer } = resolvePronunciationBufferEntry(
+              bufferedReviewPronunciationRef.current,
+              event.id
+            );
+            bufferedReviewPronunciationRef.current = nextBuffer;
+            setPronunciationNotesByWord((previous) => {
+              let changed = false;
+              const next: Record<string, PronunciationNoteSummary> = {};
+              for (const [k, v] of Object.entries(previous)) {
+                if (v.eventId === event.id) {
+                  changed = true;
+                } else {
+                  next[k] = v;
+                }
+              }
+              return changed ? next : previous;
+            });
+            void dbRef.current?.deletePronunciationSlip(event.id);
+            return;
+          }
+
+          // decision.action === 'confirm' (never blocks progress or halts flow)
+          const note = toPronunciationNoteSummary(event);
+          if (!note) return;
+          const notePage = getPageForWord(event.location);
+          const noteCoordKey = wordCoordKey(note.surah, note.ayah, note.word);
+          persistConfirmedPronunciationNote(note, sessionRef.current?.id ?? null);
+          if (pronunciationFeedbackRef.current === 'review') {
+            bufferedReviewPronunciationRef.current = addBufferedPronunciationNote(
+              bufferedReviewPronunciationRef.current,
+              note,
+              notePage
+            );
+          } else if (pronunciationFeedbackRef.current === 'live') {
+            setPronunciationNotesByWord((previous) => ({
+              ...previous,
+              [noteCoordKey]: note,
+            }));
+          }
+          return;
+        }
+
         if (decision.action === 'uncertain') {
           feedSessionReducer(event);
           const hadSkipHesitation = hesitationWordsRef.current.delete(event.id);
@@ -1704,7 +1890,9 @@ export function useRecitationSession({
       clearTakrarEndTimer,
       dismissToastForEvent,
       feedSessionReducer,
+      flushBufferedPronunciationNotes,
       markHighlightResolved,
+      persistConfirmedPronunciationNote,
       playErrorHapticNow,
       playResolvedHapticNow,
       resetWatchdogAndVad,
@@ -1833,6 +2021,8 @@ export function useRecitationSession({
     setLockedWord(null);
     clearToast();
     clearNavigationLocks();
+    flushBufferedPronunciationNotes(() => true);
+    lastPronunciationPageRef.current = null;
 
     if (summarySnapshot && summarySnapshot.distinctWordsCount >= 1) {
       const primaryPage = activePageRef.current;
@@ -1901,6 +2091,7 @@ export function useRecitationSession({
     clearSurahRotateTimer,
     clearTakrarEndTimer,
     clearToast,
+    flushBufferedPronunciationNotes,
     loadHeatmapForPage,
     resetWatchdogAndVad,
     setErrorGate,
@@ -2000,6 +2191,10 @@ export function useRecitationSession({
       clearLiveStatus();
       clearToast();
       setMistakeHighlights({});
+      setPronunciationNotesByWord({});
+      bufferedReviewPronunciationRef.current = [];
+      lastPronunciationPageRef.current = activePageRef.current;
+      setTajweedReviewNotice(null);
       setReviewNotice(null);
       setTakrarCount(0);
       setTakrarStumbleCount(0);
@@ -2059,6 +2254,10 @@ export function useRecitationSession({
         strictPageRanges: mode !== 'free',
         priorRange: undefined,
         pageRanges: mode === 'free' ? undefined : target.segments,
+        pronunciation: buildSessionPronunciationPolicy(
+          pronunciationFeedbackRef.current,
+          pronunciationClassesRef.current
+        ),
       };
       activePolicyRef.current = sessionPolicy;
       lastManagedPageRef.current = activePageRef.current;
@@ -2493,8 +2692,13 @@ export function useRecitationSession({
       setLockedWord(null);
       clearToast();
       clearNavigationLocks();
+      flushBufferedPronunciationNotes(() => true);
+      lastPronunciationPageRef.current = null;
       if (!options?.keepHighlights) {
         setMistakeHighlights({});
+        setPronunciationNotesByWord({});
+        bufferedReviewPronunciationRef.current = [];
+        setTajweedReviewNotice(null);
       }
     },
     [
@@ -2503,6 +2707,7 @@ export function useRecitationSession({
       clearSurahRotateTimer,
       clearTakrarEndTimer,
       clearToast,
+      flushBufferedPronunciationNotes,
       resetWatchdogAndVad,
       setErrorGate,
     ]
@@ -2555,7 +2760,11 @@ export function useRecitationSession({
         clearToast();
         if (!options.preserveHighlights) {
           setMistakeHighlights({});
+          setPronunciationNotesByWord({});
+          bufferedReviewPronunciationRef.current = [];
+          setTajweedReviewNotice(null);
         }
+        lastPronunciationPageRef.current = options.startPage;
         setLockedWord(null);
         setErrorGate(null);
         hesitationWordsRef.current.clear();
@@ -2592,6 +2801,10 @@ export function useRecitationSession({
           allowLoopRanges: false,
           strictPageRanges: true,
           pageRanges: [options.passage],
+          pronunciation: buildSessionPronunciationPolicy(
+            pronunciationFeedbackRef.current,
+            pronunciationClassesRef.current
+          ),
         };
         activePolicyRef.current = sessionPolicy;
 
@@ -2747,6 +2960,22 @@ export function useRecitationSession({
               : null;
           onAdvanceRevealProgress(res.revealedUpTo.page, res.revealedUpTo.count);
         }
+        return;
+      }
+
+      const directNote = pronunciationNotesByWordRef.current[token.id];
+      let matchedNote = directNote;
+      if (!matchedNote && token.wordEnd !== undefined) {
+        for (let word = token.word + 1; word <= token.wordEnd; word++) {
+          const sub = pronunciationNotesByWordRef.current[`${token.surah}:${token.ayah}:${word}`];
+          if (sub) {
+            matchedNote = sub;
+            break;
+          }
+        }
+      }
+      if (matchedNote) {
+        onInspectTajweedNoteRef.current?.(matchedNote, getPageForWord(token));
       }
     },
     [
@@ -2837,9 +3066,42 @@ export function useRecitationSession({
     [setErrorGate]
   );
 
+  const setPronunciationFeedback = useCallback((next: PronunciationFeedbackMode) => {
+    setPronunciationFeedbackState(next);
+    pronunciationFeedbackRef.current = next;
+    if (next === 'off') {
+      bufferedReviewPronunciationRef.current = [];
+      setTajweedReviewNotice(null);
+    }
+    patchUxState({ pronunciationFeedback: next });
+  }, []);
+
+  const togglePronunciationClass = useCallback((ruleGroup: PronunciationRuleGroup) => {
+    setPronunciationClassesState((prev) => {
+      const exists = prev.includes(ruleGroup);
+      const next = exists
+        ? prev.filter((item) => item !== ruleGroup)
+        : normalizePronunciationClasses([...prev, ruleGroup]);
+      pronunciationClassesRef.current = next;
+      patchUxState({ pronunciationClasses: next });
+      return next;
+    });
+  }, []);
+
+  const clearTajweedReviewNotice = useCallback(() => {
+    if (tajweedNoticeTimerRef.current) {
+      clearTimeout(tajweedNoticeTimerRef.current);
+      tajweedNoticeTimerRef.current = null;
+    }
+    setTajweedReviewNotice(null);
+  }, []);
+
   const resetStabilityHeatmap = useCallback(async () => {
     await heatmap.resetStabilityHeatmap(() => {
       setMistakeHighlights({});
+      setPronunciationNotesByWord({});
+      bufferedReviewPronunciationRef.current = [];
+      setTajweedReviewNotice(null);
       setErrorGate(null);
     });
   }, [heatmap, setErrorGate]);
@@ -2851,6 +3113,9 @@ export function useRecitationSession({
   const clearLiveMistakes = useCallback(() => {
     setErrorGate(null);
     setMistakeHighlights({});
+    setPronunciationNotesByWord({});
+    bufferedReviewPronunciationRef.current = [];
+    setTajweedReviewNotice(null);
   }, [setErrorGate]);
 
   const getMergedOverlays = useCallback(
@@ -2876,6 +3141,8 @@ export function useRecitationSession({
       vibrateOnMistake,
       pauseOnMistake,
       showStabilityHeatmap: heatmap.showStabilityHeatmap,
+      pronunciationFeedback,
+      pronunciationClasses,
       isPreparingModel,
       listening: isListening || startingMic,
       engineInfo,
@@ -2884,6 +3151,8 @@ export function useRecitationSession({
       onTogglePauseOnMistake: togglePauseOnMistake,
       onToggleStabilityHeatmap: heatmap.toggleStabilityHeatmap,
       onResetStabilityHeatmap: resetStabilityHeatmap,
+      onChangePronunciationFeedback: setPronunciationFeedback,
+      onTogglePronunciationClass: togglePronunciationClass,
     }),
     [
       engineError,
@@ -2893,9 +3162,13 @@ export function useRecitationSession({
       isListening,
       isPreparingModel,
       pauseOnMistake,
+      pronunciationClasses,
+      pronunciationFeedback,
       resetStabilityHeatmap,
+      setPronunciationFeedback,
       startingMic,
       togglePauseOnMistake,
+      togglePronunciationClass,
       toggleVibrateOnMistake,
       vibrateOnMistake,
     ]
@@ -2923,6 +3196,13 @@ export function useRecitationSession({
     toggleVibrateOnMistake,
     pauseOnMistake,
     togglePauseOnMistake,
+    pronunciationFeedback,
+    setPronunciationFeedback,
+    pronunciationClasses,
+    togglePronunciationClass,
+    tajweedReviewNotice,
+    clearTajweedReviewNotice,
+    pronunciationNotesByWord,
     showStabilityHeatmap: heatmap.showStabilityHeatmap,
     setShowStabilityHeatmap: heatmap.setShowStabilityHeatmap,
     isPreparingModel,

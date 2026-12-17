@@ -329,7 +329,11 @@ export const MushafPage = React.memo(function MushafPage({
           error = tone;
           break;
         }
-        error ??= tone ?? null;
+        if (tone === 'pronunciation') {
+          error = tone;
+        } else {
+          error ??= tone ?? null;
+        }
       }
     }
     const isListeningCursor =
@@ -484,7 +488,7 @@ export const MushafPage = React.memo(function MushafPage({
                 key={token.id}
                 token={token}
                 visible={appearances[index]!.visible}
-                hasError={wordError === 'confirmed'}
+                hasError={wordError === 'confirmed' || wordError === 'pronunciation'}
                 style={wordStyles[index]!}
                 onPeekWord={onPeekWord}
                 onTapErrorWord={onTapErrorWord}

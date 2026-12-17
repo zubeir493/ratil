@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { getRatilDatabase } from '@/data/db';
 import { getSurahMeta } from '@/data/mushafRepository';
+import { groupPronunciationErrorClass, type PronunciationRuleGroup } from '@/engine/pronunciation';
 import type { FSRSGradeName } from '@/hifdh/fsrsScheduler';
 import {
   DEFAULT_APP_LANGUAGE,
@@ -113,6 +114,30 @@ export function formatGradeLabel(
   }
 }
 
+/** Translates Tajweed/pronunciation rule group names cleanly into EN/AR. */
+export function formatTajweedRuleLabel(
+  ruleGroup: PronunciationRuleGroup,
+  lang: AppLanguage = getLanguage(),
+  variant: 'full' | 'chip' = 'full'
+): string {
+  switch (ruleGroup) {
+    case 'makharij':
+      return translate(lang, 'tajweed.ruleMakharij');
+    case 'harakat':
+      return translate(lang, 'tajweed.ruleHarakat');
+    case 'shadda':
+      return translate(lang, 'tajweed.ruleShadda');
+    case 'madd':
+      return translate(lang, variant === 'chip' ? 'tajweed.ruleMaddChip' : 'tajweed.ruleMadd');
+    case 'tafkheem':
+      return translate(lang, 'tajweed.ruleTafkheem');
+    case 'ghunna':
+      return translate(lang, 'tajweed.ruleGhunna');
+    case 'qalqalah':
+      return translate(lang, 'tajweed.ruleQalqalah');
+  }
+}
+
 /** Translates checker error classes cleanly into EN/AR. */
 export function formatErrorClassLabel(
   errorClass: string | null | undefined,
@@ -127,8 +152,13 @@ export function formatErrorClassLabel(
       return translate(lang, 'mistakes.extraWord');
     case 'skipped_passage':
       return translate(lang, 'mistakes.skippedAyah');
-    default:
+    default: {
+      const ruleGroup = errorClass ? groupPronunciationErrorClass(errorClass) : null;
+      if (ruleGroup) {
+        return formatTajweedRuleLabel(ruleGroup, lang);
+      }
       return translate(lang, 'mistakes.correction');
+    }
   }
 }
 

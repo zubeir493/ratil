@@ -10,6 +10,8 @@ import {
   Timer,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { RatilSwitch } from '@/components/ui';
+import type { PronunciationFeedbackMode } from '@/engine/pronunciation';
 import { useI18n, type TranslationKey } from '@/i18n/useI18n';
 import { APP_MODE_ORDER, type AppMode } from '@/state/appMode';
 import { FONT_FAMILIES, getRatilTokens, type ThemePalette } from '@/theme/tokens';
@@ -18,8 +20,11 @@ export interface ModePickerPopoverProps {
   visible: boolean;
   activeMode: AppMode;
   theme: ThemePalette;
+  pronunciationFeedback?: PronunciationFeedbackMode;
   onClose: () => void;
   onSelectMode: (mode: AppMode) => void;
+  onToggleTajweedCheck?: () => void;
+  onOpenTajweedSettings?: () => void;
 }
 
 const MODE_ICONS: Record<AppMode, typeof Mic> = {
@@ -42,8 +47,11 @@ export function ModePickerPopover({
   visible,
   activeMode,
   theme,
+  pronunciationFeedback = 'off',
   onClose,
   onSelectMode,
+  onToggleTajweedCheck,
+  onOpenTajweedSettings,
 }: ModePickerPopoverProps) {
   const insets = useSafeAreaInsets();
   const { isRTL, dirStyle, textAlign, t } = useI18n();
@@ -144,6 +152,63 @@ export function ModePickerPopover({
               </Pressable>
             );
           })}
+
+          {onToggleTajweedCheck ? (
+            <View style={[styles.tajweedFooter, { borderTopColor: theme.border }]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('tajweed.modePopupTitle')}
+                onPress={() => {
+                  void Haptics.selectionAsync().catch(() => {});
+                  onClose();
+                  onOpenTajweedSettings?.();
+                }}
+                style={styles.tajweedFooterLeft}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[styles.tajweedFooterTitle, { color: theme.textPrimary, textAlign }]}
+                >
+                  {t('tajweed.modePopupTitle')}
+                </Text>
+                <View
+                  style={[
+                    styles.tajweedStateBadge,
+                    {
+                      backgroundColor:
+                        pronunciationFeedback === 'off' ? tok.surfaceChrome : tok.goldTintBg,
+                      borderColor:
+                        pronunciationFeedback === 'off' ? tok.hairline : tok.goldTintBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tajweedStateBadgeText,
+                      {
+                        color:
+                          pronunciationFeedback === 'off' ? tok.textMuted : tok.brandGoldText,
+                      },
+                    ]}
+                  >
+                    {t(
+                      pronunciationFeedback === 'off'
+                        ? 'tajweed.modeOff'
+                        : pronunciationFeedback === 'review'
+                          ? 'tajweed.modeReview'
+                          : 'tajweed.modeLive'
+                    )}
+                  </Text>
+                </View>
+              </Pressable>
+              <RatilSwitch
+                value={pronunciationFeedback !== 'off'}
+                theme={theme}
+                accessibilityLabel={t('tajweed.modePopupTitle')}
+                onValueChange={() => onToggleTajweedCheck()}
+              />
+            </View>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -196,5 +261,39 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: FONT_FAMILIES.uiSemiBold,
     fontSize: 15,
+  },
+  tajweedFooter: {
+    marginTop: 4,
+    paddingTop: 10,
+    paddingHorizontal: 10,
+    paddingBottom: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  tajweedFooterLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  tajweedFooterTitle: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 13.5,
+    flexShrink: 1,
+  },
+  tajweedStateBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  tajweedStateBadgeText: {
+    fontFamily: FONT_FAMILIES.uiSemiBold,
+    fontSize: 11,
+    lineHeight: 15,
   },
 });

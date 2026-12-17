@@ -8,7 +8,7 @@ function normalizeFileUri(uri: string): string {
 export async function resolveBundledLiteModelUri(): Promise<string> {
   // Static string literal required by Metro bundler (.onnx asset extension in metro.config.js).
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require('../../assets/models/tilawa-v2-lite-c16-l128-int8-1.onnx') as number;
+  const mod = require('../../assets/models/tilawa-v3-lite-c16-l256-int8-1.onnx') as number;
   const asset = Asset.fromModule(mod);
   if (!asset.localUri) {
     await asset.downloadAsync();
@@ -24,7 +24,7 @@ export async function resolveBundledLiteModelUri(): Promise<string> {
     }
   }
   if (!candidate) {
-    throw new Error('Bundled Tilawa Lite v2 asset could not be resolved to a local file URI.');
+    throw new Error('Bundled Tilawa Lite v3 asset could not be resolved to a local file URI.');
   }
   return normalizeFileUri(candidate);
 }

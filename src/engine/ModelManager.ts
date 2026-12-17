@@ -2,12 +2,22 @@ import { Directory, DownloadTask, File, Paths } from 'expo-file-system';
 import type { DownloadPauseState, DownloadProgress } from 'expo-file-system';
 import {
   DEFAULTS,
-  MODEL_REGISTRY,
   ModelIntegrityError,
   withBase,
+  type ModelRegistry,
   type ModelTier,
   type TierName,
 } from '@tilawa/core';
+import modelsV3RegistryJson from './modelsV3Registry.json';
+
+const V3_MODEL_REGISTRY = modelsV3RegistryJson as unknown as ModelRegistry;
+
+export const LEGACY_MODEL_CACHE_DIR_NAMES = [
+  'tilawa-v2-lite-c16-l128-int8',
+  'tilawa-v2-full-c16-l128-int8',
+  'spliced-clean-lite',
+  'spliced-clean',
+] as const;
 
 export type ModelTierId = TierName;
 
@@ -94,6 +104,7 @@ export interface ModelFileSystem {
   deleteIfExists(uri: string): void;
   moveOverwrite(fromUri: string, toUri: string): Promise<void>;
   copyFile(fromUri: string, toUri: string): Promise<void>;
+  deleteDirectoryIfExists?(uri: string): void;
   sha256File(uri: string): Promise<string>;
   createDownloadTask(
     url: string,
@@ -179,6 +190,12 @@ export function createExpoModelFileSystem(): ModelFileSystem {
       const src = new File(fromUri);
       await src.copy(dest);
     },
+    deleteDirectoryIfExists(uri: string): void {
+      const dir = new Directory(uri);
+      if (dir.exists) {
+        dir.delete();
+      }
+    },
     async sha256File(uri: string): Promise<string> {
       const digest = await new File(uri).digest('SHA-256');
       return digest.toLowerCase();
@@ -229,7 +246,7 @@ function formatModelMb(bytes: number): string {
 }
 
 export function buildModelDescriptors(assetBase: string = DEFAULTS.assetBase): Record<ModelTierId, ModelDescriptor> {
-  const registry = withBase(MODEL_REGISTRY, assetBase);
+  const registry = withBase(V3_MODEL_REGISTRY, assetBase);
   const byTier = new Map<ModelTierId, ModelDescriptor>();
 
   for (const t of registry.tiers) {
@@ -240,8 +257,8 @@ export function buildModelDescriptors(assetBase: string = DEFAULTS.assetBase): R
         : `Full (${t.id} @ ${sizeLabel})`;
     const description =
       t.tier === 'lite'
-        ? 'Default Tilawa v2 lite model for phones/tablets (93.3% held-out precision, lowest latency).'
-        : 'Larger Tilawa v2 full int8 Zipformer model (higher recall, heavier compute).';
+        ? 'Default Tilawa v3 lite model for phones/tablets (l256 context, speech-state gating, Tajweed heads).'
+        : 'Larger Tilawa v3 full int8 Zipformer model (l256 context, higher recall, heavier compute).';
     byTier.set(t.tier, {
       tier: t.tier,
       id: t.id,
@@ -266,8 +283,8 @@ export function buildModelDescriptors(assetBase: string = DEFAULTS.assetBase): R
 }
 
 export function getRecommendedModelTier(): ModelTierId {
-  // Per Tilawa 2.0 benchmarks, lite c16 int8 scores higher precision (93.3% vs 91.9%)
-  // at ~2.7x smaller size and sustains lower real-time latency on both iOS and Android phones.
+  // Per Tilawa v3 benchmarks, lite c16-l256 int8 sustains low real-time latency on phones
+  // while bundling multi-head Tajweed & speech_state outputs at ~24.8 MB.
   return 'lite';
 }
 
@@ -279,6 +296,7 @@ export class ModelManager {
     { task: DownloadTaskHandle; paused: boolean }
   >();
   private bundledLiteEnsurePromise: Promise<EnsuredModelResult> | null = null;
+  private legacyCacheCleaned = false;
 
   constructor(options?: { fs?: ModelFileSystem; assetBase?: string }) {
     this.fs = options?.fs ?? createExpoModelFileSystem();
@@ -291,6 +309,30 @@ export class ModelManager {
 
   listDescriptors(): ModelDescriptor[] {
     return [this.descriptors.lite, this.descriptors.full];
+  }
+
+  /** Removes obsolete v1/v2 cached model directories on first v3 load so devices don't hold duplicate ~25 MB files. */
+  cleanupLegacyModels(): void {
+    if (this.legacyCacheCleaned) {
+      return;
+    }
+    this.legacyCacheCleaned = true;
+    const rootUri = this.fs.getRootDirectoryUri();
+    for (const legacyId of LEGACY_MODEL_CACHE_DIR_NAMES) {
+      const legacyRoot = joinUri(rootUri, legacyId);
+      try {
+        this.fs.deleteDirectoryIfExists?.(legacyRoot);
+      } catch {
+        // Non-fatal cleanup error; never block v3 initialization.
+      }
+      for (const ver of ['1', '1-int8']) {
+        const verDir = joinUri(legacyRoot, ver);
+        this.fs.deleteIfExists(joinUri(verDir, 'model.onnx'));
+        this.fs.deleteIfExists(joinUri(verDir, 'model.onnx.part'));
+        this.fs.deleteIfExists(joinUri(verDir, 'model.onnx.resume.json'));
+        this.fs.deleteIfExists(joinUri(verDir, 'model.onnx.verified.json'));
+      }
+    }
   }
 
   private getPaths(tier: ModelTierId) {
@@ -492,6 +534,7 @@ export class ModelManager {
     forceVerify?: boolean;
     resolveBundledAssetUri?: () => Promise<string>;
   }): Promise<EnsuredModelResult> {
+    this.cleanupLegacyModels();
     const tier: ModelTierId = 'lite';
     const descriptor = this.descriptors[tier];
     const { dirUri, modelUri, partUri, resumeUri, verifiedUri } = this.getPaths(tier);
@@ -632,6 +675,7 @@ export class ModelManager {
     if (this.activeDownloads.has(tier)) {
       throw new Error(`A download for model tier "${tier}" is already in progress.`);
     }
+    this.cleanupLegacyModels();
 
     const descriptor = this.descriptors[tier];
     const { dirUri, modelUri, partUri, resumeUri, verifiedUri } = this.getPaths(tier);

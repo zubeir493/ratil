@@ -13,6 +13,10 @@ import {
   type RecitationErrorGate,
 } from '@/hifdh/errorGate';
 import { isWordInTargetSegments } from '@/hifdh/reciteTarget';
+import {
+  categorizeCheckerErrorClass,
+  type CheckerErrorCategory,
+} from '@/engine/pronunciation';
 
 export const MAX_SKIP_HIGHLIGHT_WORDS = 6;
 export const MAX_SKIP_HIGHLIGHT_AYAHS = 2;
@@ -90,11 +94,12 @@ export function shouldAcceptPositionLock(options: {
 }
 
 export type UiCheckerDecision =
-  | { action: 'ignore' }
-  | { action: 'uncertain' }
-  | { action: 'resolve' }
+  | { action: 'ignore'; category: CheckerErrorCategory }
+  | { action: 'uncertain'; category: CheckerErrorCategory }
+  | { action: 'resolve'; category: CheckerErrorCategory }
   | {
       action: 'confirm';
+      category: CheckerErrorCategory;
       words: WordRef[];
       blocksProgress: boolean;
     };
@@ -137,17 +142,42 @@ export function evaluateCheckerEventForUi(options: {
     allowMidPassageStart = false,
   } = options;
 
+  const category = categorizeCheckerErrorClass(event.errorClass);
+
   if (event.state === 'suspected') {
-    return { action: 'ignore' };
+    return { action: 'ignore', category };
   }
   if (event.state === 'uncertain') {
-    return { action: 'uncertain' };
+    return { action: 'uncertain', category };
   }
   if (event.state === 'resolved') {
-    return { action: 'resolve' };
+    return { action: 'resolve', category };
   }
   if (event.state !== 'confirmed') {
-    return { action: 'ignore' };
+    return { action: 'ignore', category };
+  }
+
+  if (category === 'pronunciation') {
+    if (
+      targetSegments &&
+      targetSegments.length > 0 &&
+      !isWordInTargetSegments(event.location, targetSegments)
+    ) {
+      return { action: 'ignore', category };
+    }
+    if (
+      approvedWord &&
+      (!targetSegments || targetSegments.length === 0) &&
+      event.location.surah !== approvedWord.surah
+    ) {
+      return { action: 'ignore', category };
+    }
+    return {
+      action: 'confirm',
+      category,
+      words: [{ ...event.location }],
+      blocksProgress: false,
+    };
   }
 
   if (
@@ -156,7 +186,7 @@ export function evaluateCheckerEventForUi(options: {
   ) {
     const lastEventWord = rawWords[rawWords.length - 1] ?? event.location;
     if (!sessionStartWord || compareWordRef(lastEventWord, sessionStartWord) < 0) {
-      return { action: 'ignore' };
+      return { action: 'ignore', category };
     }
   }
 
@@ -165,7 +195,7 @@ export function evaluateCheckerEventForUi(options: {
     targetSegments.length > 0 &&
     !isWordInTargetSegments(event.location, targetSegments)
   ) {
-    return { action: 'ignore' };
+    return { action: 'ignore', category };
   }
 
   // Only suppress future mistakes behind an unresolved gate when Pause on Mistake is ON.
@@ -174,7 +204,7 @@ export function evaluateCheckerEventForUi(options: {
     activeGate &&
     compareWordRef(event.location, activeGate.lastBlockedWord) > 0
   ) {
-    return { action: 'ignore' };
+    return { action: 'ignore', category };
   }
 
   if (
@@ -182,7 +212,7 @@ export function evaluateCheckerEventForUi(options: {
     (!targetSegments || targetSegments.length === 0) &&
     event.location.surah !== approvedWord.surah
   ) {
-    return { action: 'ignore' };
+    return { action: 'ignore', category };
   }
 
   const isLocalWordError =
@@ -191,6 +221,7 @@ export function evaluateCheckerEventForUi(options: {
   if (isLocalWordError || rawWords.length === 0) {
     return {
       action: 'confirm',
+      category,
       words: [{ ...event.location }],
       blocksProgress: pauseOnMistake && event.errorClass !== 'added_word',
     };
@@ -231,6 +262,7 @@ export function evaluateCheckerEventForUi(options: {
 
   return {
     action: 'confirm',
+    category,
     words: bounded,
     blocksProgress: pauseOnMistake && isBlockingErrorClass(event.errorClass),
   };

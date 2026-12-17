@@ -160,14 +160,14 @@ function createMemoryModelFs(
 }
 
 describe('Phase 1 — ModelManager', () => {
-  it('exposes exact v2 lite and full model descriptors from Tilawa registry and defaults phones to lite', () => {
+  it('exposes exact v3 lite and full model descriptors from Tilawa registry and defaults phones to lite', () => {
     const descriptors = buildModelDescriptors();
-    expect(descriptors.lite.id).toBe('tilawa-v2-lite-c16-l128-int8');
+    expect(descriptors.lite.id).toBe('tilawa-v3-lite-c16-l256-int8');
     expect(descriptors.lite.version).toBe('1');
-    expect(descriptors.lite.bytes).toBe(24684101);
+    expect(descriptors.lite.bytes).toBe(24869045);
     expect(descriptors.lite.sha256).toHaveLength(64);
-    expect(descriptors.full.id).toBe('tilawa-v2-full-c16-l128-int8');
-    expect(descriptors.full.bytes).toBe(67805289);
+    expect(descriptors.full.id).toBe('tilawa-v3-full-c16-l256-int8');
+    expect(descriptors.full.bytes).toBe(68114094);
     expect(getRecommendedModelTier()).toBe('lite');
     expect(DEFAULT_INTRA_OP_THREADS).toBeGreaterThanOrEqual(2);
     expect(DEFAULT_INTRA_OP_THREADS).toBeLessThanOrEqual(4);
@@ -235,9 +235,9 @@ describe('Phase 1 — ModelManager', () => {
     expect((await manager.getModelState('lite')).status).toBe('verified');
   });
 
-  it('installs bundled Lite v2 offline on first launch, verifies SHA-256, and reuses disk cache thereafter', async () => {
+  it('installs bundled Lite v3 offline on first launch, verifies SHA-256, and reuses disk cache thereafter', async () => {
     const lite = buildModelDescriptors().lite;
-    const bundledUri = 'file:///bundle/assets/tilawa-v2-lite-c16-l128-int8-1.onnx';
+    const bundledUri = 'file:///bundle/assets/tilawa-v3-lite-c16-l256-int8-1.onnx';
     const mem = createMemoryModelFs({
       [bundledUri]: { bytes: lite.bytes, sha256: lite.sha256 },
     });
@@ -252,7 +252,7 @@ describe('Phase 1 — ModelManager', () => {
     });
     expect(first.tier).toBe('lite');
     expect(first.fromCache).toBe(false);
-    expect(first.bytes).toBe(24684101);
+    expect(first.bytes).toBe(24869045);
     expect(first.sha256).toBe(lite.sha256);
     expect(resolveCalls).toBe(1);
 
