@@ -880,7 +880,6 @@ export function MushafScreen() {
                   page={activePage} destination={destination} retry={retry}
                   width={canvasSize.width} height={canvasSize.height}
                   onRequestPage={requestPage} onPageChange={commitPage} onPageFailure={failPage}
-                  onTapPage={canHideChrome ? handleToggleChrome : undefined}
                   backgroundColor={theme.background} renderPage={renderPage}
                 />
               )}

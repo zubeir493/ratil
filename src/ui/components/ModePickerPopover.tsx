@@ -157,11 +157,9 @@ export function ModePickerPopover({
 
           {onToggleTajweedCheck ? (
             <View style={[styles.tajweedFooterBlock, { borderTopColor: theme.border }]}>
-              <View style={[styles.tajweedFooter, listening && { opacity: 0.55 }]}>
+              <View style={styles.tajweedFooter}>
                 <Pressable
-                  disabled={listening}
                   accessibilityRole="button"
-                  accessibilityState={{ disabled: listening }}
                   accessibilityLabel={t('tajweed.modePopupTitle')}
                   onPress={() => {
                     void Haptics.selectionAsync().catch(() => {});
@@ -209,7 +207,6 @@ export function ModePickerPopover({
                 <RatilSwitch
                   value={pronunciationFeedback !== 'off'}
                   theme={theme}
-                  disabled={listening}
                   accessibilityLabel={t('tajweed.modePopupTitle')}
                   onValueChange={() => onToggleTajweedCheck()}
                 />

@@ -22,8 +22,12 @@ export interface QpcGlyphTextProps {
   style?: StyleProp<ViewStyle>;
 }
 
-function encodeGlyphStream(glyphs: string): string {
-  return Array.from(glyphs, (char) => `&#${char.codePointAt(0)};`).join('');
+function encodeTokenGlyphs(glyphs: string, text?: string): string {
+  const encoded = Array.from(glyphs, (char) => `&#${char.codePointAt(0)};`);
+  if (text && text.trimStart().startsWith('۞') && encoded.length >= 2) {
+    return `<span class="hizb-mark">${encoded[0]}</span>${encoded.slice(1).join('')}`;
+  }
+  return encoded.join('');
 }
 
 function buildPaletteOverrideCss(
@@ -34,7 +38,7 @@ function buildPaletteOverrideCss(
   markerAccentHex: string,
   paperBgHex: string
 ): string {
-  return `@font-palette-values ${paletteName}{font-family:${fontFamily};base-palette:${basePalette};override-colors:0 ${inkHex},1 ${inkHex},2 ${inkHex},3 ${inkHex},4 ${inkHex},5 ${inkHex},6 ${inkHex},7 ${inkHex},8 ${inkHex},9 ${inkHex},10 ${markerAccentHex},11 ${markerAccentHex},12 ${paperBgHex},13 ${markerAccentHex},14 ${inkHex},15 ${inkHex},16 ${inkHex},17 ${inkHex},18 ${inkHex};}`;
+  return `@font-palette-values ${paletteName}{font-family:${fontFamily};base-palette:${basePalette};override-colors:0 ${inkHex},1 ${inkHex},2 ${inkHex},3 ${inkHex},4 ${inkHex},5 ${inkHex},6 ${inkHex},7 ${inkHex},8 ${inkHex},9 ${inkHex},10 ${markerAccentHex},11 ${markerAccentHex},12 ${paperBgHex},13 ${inkHex},14 #00000000,15 ${inkHex},16 ${inkHex},17 ${inkHex},18 ${inkHex};}`;
 }
 
 export const QpcGlyphText = React.memo(function QpcGlyphText({
@@ -148,7 +152,7 @@ export const QpcGlyphText = React.memo(function QpcGlyphText({
     const gapPx = Math.max(2, Math.round(fontSize * 0.2));
     const spans = items
       .map((item, idx) => {
-        const glyphs = encodeGlyphStream(item.token.glyphs);
+        const glyphs = encodeTokenGlyphs(item.token.glyphs, item.token.text);
         let paletteRef = `--base-${item.page}`;
         if (item.highlightColor) {
           paletteRef = `--hl-${idx}`;
@@ -174,7 +178,7 @@ export const QpcGlyphText = React.memo(function QpcGlyphText({
       ? `display:flex;align-items:center;justify-content:${align === 'center' ? 'center' : align === 'left' ? 'flex-end' : 'flex-start'};direction:rtl;white-space:nowrap;overflow:hidden;height:${resolvedLineHeight}px;`
       : `direction:rtl;text-align:${align};word-wrap:break-word;${maxLines ? `max-height:${maxLines * resolvedLineHeight}px;overflow:hidden;` : ''}`;
 
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta http-equiv="Content-Security-Policy" content="default-src 'none';font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'"><style>${fontFacesCss.join('')}${paletteCss.join('')}${customPalettes.join('')}html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:none;overflow:hidden}#q{${containerStyle}}.w{display:inline-block;font-size:${fontSize}px;line-height:${resolvedLineHeight}px;white-space:nowrap;margin-inline-end:${gapPx}px}.w:last-child{margin-inline-end:0}.w bdo{display:inline-block}</style></head><body><div id="q">${spans}</div><script>(function(){function s(){var e=document.getElementById('q');if(!e||!window.ReactNativeWebView)return;var h=Math.ceil(e.getBoundingClientRect().height);if(h>0)window.ReactNativeWebView.postMessage(String(h));}if(document.fonts&&document.fonts.ready){document.fonts.ready.then(function(){requestAnimationFrame(s);});}else{setTimeout(s,40);}})();</script></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta http-equiv="Content-Security-Policy" content="default-src 'none';font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'"><style>${fontFacesCss.join('')}${paletteCss.join('')}${customPalettes.join('')}html,body{margin:0;padding:0;background:transparent;-webkit-text-size-adjust:none;overflow:hidden}#q{${containerStyle}}.w{display:inline-block;font-size:${fontSize}px;line-height:${resolvedLineHeight}px;white-space:nowrap;margin-inline-end:${gapPx}px}.w:last-child{margin-inline-end:0}.w bdo{display:inline-block}.hizb-mark{display:inline-block;margin-left:0.22em}</style></head><body><div id="q">${spans}</div><script>(function(){function s(){var e=document.getElementById('q');if(!e||!window.ReactNativeWebView)return;var h=Math.ceil(e.getBoundingClientRect().height);if(h>0)window.ReactNativeWebView.postMessage(String(h));}if(document.fonts&&document.fonts.ready){document.fonts.ready.then(function(){requestAnimationFrame(s);});}else{setTimeout(s,40);}})();</script></body></html>`;
   }, [align, fontSize, fontsByPage, items, maxLines, resolvedLineHeight, singleLine, theme.id, theme.tokens.brandPrimary, theme.tokens.mushafInk, theme.tokens.mushafPaper, uniquePages]);
 
   const source = useMemo(() => (html ? { html } : null), [html]);

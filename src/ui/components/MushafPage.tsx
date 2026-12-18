@@ -455,6 +455,14 @@ export const MushafPage = React.memo(function MushafPage({
           importantForAccessibility={vertical || isCurrent ? 'auto' : 'no-hide-descendants'}
           style={StyleSheet.absoluteFill}
         >
+          {!vertical && onTapPage ? (
+            <Pressable
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              onPress={onTapPage}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
           {pageData.lines.map((line, row) => {
             if (line.type === 'text') return null;
             const isTitle = line.type === 'surah-header';

@@ -215,9 +215,10 @@ it('merges consecutive highlighted words on the same row into a single highlight
   runInNewContext(mushafAppearanceScript(THEMES.p3, states), context);
 
   const confirmedBars = createdBars.filter((bar) => bar.className === 'hl confirmed');
-  const hesitationBars = createdBars.filter((bar) => bar.className === 'hl hesitation');
+  const hesitationBars = createdBars.filter((bar) => bar.className.split(' ').includes('hesitation'));
   expect(confirmedBars).toHaveLength(2);
   expect(hesitationBars).toHaveLength(1);
+  expect(hesitationBars[0]?.className).toContain('hl-enter');
 
   const row0ConfirmedLeft = Math.min(geometry.words[0]!.left, geometry.words[1]!.left);
   const row0ConfirmedRight = Math.max(
@@ -336,4 +337,108 @@ it('applies KFGQPC V4 WOFF2 font, burgundy CPAL ayah marks, 90deg corners, and u
   const p1Line5 = p1.lines[4];
   expect(p1Line5?.type).toBe('text');
   expect(getMushafPage(531).recitableTokens[0]?.id).toBe('54:50:1');
+});
+
+it('overrides CPAL 14 to transparent, keeps 13 as normal ink, and separates leading Hizb marks', () => {
+  const page5 = getMushafPage(5);
+  const geom5 = measureMushaf(page5, 390, 680);
+  const html5 = createMushafHtml('test-font', geom5.words.map(({ token }) => token));
+
+  // Light palettes: 10 & 11 burgundy, 12 paper, 13 ink (#1A1718), 14 transparent (#00000000)
+  expect(html5).toContain('10 #6B1D2F,11 #6B1D2F,12 #FAF8F4,\n    13 #1A1718,14 #00000000');
+  // Neutral ivory keeps 13 as ink and 14 transparent
+  expect(html5).toContain('10 #3A3336,11 #595054,12 #FAF8F4,\n    13 #1A1718,14 #00000000');
+  // Night palettes: 10 & 11 burgundy (#932942), 12 paper (#121011), 13 ink (#EDE8E6), 14 transparent
+  expect(html5).toContain('10 #932942,11 #932942,12 #121011,\n    13 #EDE8E6,14 #00000000');
+  expect(html5).toContain('10 #C7BCBF,11 #EDE8E6,12 #121011,\n    13 #EDE8E6,14 #00000000');
+
+  // Hizb token (2:26:1 "۞ إِنَّ") renders first glyph wrapped in <span class="hizb-mark">
+  const hizbToken = geom5.words.find(({ token }) => token.text.includes('۞'))?.token;
+  expect(hizbToken).toBeDefined();
+  const cps = Array.from(hizbToken!.glyphs, (ch) => `&#${ch.codePointAt(0)};`);
+  expect(cps.length).toBeGreaterThanOrEqual(2);
+  expect(html5).toContain('.hizb-mark {display:inline-block;margin-left:0.22em}');
+  expect(html5).toContain(`<bdo dir="rtl"><span class="hizb-mark">${cps[0]}</span>${cps.slice(1).join('')}</bdo>`);
+});
+
+it('plays hesitation draw animation once per span and preserves word-reveal / mistake-nudge across rapid paints', () => {
+  const page = getMushafPage(2);
+  const geometry = measureMushaf(page, 390, 680);
+  const html = createMushafHtml('test-font', geometry.words.map(({ token }) => token));
+  expect(html).toContain('.hl.hesitation.hl-enter {animation:ratilHesitationDraw 320ms linear 1}');
+  expect(html).not.toContain('.hl.hesitation {animation:ratilHesitationDraw');
+
+  const initialScript = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]!;
+  let fakeNow = 1000;
+  const words = geometry.words.map(({ token }) => ({
+    className: 'word',
+    hasAttribute: (attr: string) => attr === 'data-marker' && Boolean(token.isMarkerOnly),
+    style: { top: '', recallLineTop: '', setProperty(_n: string, v: string) { this.recallLineTop = v; } },
+  }));
+  const createdBars: { className: string; style: Record<string, string> }[] = [];
+  const context = {
+    performance: { now: () => fakeNow },
+    document: {
+      getElementById: (id: string) =>
+        id === 'cursor'
+          ? { className: '', offsetWidth: 0, style: { left: '', top: '', width: '', height: '', opacity: '', background: '' } }
+          : id === 'highlights'
+            ? { children: createdBars, style: { setProperty: () => {} }, set textContent(_v: string) { createdBars.length = 0; }, appendChild: (el: { className: string; style: Record<string, string> }) => createdBars.push(el) }
+            : { children: words, className: '', style: { visibility: 'hidden', setProperty: () => {} } },
+      createElement: () => ({ className: '', style: {} as Record<string, string> }),
+      fonts: { load: async () => [{ status: 'loaded' }] },
+    },
+    window: { devicePixelRatio: 2, ReactNativeWebView: { postMessage: () => {} } },
+    requestAnimationFrame: () => {},
+  };
+
+  runInNewContext(initialScript, context);
+  runInNewContext(mushafLayoutScript(geometry), context);
+
+  // Paint 1 (t=1000ms): word 0 & 1 visible; word 2..4 masked
+  const states1 = geometry.words.map((_, idx) => ({
+    visible: idx < 2,
+    active: idx === 1,
+    bookmarked: false,
+    error: idx === 0 ? ('hesitation' as const) : null,
+  }));
+  runInNewContext(mushafAppearanceScript(THEMES.ivory, states1), context);
+  const firstHesitation = createdBars.filter((b) => b.className.split(' ').includes('hesitation'));
+  expect(firstHesitation).toHaveLength(1);
+  expect(firstHesitation[0]?.className).toBe('hl hesitation hl-enter');
+
+  // Paint 2 (t=1060ms): reveal word 2 & mark word 1 confirmed mistake
+  fakeNow = 1060;
+  const states2 = geometry.words.map((_, idx) => ({
+    visible: idx < 3,
+    active: idx === 2,
+    bookmarked: false,
+    error: idx === 0 ? ('hesitation' as const) : idx === 1 ? ('confirmed' as const) : null,
+  }));
+  runInNewContext(mushafAppearanceScript(THEMES.ivory, states2), context);
+  // Hesitation bar on word 0 stayed in place -> no hl-enter re-trigger
+  const secondHesitation = createdBars.filter((b) => b.className.split(' ').includes('hesitation'));
+  expect(secondHesitation).toHaveLength(1);
+  expect(secondHesitation[0]?.className).toBe('hl hesitation');
+  expect(words[2]?.className).toContain('word-reveal');
+  expect(words[1]?.className).toContain('mistake-nudge');
+
+  // Paint 3 (t=1120ms, within 240ms window): reveal word 3 -> word 2 & word 1 keep their animations!
+  fakeNow = 1120;
+  const states3 = geometry.words.map((_, idx) => ({
+    visible: idx < 4,
+    active: idx === 3,
+    bookmarked: false,
+    error: idx === 0 ? ('hesitation' as const) : idx === 1 ? ('confirmed' as const) : null,
+  }));
+  runInNewContext(mushafAppearanceScript(THEMES.ivory, states3), context);
+  expect(words[2]?.className).toContain('word-reveal');
+  expect(words[1]?.className).toContain('mistake-nudge');
+  expect(words[3]?.className).toContain('word-reveal');
+
+  // Paint 4 (t=1400ms, past 240ms expiry): word 2 & 1 animations cleanly finish
+  fakeNow = 1400;
+  runInNewContext(mushafAppearanceScript(THEMES.ivory, states3), context);
+  expect(words[2]?.className).not.toContain('word-reveal');
+  expect(words[1]?.className).not.toContain('mistake-nudge');
 });

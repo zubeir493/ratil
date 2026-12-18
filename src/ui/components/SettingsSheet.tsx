@@ -397,9 +397,8 @@ export function SettingsContent({
                   return (
                     <Pressable
                       key={modeOpt}
-                      disabled={listening}
                       accessibilityRole="radio"
-                      accessibilityState={{ checked: active, disabled: listening }}
+                      accessibilityState={{ checked: active }}
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onChangePronunciationFeedback?.(modeOpt);
@@ -409,7 +408,6 @@ export function SettingsContent({
                         {
                           backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
                           borderColor: active ? tok.brandPrimary : tok.hairline,
-                          opacity: listening ? 0.5 : 1,
                         },
                       ]}
                     >
@@ -438,13 +436,12 @@ export function SettingsContent({
                     {DEFAULT_PRONUNCIATION_CLASSES.map((ruleGroup) => {
                       const active = pronunciationClasses.includes(ruleGroup);
                       const isLastActiveRule = active && pronunciationClasses.length <= 1;
-                      const chipDisabled = listening || isLastActiveRule;
                       return (
                         <Pressable
                           key={ruleGroup}
-                          disabled={chipDisabled}
+                          disabled={isLastActiveRule}
                           accessibilityRole="checkbox"
-                          accessibilityState={{ checked: active, disabled: chipDisabled }}
+                          accessibilityState={{ checked: active, disabled: isLastActiveRule }}
                           onPress={() => {
                             triggerRatilHaptic('selection');
                             onTogglePronunciationClass?.(ruleGroup);
@@ -454,7 +451,6 @@ export function SettingsContent({
                             {
                               backgroundColor: active ? tok.goldTintBg : tok.surfaceChrome,
                               borderColor: active ? tok.goldTintBorder : tok.hairline,
-                              opacity: listening ? 0.5 : 1,
                             },
                           ]}
                         >

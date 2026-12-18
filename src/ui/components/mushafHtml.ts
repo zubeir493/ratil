@@ -74,26 +74,34 @@ function buildFontAndPaletteCss(family: string, suffix: string, fontData: string
   font-family:${family};base-palette:3;
   override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
     6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #6B1D2F,11 #6B1D2F,12 #FAF8F4,
-    13 #6B1D2F,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
+    13 #1A1718,14 #00000000,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
 }
 @font-palette-values --ratil-ivory-neutral${suffix} {
   font-family:${family};base-palette:3;
   override-colors:0 #1A1718,1 #1A1718,2 #1A1718,3 #1A1718,4 #1A1718,5 #1A1718,
     6 #1A1718,7 #1A1718,8 #1A1718,9 #1A1718,10 #3A3336,11 #595054,12 #FAF8F4,
-    13 #1A1718,14 #1A1718,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
+    13 #1A1718,14 #00000000,15 #1A1718,16 #1A1718,17 #1A1718,18 #1A1718;
 }
 @font-palette-values --ratil-night${suffix} {
   font-family:${family};base-palette:5;
   override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
     6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #932942,11 #932942,12 #121011,
-    13 #932942,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
+    13 #EDE8E6,14 #00000000,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
 }
 @font-palette-values --ratil-night-neutral${suffix} {
   font-family:${family};base-palette:5;
   override-colors:0 #EDE8E6,1 #EDE8E6,2 #EDE8E6,3 #EDE8E6,4 #EDE8E6,5 #EDE8E6,
     6 #EDE8E6,7 #EDE8E6,8 #EDE8E6,9 #EDE8E6,10 #C7BCBF,11 #EDE8E6,12 #121011,
-    13 #EDE8E6,14 #EDE8E6,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
+    13 #EDE8E6,14 #00000000,15 #EDE8E6,16 #EDE8E6,17 #EDE8E6,18 #EDE8E6;
 }`;
+}
+
+function encodeMushafTokenGlyphs(token: Pick<MushafWordToken, 'text' | 'glyphs'>): string {
+  const encoded = Array.from(token.glyphs, (char) => `&#${char.codePointAt(0)};`);
+  if (token.text.trimStart().startsWith('۞') && encoded.length >= 2) {
+    return `<span class="hizb-mark">${encoded[0]}</span>${encoded.slice(1).join('')}`;
+  }
+  return encoded.join('');
 }
 
 export function createMushafHtml(
@@ -109,7 +117,7 @@ export function createMushafHtml(
   const wordHtml = tokens
     .map((token) => {
       // The V4 glyph stream is visual right-to-left, including attached stand-alone marks.
-      const glyphs = Array.from(token.glyphs, (char) => `&#${char.codePointAt(0)};`).join('');
+      const glyphs = encodeMushafTokenGlyphs(token);
       const marker = token.isMarkerOnly ? ' data-marker' : '';
       const pageAttr = isMultiFont ? ` data-p="${token.fontPage ?? defaultPage}"` : '';
       return `<div class="word"${marker}${pageAttr}><bdo dir="rtl">${glyphs}</bdo></div>`;
@@ -180,6 +188,7 @@ ${paletteSelectors}
   transform:translateY(0);
   transition:opacity 200ms cubic-bezier(0.22,1,0.36,1), transform 220ms cubic-bezier(0.22,1,0.36,1);
 }
+.hizb-mark {display:inline-block;margin-left:0.22em}
 @media (prefers-reduced-motion: no-preference) {
   @keyframes ratilHesitationDraw {from {transform:scaleX(0)} to {transform:scaleX(1)}}
   @keyframes ratilMistakeNudge {
@@ -193,7 +202,7 @@ ${paletteSelectors}
     from {opacity:0;transform:translateY(3px)}
     to {opacity:1;transform:translateY(0)}
   }
-  .hl.hesitation {animation:ratilHesitationDraw 320ms linear 1}
+  .hl.hesitation.hl-enter {animation:ratilHesitationDraw 320ms linear 1}
   .word.mistake-nudge {animation:ratilMistakeNudge 220ms ease-out 1}
   .word.word-reveal bdo {animation:ratilWordReveal 220ms cubic-bezier(0.22,1,0.36,1) 1}
 }
@@ -224,6 +233,11 @@ let lastClasses = null;
 let lastColors = null;
 let cursorShown = false;
 let lastCursorTop = -1;
+let activeHesitationKeys = new Set();
+const ANIM_DURATION_MS = 240;
+let revealUntil = [];
+let nudgeUntil = [];
+const nowMs = () => (typeof performance !== 'undefined' && performance && typeof performance.now === 'function' ? performance.now() : Date.now());
 const hasClass = (cls, name) => Boolean(cls && cls.split(' ').indexOf(name) !== -1);
 const toneOf = (cls) => {
   if (!cls) return null;
@@ -320,6 +334,7 @@ const paintHighlights = (classes, activeIndex) => {
   if (!hasHighlights || !classes || !wordBoxes.length) return;
   highlights.textContent = '';
   const activeBoxRow = activeIndex >= 0 && wordBoxes[activeIndex] ? wordBoxes[activeIndex][1] : null;
+  const nextHesitationKeys = new Set();
   const emitRun = (clsName, matchFn, skipRow) => {
     let i = 0;
     while (i < words.length) {
@@ -350,7 +365,15 @@ const paintHighlights = (classes, activeIndex) => {
       }
       if (skipRow === null || Math.abs(rowTop - skipRow) >= 0.5) {
         const el = document.createElement('div');
-        el.className = 'hl ' + clsName;
+        let finalCls = 'hl ' + clsName;
+        if (clsName === 'hesitation') {
+          const spanKey = rowTop + ':' + minLeft + ':' + maxRight;
+          nextHesitationKeys.add(spanKey);
+          if (!activeHesitationKeys.has(spanKey)) {
+            finalCls += ' hl-enter';
+          }
+        }
+        el.className = finalCls;
         Object.assign(el.style, {
           left: minLeft + 'px',
           top: (rowTop + cursorTopOffset) + 'px',
@@ -369,6 +392,7 @@ const paintHighlights = (classes, activeIndex) => {
     emitRun(tone, (cls) => toneOf(cls) === tone, null);
   }
   emitRun('locked', (cls) => hasClass(cls, 'locked'), activeBoxRow);
+  activeHesitationKeys = nextHesitationKeys;
 };
 window.layoutMushaf = (fontSize, rowHeight, positions) => {
   const pixelsPerUnit = window.devicePixelRatio || 1;
@@ -396,6 +420,7 @@ window.layoutMushaf = (fontSize, rowHeight, positions) => {
 };
 window.paintMushaf = (palette, colors, classes, activeIndex = -1) => {
   const prevClasses = lastClasses;
+  const now = nowMs();
   container.className = palette;
   for (const [key, value] of Object.entries(colors)) {
     container.style.setProperty('--' + key, value);
@@ -405,12 +430,22 @@ window.paintMushaf = (palette, colors, classes, activeIndex = -1) => {
     let nextCls = classes[i];
     const prevCls = prevClasses ? prevClasses[i] : '';
     const newlyConfirmed = hasClass(nextCls, 'confirmed') && !hasClass(prevCls, 'confirmed');
-    const keepRevealAnim =
+    if (newlyConfirmed) {
+      nudgeUntil[i] = now + ANIM_DURATION_MS;
+    } else if (!hasClass(nextCls, 'confirmed')) {
+      nudgeUntil[i] = 0;
+    }
+    const newlyRevealed =
       !hasClass(nextCls, 'masked') &&
       Boolean(prevCls) &&
-      (hasClass(prevCls, 'masked') || hasClass(prevCls, 'word-reveal'));
-    if (newlyConfirmed) nextCls += ' mistake-nudge';
-    if (keepRevealAnim) nextCls += ' word-reveal';
+      hasClass(prevCls, 'masked');
+    if (newlyRevealed) {
+      revealUntil[i] = now + ANIM_DURATION_MS;
+    } else if (hasClass(nextCls, 'masked')) {
+      revealUntil[i] = 0;
+    }
+    if ((nudgeUntil[i] || 0) > now) nextCls += ' mistake-nudge';
+    if ((revealUntil[i] || 0) > now) nextCls += ' word-reveal';
     if (words[i].className !== nextCls) words[i].className = nextCls;
   }
   lastActiveIndex = activeIndex;

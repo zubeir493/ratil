@@ -8,6 +8,7 @@ vi.mock('react-native', () => ({
     Value: class { constructor(public v: number) {} setValue(v: number) { this.v = v; } },
     add: (a: unknown, b: number) => ({ a, b }),
     timing: () => ({ start: () => {}, stop: () => {} }),
+    spring: () => ({ start: () => {}, stop: () => {} }),
     View: 'AnimatedView',
   },
   Easing: { out: () => () => 0, cubic: () => 0 },

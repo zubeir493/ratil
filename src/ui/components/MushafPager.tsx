@@ -1,5 +1,5 @@
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, PanResponder, StyleSheet, View } from 'react-native';
+import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { TOTAL_MUSHAF_PAGES } from '@/data/mushafRepository';
 import { useReducedMotion } from '@/ui/useReducedMotion';
 
@@ -13,7 +13,6 @@ interface MushafPagerProps {
   onRequestPage: (page: number) => void;
   onPageChange: (page: number) => void;
   onPageFailure: (page: number) => void;
-  onTapPage?: () => void;
   renderPage: (page: number, onPaint: (ready: boolean) => void) => ReactNode;
 }
 
@@ -43,28 +42,28 @@ export function getPagerPaneKey(
 }
 
 export const MushafPager = React.memo(function MushafPager({
-  page, destination, retry, width, height, backgroundColor, onRequestPage, onPageChange, onPageFailure, onTapPage, renderPage,
+  page, destination, retry, width, height, backgroundColor, onRequestPage, onPageChange, onPageFailure, renderPage,
 }: MushafPagerProps) {
   const offset = useRef(new Animated.Value((page - 1) * width)).current;
   const ready = useRef(new Set<number>()).current;
   const [paintVersion, setPaintVersion] = useState(0);
   const motion = useRef<Animated.CompositeAnimation | null>(null);
   const dragging = useRef(false);
-  const gestureMoved = useRef(false);
-  const pressStartMs = useRef(0);
+  const releaseVx = useRef(0);
   const committing = useRef<{ from: number; to: number } | null>(null);
   const [warmForcedPage, setWarmForcedPage] = useState<number | null>(null);
   const reduced = useReducedMotion();
-  const live = useRef({ page, destination, width, onRequestPage, onTapPage, reduced });
+  const live = useRef({ page, destination, width, onRequestPage, reduced });
   useLayoutEffect(() => {
-    live.current = { page, destination, width, onRequestPage, onTapPage, reduced };
-  }, [page, destination, width, onRequestPage, onTapPage, reduced]);
+    live.current = { page, destination, width, onRequestPage, reduced };
+  }, [page, destination, width, onRequestPage, reduced]);
 
   // A change in viewport width changes the pixel origin of every page.
   useLayoutEffect(() => {
     motion.current?.stop();
     motion.current = null;
     dragging.current = false;
+    releaseVx.current = 0;
     committing.current = null;
     offset.setValue((live.current.page - 1) * width);
     return () => motion.current?.stop();
@@ -108,10 +107,21 @@ export const MushafPager = React.memo(function MushafPager({
       return () => clearTimeout(timer);
     }
 
-    const turn = Animated.timing(offset, {
+    const vxPxPerSec =
+      Math.sign(destination - page) === Math.sign(releaseVx.current)
+        ? Math.min(3600, Math.abs(releaseVx.current) * 1000) * Math.sign(releaseVx.current)
+        : 0;
+    releaseVx.current = 0;
+
+    const turn = Animated.spring(offset, {
       toValue: (destination - 1) * width,
-      duration: 210,
-      easing: Easing.out(Easing.cubic),
+      stiffness: 280,
+      damping: 34,
+      mass: 1,
+      velocity: vxPxPerSec,
+      overshootClamping: true,
+      restDisplacementThreshold: 0.5,
+      restSpeedThreshold: 0.5,
       useNativeDriver: true,
     });
     motion.current = turn;
@@ -128,15 +138,24 @@ export const MushafPager = React.memo(function MushafPager({
   }, [destination, offset, onPageChange, page, paintVersion, ready, reduced, warmForcedPage, width]);
 
   const pan = useMemo(() => {
-    const reset = () => {
+    const reset = (vx = 0) => {
       const { page, width: currentWidth, reduced } = live.current;
       const origin = (page - 1) * currentWidth;
       if (reduced) {
         offset.setValue(origin);
         return;
       }
-      const animation = Animated.timing(offset, {
-        toValue: origin, duration: 160, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      const velocityPxPerSec = Math.max(-3200, Math.min(3200, vx * 1000));
+      const animation = Animated.spring(offset, {
+        toValue: origin,
+        stiffness: 320,
+        damping: 36,
+        mass: 1,
+        velocity: velocityPxPerSec,
+        overshootClamping: true,
+        restDisplacementThreshold: 0.5,
+        restSpeedThreshold: 0.5,
+        useNativeDriver: true,
       });
       motion.current = animation;
       animation.start(() => {
@@ -145,7 +164,6 @@ export const MushafPager = React.memo(function MushafPager({
     };
 
     return PanResponder.create({
-      onStartShouldSetPanResponder: () => Boolean(live.current.onTapPage),
       onMoveShouldSetPanResponderCapture: (_, { dx, dy }) =>
         Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) * 1.15,
       onPanResponderTerminationRequest: () => !dragging.current,
@@ -153,60 +171,49 @@ export const MushafPager = React.memo(function MushafPager({
         motion.current?.stop();
         motion.current = null;
         committing.current = null;
-        dragging.current = false;
-        gestureMoved.current = false;
-        pressStartMs.current = Date.now();
+        releaseVx.current = 0;
+        dragging.current = true;
       },
-      onPanResponderMove: (_, { dx, dy }) => {
-        if (!gestureMoved.current) {
-          if (Math.abs(dx) <= 6 && Math.abs(dy) <= 6) return;
-          gestureMoved.current = true;
-        }
-        if (!dragging.current) {
-          if (Math.abs(dx) <= 6 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
-          dragging.current = true;
-        }
+      onPanResponderMove: (_, { dx }) => {
+        if (!dragging.current) return;
         const { page, width: currentWidth, reduced } = live.current;
-        const candidate = page + Math.sign(dx);
-        const canSlide = !reduced && candidate >= 1 && candidate <= TOTAL_MUSHAF_PAGES;
+        const effectiveDx = Math.abs(dx) > 6 ? dx - Math.sign(dx) * 6 : 0;
+        const candidate = page + Math.sign(effectiveDx);
+        const canSlide =
+          !reduced && effectiveDx !== 0 && candidate >= 1 && candidate <= TOTAL_MUSHAF_PAGES;
         const travel = canSlide
-          ? Math.min(currentWidth, Math.abs(dx)) * Math.sign(dx)
+          ? Math.min(currentWidth, Math.abs(effectiveDx)) * Math.sign(effectiveDx)
           : 0;
         offset.setValue((page - 1) * currentWidth + travel);
       },
-      onPanResponderRelease: (_, { dx, dy, vx }) => {
-        const wasTap =
-          !dragging.current &&
-          !gestureMoved.current &&
-          Math.abs(dx) < 8 &&
-          Math.abs(dy) < 8 &&
-          Date.now() - pressStartMs.current < 350;
+      onPanResponderRelease: (_, { dx, vx }) => {
         dragging.current = false;
-        gestureMoved.current = false;
-        if (wasTap && live.current.onTapPage) {
-          live.current.onTapPage();
-          return;
-        }
         const { page, destination, width: currentWidth, onRequestPage } = live.current;
-        const candidate = page + Math.sign(dx);
-        const turns = Math.abs(dx) >= currentWidth * 0.2 ||
-          (Math.abs(dx) > 20 && Math.abs(vx) > 0.34 && Math.sign(dx) === Math.sign(vx));
+        const effectiveDx = Math.abs(dx) > 6 ? dx - Math.sign(dx) * 6 : 0;
+        const candidate = page + Math.sign(effectiveDx);
+        const turns =
+          Math.abs(effectiveDx) >= currentWidth * 0.2 ||
+          (Math.abs(effectiveDx) > 20 &&
+            Math.abs(vx) > 0.34 &&
+            Math.sign(effectiveDx) === Math.sign(vx));
         if (turns && candidate >= 1 && candidate <= TOTAL_MUSHAF_PAGES) {
+          releaseVx.current = vx;
           if (destination === candidate) {
             setPaintVersion((version) => version + 1);
           }
           onRequestPage(candidate);
         } else {
+          releaseVx.current = 0;
           if (destination !== null) {
             onRequestPage(page);
           }
-          reset();
+          reset(vx);
         }
       },
       onPanResponderTerminate: () => {
         dragging.current = false;
-        gestureMoved.current = false;
-        reset();
+        releaseVx.current = 0;
+        reset(0);
       },
     });
   }, [offset, ready]);

@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -12,6 +11,7 @@ import {
 } from 'react-native';
 import { Mic, Search, Square, X } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
+import { getQpcTokensForAyah } from '@/data/mushafRepository';
 import { useI18n } from '@/i18n/useI18n';
 import {
   normalizeArabicSearchForms,
@@ -21,68 +21,99 @@ import {
   type QuranSearchResult,
 } from '@/state/quranSearch';
 import { FONT_FAMILIES, RADII, getRatilTokens, type ThemePalette } from '@/theme/tokens';
+import { QpcGlyphText, type QpcGlyphItem } from './QpcGlyphText';
 import { ReaderSheet } from './ReaderSheet';
 
-const EMPTY_TOKENS: readonly string[] = [];
-const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-
-function toArabicIndicDigits(value: number): string {
-  return String(value).replace(/\d/g, (d) => ARABIC_INDIC_DIGITS[Number(d)] ?? d);
-}
-
-function AyahSearchText({
-  text,
-  ayahNumber,
-  queryTokens,
-  inkColor,
-  accentColor,
+const SearchResultRow = React.memo(function SearchResultRow({
+  item,
+  theme,
+  highlightTokens,
   highlightBg,
   highlightText,
+  metaColor,
+  dirStyle,
+  textAlign,
+  pageLabel,
+  headerLabel,
+  onSelect,
 }: {
-  text: string;
-  ayahNumber: number;
-  queryTokens: readonly string[];
-  inkColor: string;
-  accentColor: string;
+  item: QuranSearchResult;
+  theme: ThemePalette;
+  highlightTokens: readonly string[];
   highlightBg: string;
   highlightText: string;
+  metaColor: string;
+  dirStyle: { direction: 'ltr' | 'rtl' };
+  textAlign: 'left' | 'right';
+  pageLabel: string;
+  headerLabel: string;
+  onSelect: (item: QuranSearchResult) => void;
 }) {
-  const words = useMemo(() => text.split(' '), [text]);
-  const marker = ` \u06DD${toArabicIndicDigits(ayahNumber)}`;
-
-  if (queryTokens.length === 0) {
-    return (
-      <Text numberOfLines={3} style={[styles.ayahText, { color: inkColor }]}>
-        {text}
-        <Text style={{ color: accentColor }}>{marker}</Text>
-      </Text>
-    );
-  }
+  const qpcItems = useMemo<QpcGlyphItem[]>(() => {
+    const raw = getQpcTokensForAyah(item.surah, item.ayah, {
+      includeMarker: true,
+      pageHint: item.page,
+    });
+    if (item.matchedBy !== 'text' || highlightTokens.length === 0) {
+      return raw;
+    }
+    return raw.map((entry) => {
+      if (entry.token.isMarkerOnly) return entry;
+      const forms = normalizeArabicSearchForms(entry.token.text);
+      const isHit = highlightTokens.some(
+        (tokStr) =>
+          (forms.stripped && forms.stripped.includes(tokStr)) ||
+          (forms.expanded && forms.expanded.includes(tokStr))
+      );
+      if (!isHit) return entry;
+      return {
+        ...entry,
+        highlightBg,
+        highlightColor: highlightText,
+      };
+    });
+  }, [highlightBg, highlightText, highlightTokens, item.ayah, item.matchedBy, item.page, item.surah]);
 
   return (
-    <Text numberOfLines={3} style={[styles.ayahText, { color: inkColor }]}>
-      {words.map((word, idx) => {
-        const forms = normalizeArabicSearchForms(word);
-        const isHit = queryTokens.some(
-          (tok) =>
-            (forms.stripped && forms.stripped.includes(tok)) ||
-            (forms.expanded && forms.expanded.includes(tok))
-        );
-        return (
-          <React.Fragment key={`${idx}:${word}`}>
-            {idx > 0 ? ' ' : null}
-            {isHit ? (
-              <Text style={{ backgroundColor: highlightBg, color: highlightText }}>{word}</Text>
-            ) : (
-              word
-            )}
-          </React.Fragment>
-        );
-      })}
-      <Text style={{ color: accentColor }}>{marker}</Text>
-    </Text>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${headerLabel}, ${pageLabel}`}
+      onPress={() => onSelect(item)}
+      style={({ pressed }) => [
+        styles.resultCard,
+        dirStyle,
+        { borderBottomColor: theme.border },
+        pressed && { backgroundColor: theme.accentSoft },
+      ]}
+    >
+      <View style={styles.resultTop}>
+        <Text style={[styles.resultMeta, { color: metaColor, textAlign }]}>{headerLabel}</Text>
+        <View style={styles.resultBadges}>
+          {item.matchedBy === 'voice' && item.confidence !== undefined && (
+            <View style={[styles.badge, { backgroundColor: theme.accentSoft }]}>
+              <Text style={[styles.badgeText, { color: metaColor }]}>
+                {Math.round(item.confidence * 100)}%
+              </Text>
+            </View>
+          )}
+          <View style={[styles.badge, { backgroundColor: theme.surfaceElevated }]}>
+            <Text style={[styles.badgeText, { color: theme.textMuted }]}>{pageLabel}</Text>
+          </View>
+        </View>
+      </View>
+      {qpcItems.length > 0 ? (
+        <QpcGlyphText
+          items={qpcItems}
+          theme={theme}
+          fontSize={22}
+          lineHeight={40}
+          maxLines={3}
+          align="right"
+        />
+      ) : null}
+    </Pressable>
   );
-}
+});
 
 export interface SearchSheetProps {
   visible: boolean;
@@ -359,10 +390,10 @@ export function SearchSheet({
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          initialNumToRender={10}
-          maxToRenderPerBatch={10}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={5}
+          maxToRenderPerBatch={3}
+          windowSize={3}
+          removeClippedSubviews
           ListEmptyComponent={
             <Text style={[styles.emptyText, { color: theme.textMuted, textAlign }]}>
               {isVoiceSearching
@@ -371,48 +402,23 @@ export function SearchSheet({
             </Text>
           }
           renderItem={({ item }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${formatSurahName(item.surah)} ${item.surah}:${item.ayah}, ${t('common.pageNum', { page: item.page })}`}
-              onPress={() => handleSelectResult(item)}
-              style={({ pressed }) => [
-                styles.resultCard,
-                dirStyle,
-                { borderBottomColor: theme.border },
-                pressed && { backgroundColor: theme.accentSoft },
-              ]}
-            >
-              <View style={styles.resultTop}>
-                <Text style={[styles.resultMeta, { color: tok.accentText, textAlign }]}>
-                  {item.matchedBy === 'page'
-                    ? `${t('common.pageNum', { page: item.page })} · ${formatSurahName(item.surah)} ${item.surah}:${item.ayah}`
-                    : `${formatSurahName(item.surah)} · ${item.surah}:${item.ayah}`}
-                </Text>
-                <View style={styles.resultBadges}>
-                  {item.matchedBy === 'voice' && item.confidence !== undefined && (
-                    <View style={[styles.badge, { backgroundColor: theme.accentSoft }]}>
-                      <Text style={[styles.badgeText, { color: tok.accentText }]}>
-                        {Math.round(item.confidence * 100)}%
-                      </Text>
-                    </View>
-                  )}
-                  <View style={[styles.badge, { backgroundColor: theme.surfaceElevated }]}>
-                    <Text style={[styles.badgeText, { color: theme.textMuted }]}>
-                      {t('common.pageNum', { page: item.page })}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-              <AyahSearchText
-                text={item.text}
-                ayahNumber={item.ayah}
-                queryTokens={item.matchedBy === 'text' ? highlightTokens : EMPTY_TOKENS}
-                inkColor={tok.mushafInk}
-                accentColor={tok.brandPrimary}
-                highlightBg={theme.accentSoft}
-                highlightText={tok.accentText}
-              />
-            </Pressable>
+            <SearchResultRow
+              item={item}
+              theme={theme}
+              highlightTokens={highlightTokens}
+              highlightBg={theme.accentSoft}
+              highlightText={tok.accentText}
+              metaColor={tok.accentText}
+              dirStyle={dirStyle}
+              textAlign={textAlign}
+              pageLabel={t('common.pageNum', { page: item.page })}
+              headerLabel={
+                item.matchedBy === 'page'
+                  ? `${t('common.pageNum', { page: item.page })} · ${formatSurahName(item.surah)} ${item.surah}:${item.ayah}`
+                  : `${formatSurahName(item.surah)} · ${item.surah}:${item.ayah}`
+              }
+              onSelect={handleSelectResult}
+            />
           )}
         />
       )}
@@ -545,12 +551,5 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILIES.monoMedium,
     fontSize: 11,
     fontVariant: ['tabular-nums'],
-  },
-  ayahText: {
-    fontFamily: FONT_FAMILIES.uthmanicHafs,
-    fontSize: 22,
-    lineHeight: 38,
-    textAlign: 'right',
-    writingDirection: 'rtl',
   },
 });
