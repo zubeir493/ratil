@@ -41,6 +41,16 @@ export function getPagerPaneKey(
   return retry?.page === item ? `${item}:${retry.count}` : item;
 }
 
+const PAGER_SPRING_CONFIG = {
+  stiffness: 320,
+  damping: 32,
+  mass: 1,
+  overshootClamping: true,
+  restDisplacementThreshold: 2,
+  restSpeedThreshold: 12,
+  useNativeDriver: true,
+} as const;
+
 export const MushafPager = React.memo(function MushafPager({
   page, destination, retry, width, height, backgroundColor, onRequestPage, onPageChange, onPageFailure, renderPage,
 }: MushafPagerProps) {
@@ -50,13 +60,14 @@ export const MushafPager = React.memo(function MushafPager({
   const motion = useRef<Animated.CompositeAnimation | null>(null);
   const dragging = useRef(false);
   const releaseVx = useRef(0);
+  const dragBasePage = useRef(page);
   const committing = useRef<{ from: number; to: number } | null>(null);
   const [warmForcedPage, setWarmForcedPage] = useState<number | null>(null);
   const reduced = useReducedMotion();
-  const live = useRef({ page, destination, width, onRequestPage, reduced });
+  const live = useRef({ page, destination, width, onRequestPage, onPageChange, reduced });
   useLayoutEffect(() => {
-    live.current = { page, destination, width, onRequestPage, reduced };
-  }, [page, destination, width, onRequestPage, reduced]);
+    live.current = { page, destination, width, onRequestPage, onPageChange, reduced };
+  }, [page, destination, width, onRequestPage, onPageChange, reduced]);
 
   // A change in viewport width changes the pixel origin of every page.
   useLayoutEffect(() => {
@@ -65,6 +76,7 @@ export const MushafPager = React.memo(function MushafPager({
     dragging.current = false;
     releaseVx.current = 0;
     committing.current = null;
+    dragBasePage.current = live.current.page;
     offset.setValue((live.current.page - 1) * width);
     return () => motion.current?.stop();
   }, [offset, width]);
@@ -115,14 +127,8 @@ export const MushafPager = React.memo(function MushafPager({
 
     const turn = Animated.spring(offset, {
       toValue: (destination - 1) * width,
-      stiffness: 280,
-      damping: 34,
-      mass: 1,
       velocity: vxPxPerSec,
-      overshootClamping: true,
-      restDisplacementThreshold: 0.5,
-      restSpeedThreshold: 0.5,
-      useNativeDriver: true,
+      ...PAGER_SPRING_CONFIG,
     });
     motion.current = turn;
     turn.start(({ finished }) => {
@@ -139,8 +145,8 @@ export const MushafPager = React.memo(function MushafPager({
 
   const pan = useMemo(() => {
     const reset = (vx = 0) => {
-      const { page, width: currentWidth, reduced } = live.current;
-      const origin = (page - 1) * currentWidth;
+      const { width: currentWidth, reduced } = live.current;
+      const origin = (dragBasePage.current - 1) * currentWidth;
       if (reduced) {
         offset.setValue(origin);
         return;
@@ -148,14 +154,8 @@ export const MushafPager = React.memo(function MushafPager({
       const velocityPxPerSec = Math.max(-3200, Math.min(3200, vx * 1000));
       const animation = Animated.spring(offset, {
         toValue: origin,
-        stiffness: 320,
-        damping: 36,
-        mass: 1,
         velocity: velocityPxPerSec,
-        overshootClamping: true,
-        restDisplacementThreshold: 0.5,
-        restSpeedThreshold: 0.5,
-        useNativeDriver: true,
+        ...PAGER_SPRING_CONFIG,
       });
       motion.current = animation;
       animation.start(() => {
@@ -168,29 +168,48 @@ export const MushafPager = React.memo(function MushafPager({
         Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) * 1.15,
       onPanResponderTerminationRequest: () => !dragging.current,
       onPanResponderGrant: () => {
-        motion.current?.stop();
-        motion.current = null;
-        committing.current = null;
+        const { page: currentPage, destination: currentDestination, width: currentWidth, onPageChange } =
+          live.current;
+        if (
+          motion.current !== null &&
+          currentDestination !== null &&
+          currentDestination !== currentPage
+        ) {
+          const base = currentDestination;
+          motion.current.stop();
+          motion.current = null;
+          committing.current = { from: currentPage, to: base };
+          offset.setValue((base - 1) * currentWidth);
+          onPageChange(base);
+          dragBasePage.current = base;
+        } else {
+          motion.current?.stop();
+          motion.current = null;
+          committing.current = null;
+          dragBasePage.current = currentPage;
+        }
         releaseVx.current = 0;
         dragging.current = true;
       },
       onPanResponderMove: (_, { dx }) => {
         if (!dragging.current) return;
-        const { page, width: currentWidth, reduced } = live.current;
+        const { width: currentWidth, reduced } = live.current;
+        const base = dragBasePage.current;
         const effectiveDx = Math.abs(dx) > 6 ? dx - Math.sign(dx) * 6 : 0;
-        const candidate = page + Math.sign(effectiveDx);
+        const candidate = base + Math.sign(effectiveDx);
         const canSlide =
           !reduced && effectiveDx !== 0 && candidate >= 1 && candidate <= TOTAL_MUSHAF_PAGES;
         const travel = canSlide
           ? Math.min(currentWidth, Math.abs(effectiveDx)) * Math.sign(effectiveDx)
           : 0;
-        offset.setValue((page - 1) * currentWidth + travel);
+        offset.setValue((base - 1) * currentWidth + travel);
       },
       onPanResponderRelease: (_, { dx, vx }) => {
         dragging.current = false;
-        const { page, destination, width: currentWidth, onRequestPage } = live.current;
+        const { destination, width: currentWidth, onRequestPage } = live.current;
+        const base = dragBasePage.current;
         const effectiveDx = Math.abs(dx) > 6 ? dx - Math.sign(dx) * 6 : 0;
-        const candidate = page + Math.sign(effectiveDx);
+        const candidate = base + Math.sign(effectiveDx);
         const turns =
           Math.abs(effectiveDx) >= currentWidth * 0.2 ||
           (Math.abs(effectiveDx) > 20 &&
@@ -205,7 +224,7 @@ export const MushafPager = React.memo(function MushafPager({
         } else {
           releaseVx.current = 0;
           if (destination !== null) {
-            onRequestPage(page);
+            onRequestPage(base);
           }
           reset(vx);
         }

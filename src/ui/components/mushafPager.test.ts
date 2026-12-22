@@ -131,6 +131,9 @@ describe('MushafPager blink-free window & QcfFontManager sync cache', () => {
     expect(pagerSrc).not.toContain('zPromotedPages');
     expect(pagerSrc).not.toContain('promoteTimers');
     expect(pagerSrc).not.toContain('settledPage');
+    expect(pagerSrc).toContain('dragBasePage');
+    expect(pagerSrc).toContain('restDisplacementThreshold: 2');
+    expect(pagerSrc).toContain('restSpeedThreshold: 12');
     expect(pagerSrc).toContain('zIndex: 0');
     expect(pagerSrc).toContain('transform: [{ translateX }]');
   });
