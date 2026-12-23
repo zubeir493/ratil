@@ -25,6 +25,7 @@ import {
   MAX_JUSTIFIED_GAP_EM,
   MIN_WORD_GAP_EM,
   computeTestFlowMetrics,
+  tokenAdvanceEm,
 } from '@/ui/components/mushafGeometry';
 
 export type TestScopeType = 'surah' | 'juz' | 'page-range' | 'weak-spots';
@@ -856,7 +857,7 @@ function computeReferenceWidestLineEm(lines: readonly MushafLine[]): number {
   for (const line of lines) {
     if (line.type !== 'text' || line.tokens.length === 0) continue;
     const width =
-      line.tokens.reduce((sum, token) => sum + token.advance / 1000, 0) +
+      line.tokens.reduce((sum, token) => sum + tokenAdvanceEm(token), 0) +
       (line.tokens.length - 1) * 0.14;
     if (width > widest) widest = width;
   }
@@ -1113,7 +1114,7 @@ export function reflowContinuousQuestionPageForWidth(
   // Wrap each word and ayah-end medallion independently (matching classic Madani Mushaf flow)
   // so a trailing marker that overflows never pulls the preceding word down and leaves a gap.
   for (const tok of allTokens) {
-    const tokEm = tok.advance / 1000;
+    const tokEm = tokenAdvanceEm(tok);
     const extraGap = curTokens.length > 0 ? gapEm : 0;
     if (curTokens.length > 0 && curEm + extraGap + tokEm > maxLineEm) {
       rawTextLines.push(curTokens);
@@ -1131,7 +1132,7 @@ export function reflowContinuousQuestionPageForWidth(
 
   rawTextLines.forEach((tokens, idx) => {
     const isLastText = idx === rawTextLines.length - 1;
-    const inkEm = tokens.reduce((sum, tok) => sum + tok.advance / 1000, 0);
+    const inkEm = tokens.reduce((sum, tok) => sum + tokenAdvanceEm(tok), 0);
     const gaps = tokens.length - 1;
     const minOccupiedEm = inkEm + Math.max(0, gaps) * gapEm;
     const justifiedGapEm =

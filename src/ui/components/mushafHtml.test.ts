@@ -2,7 +2,12 @@
 import { expect, it } from 'vitest';
 import { getMushafPage } from '@/data/mushafRepository';
 import { THEMES } from '@/ui/theme';
-import { measureMushaf } from './mushafGeometry';
+import {
+  HIZB_MARK_GAP_EM,
+  MIN_WORD_GAP_EM,
+  hasLeadingHizbMark,
+  measureMushaf,
+} from './mushafGeometry';
 import { createMushafHtml, mushafAppearanceScript, mushafLayoutScript } from './mushafHtml';
 
 it('reports a page painted only after fonts, geometry and masked appearance are applied', async () => {
@@ -359,6 +364,23 @@ it('overrides CPAL 14 to transparent, keeps 13 as normal ink, and separates lead
   expect(cps.length).toBeGreaterThanOrEqual(2);
   expect(html5).toContain('.hizb-mark {display:inline-block;margin-left:0.22em}');
   expect(html5).toContain(`<bdo dir="rtl"><span class="hizb-mark">${cps[0]}</span>${cps.slice(1).join('')}</bdo>`);
+});
+
+it('measures leading Hizb mark tokens with HIZB_MARK_GAP_EM and preserves gap to next word on Page 132', () => {
+  const page132 = getMushafPage(132);
+  const geometry = measureMushaf(page132, 390, 680);
+  const hizbIdx = geometry.words.findIndex(({ token }) => hasLeadingHizbMark(token));
+  expect(hizbIdx).toBeGreaterThanOrEqual(0);
+
+  const hizbWord = geometry.words[hizbIdx]!;
+  const nextWord = geometry.words[hizbIdx + 1]!;
+  expect(nextWord.top).toBe(hizbWord.top);
+
+  const expectedWidth = (hizbWord.token.advance / 1000 + HIZB_MARK_GAP_EM) * geometry.fontSize;
+  expect(hizbWord.width).toBeCloseTo(expectedWidth, 6);
+
+  const separation = hizbWord.left - (nextWord.left + nextWord.width);
+  expect(separation).toBeGreaterThanOrEqual(MIN_WORD_GAP_EM * geometry.fontSize - 1e-6);
 });
 
 it('plays hesitation draw animation once per span and preserves word-reveal / mistake-nudge across rapid paints', () => {

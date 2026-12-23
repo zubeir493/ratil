@@ -1,55 +1,55 @@
-import { ExpoConfig, ConfigContext } from 'expo/config';
+import { ExpoConfig, ConfigContext } from "expo/config";
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: 'Ratil',
-  slug: 'ratil',
-  version: '1.0.0',
+  name: "Ratil",
+  slug: "ratil",
+  version: "1.0.0",
   extra: {
     eas: {
-      projectId: '85bbc1a7-c530-47f7-8280-e4369aa98244',
+      projectId: "85bbc1a7-c530-47f7-8280-e4369aa98244",
     },
   },
-  orientation: 'portrait',
-  icon: './assets/icon.png',
-  userInterfaceStyle: 'automatic',
+  orientation: "portrait",
+  icon: "./assets/icon.png",
+  userInterfaceStyle: "automatic",
   ios: {
     supportsTablet: true,
-    bundleIdentifier: 'com.zubeyrpro.ratil',
+    bundleIdentifier: "com.zubeyrpro.ratil",
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSMicrophoneUsageDescription:
-        'Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.',
+        "Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.",
     },
   },
   android: {
-    package: 'com.zubeyrpro.ratil',
+    package: "com.zubeyrpro.ratil",
     adaptiveIcon: {
-      backgroundColor: '#4A1120',
-      foregroundImage: './assets/android-icon-foreground.png',
-      backgroundImage: './assets/android-icon-background.png',
-      monochromeImage: './assets/android-icon-monochrome.png',
+      backgroundColor: "#4A1120",
+      foregroundImage: "./assets/android-icon-foreground.png",
+      backgroundImage: "./assets/android-icon-background.png",
+      monochromeImage: "./assets/android-icon-monochrome.png",
     },
     predictiveBackGestureEnabled: false,
   },
   web: {
-    favicon: './assets/favicon.png',
+    favicon: "./assets/favicon.png",
   },
   plugins: [
-    'expo-dev-client',
+    "expo-dev-client",
     [
-      'expo-splash-screen',
+      "expo-splash-screen",
       {
-        backgroundColor: '#4A1120',
-        image: './assets/splash-transparent.png',
+        backgroundColor: "#4A1120",
+        image: "./assets/splash-transparent.png",
         imageWidth: 200,
       },
     ],
     [
-      'expo-build-properties',
+      "expo-build-properties",
       {
         android: {
-          buildArchs: ['arm64-v8a'], //, 'armeabi-v7a'], //When you build the .aab for Google Play later, change buildArchs to ['arm64-v8a', 'armeabi-v7a']
+          buildArchs: ["arm64-v8a", "armeabi-v7a"], //When you build the .aab for Google Play later, change buildArchs to ['arm64-v8a', 'armeabi-v7a']
           enableMinifyInReleaseBuilds: true,
           enableShrinkResourcesInReleaseBuilds: true,
           useLegacyPackaging: true,
@@ -57,7 +57,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     [
-      '@siteed/audio-studio',
+      "@siteed/audio-studio",
       {
         enableBackgroundAudio: false,
         enableNotifications: false,
@@ -69,16 +69,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
         iosConfig: {
           microphonePermission:
-            'Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.',
+            "Ratil listens to your Quran recitation on-device to track your position and flag memorization mistakes. Audio never leaves your device.",
         },
       },
     ],
-    'onnxruntime-react-native',
-    './plugins/withOnnxRuntimeFix',
-    'expo-sqlite',
-    'expo-sharing',
+    "onnxruntime-react-native",
+    "./plugins/withOnnxRuntimeFix",
+    "expo-sqlite",
+    "expo-sharing",
     [
-      'expo-audio',
+      "expo-audio",
       {
         enableBackgroundPlayback: true,
         enableBackgroundRecording: false,

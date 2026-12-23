@@ -1,6 +1,6 @@
 ﻿import type { ThemePalette } from '@/ui/theme';
 import type { MushafWordToken } from '@/data/mushafRepository';
-import type { measureMushaf } from './mushafGeometry';
+import { HIZB_MARK_GAP_EM, hasLeadingHizbMark, type measureMushaf } from './mushafGeometry';
 import type { WordErrorTone } from './WordToken';
 
 export interface WordAppearance {
@@ -98,7 +98,7 @@ function buildFontAndPaletteCss(family: string, suffix: string, fontData: string
 
 function encodeMushafTokenGlyphs(token: Pick<MushafWordToken, 'text' | 'glyphs'>): string {
   const encoded = Array.from(token.glyphs, (char) => `&#${char.codePointAt(0)};`);
-  if (token.text.trimStart().startsWith('۞') && encoded.length >= 2) {
+  if (hasLeadingHizbMark(token)) {
     return `<span class="hizb-mark">${encoded[0]}</span>${encoded.slice(1).join('')}`;
   }
   return encoded.join('');
@@ -188,7 +188,7 @@ ${paletteSelectors}
   transform:translateY(0);
   transition:opacity 200ms cubic-bezier(0.22,1,0.36,1), transform 220ms cubic-bezier(0.22,1,0.36,1);
 }
-.hizb-mark {display:inline-block;margin-left:0.22em}
+.hizb-mark {display:inline-block;margin-left:${HIZB_MARK_GAP_EM}em}
 @media (prefers-reduced-motion: no-preference) {
   @keyframes ratilHesitationDraw {from {transform:scaleX(0)} to {transform:scaleX(1)}}
   @keyframes ratilMistakeNudge {

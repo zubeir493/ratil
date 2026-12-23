@@ -2,6 +2,15 @@
 
 export const MIN_WORD_GAP_EM = 0.14;
 export const MAX_JUSTIFIED_GAP_EM = 0.78;
+export const HIZB_MARK_GAP_EM = 0.22;
+
+export function hasLeadingHizbMark(token: Pick<MushafWordToken, 'text' | 'glyphs'>): boolean {
+  return token.text.trimStart().startsWith('۞') && Array.from(token.glyphs).length >= 2;
+}
+
+export function tokenAdvanceEm(token: Pick<MushafWordToken, 'advance' | 'text' | 'glyphs'>): number {
+  return token.advance / 1000 + (hasLeadingHizbMark(token) ? HIZB_MARK_GAP_EM : 0);
+}
 
 export const MUSHAF_PAGE_TOP_PADDING = 12;
 export const MUSHAF_PAGE_FOOTER_HEIGHT = 28;
@@ -105,7 +114,7 @@ export function measureMushaf(
     page.referenceWidestLineEm ?? 0,
     ...page.lines.map((line) =>
       line.type === 'text'
-        ? line.tokens.reduce((sum, token) => sum + token.advance / 1000, 0) +
+        ? line.tokens.reduce((sum, token) => sum + tokenAdvanceEm(token), 0) +
           (line.tokens.length - 1) * MIN_WORD_GAP_EM
         : 0
     )
@@ -115,7 +124,7 @@ export function measureMushaf(
 
   page.lines.forEach((line, row) => {
     if (line.type !== 'text') return;
-    const inkWidth = line.tokens.reduce((sum, token) => sum + token.advance * fontSize / 1000, 0);
+    const inkWidth = line.tokens.reduce((sum, token) => sum + tokenAdvanceEm(token) * fontSize, 0);
     const gaps = line.tokens.length - 1;
     const minGap = fontSize * MIN_WORD_GAP_EM;
     const justifiedGap = (lineWidth - inkWidth - 2) / Math.max(1, gaps);
@@ -126,7 +135,7 @@ export function measureMushaf(
     let x = left + lineWidth - (line.centered ? (lineWidth - occupied) / 2 : 1);
 
     for (const token of line.tokens) {
-      const wordWidth = token.advance * fontSize / 1000;
+      const wordWidth = tokenAdvanceEm(token) * fontSize;
       words.push({ token, left: x - wordWidth, top: top + row * rowHeight, width: wordWidth });
       x -= wordWidth + gap;
     }

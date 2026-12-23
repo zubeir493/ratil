@@ -1,6 +1,7 @@
 export interface LogoContour { readonly d: string; readonly perimeter: number; }
 export interface CalligraphyStroke {
   readonly id: string;
+  readonly contourIndex: number;
   readonly d: string;
   readonly width: number;
   readonly length: number;
@@ -50,15 +51,15 @@ export const RATIL_LOGO_CONTOURS: readonly LogoContour[] = [
 export const RATIL_LOGO_CLIP_PATH = RATIL_LOGO_CONTOURS.map((c) => c.d).join(' ');
 
 export const RATIL_LOGO_STROKES: readonly CalligraphyStroke[] = [
-  { id: 'ra', d: 'M408 122 C432 182 454 222 418 258 C374 298 302 326 234 345', width: 68, length: 345, t0: 0.0, t1: 0.24 },
-  { id: 'fatha', d: 'M436 47 L345 97', width: 30, length: 108, t0: 0.16, t1: 0.28 },
-  { id: 'ta', d: 'M348 164 C354 214 344 252 296 250 C252 248 228 232 210 214', width: 66, length: 205, t0: 0.24, t1: 0.42 },
-  { id: 'lam', d: 'M198 6 C204 88 206 172 210 226 C204 278 156 306 92 312 C28 318 14 274 22 214 C28 176 44 148 58 118', width: 80, length: 615, t0: 0.36, t1: 0.72 },
-  { id: 'dot1', d: 'M330 118 L296 126', width: 50, length: 38, t0: 0.56, t1: 0.65 },
-  { id: 'dot2', d: 'M284 120 L252 126', width: 50, length: 35, t0: 0.62, t1: 0.71 },
-  { id: 'shadda', d: 'M316 26 C312 64 298 68 290 42 C282 68 264 68 258 22', width: 28, length: 125, t0: 0.66, t1: 0.8 },
-  { id: 'mark_ta', d: 'M296 166 C284 188 282 206 292 222', width: 34, length: 62, t0: 0.72, t1: 0.82 },
-  { id: 'kasra', d: 'M242 296 L158 344', width: 32, length: 100, t0: 0.76, t1: 0.86 },
-  { id: 'ornament', d: 'M158 172 C146 196 132 224 120 228 C108 214 96 196 86 180', width: 36, length: 132, t0: 0.8, t1: 0.91 },
-  { id: 'damma', d: 'M154 64 C122 64 96 80 86 98 C104 96 132 104 156 116', width: 38, length: 145, t0: 0.84, t1: 0.96 },
+  { id: 'ra', contourIndex: 5, d: 'M405 114 C426 164 446 212 430 242 C408 278 326 318 228 345', width: 62, length: 365, t0: 0, t1: 0.19 },
+  { id: 'ta', contourIndex: 0, d: 'M346 154 C356 198 356 236 336 250 C310 264 268 265 226 256', width: 44, length: 215, t0: 0.2, t1: 0.33 },
+  { id: 'lam', contourIndex: 0, d: 'M196 4 C205 84 212 166 214 230 C206 278 152 310 80 314 C24 316 14 270 18 224 C22 184 36 140 50 86', width: 74, length: 672, t0: 0.34, t1: 0.59 },
+  { id: 'fatha', contourIndex: 2, d: 'M438 45 L341 96', width: 32, length: 110, t0: 0.63, t1: 0.68 },
+  { id: 'dot1', contourIndex: 4, d: 'M338 108 L294 136', width: 36, length: 53, t0: 0.69, t1: 0.73 },
+  { id: 'dot2', contourIndex: 4, d: 'M290 110 L244 138', width: 38, length: 54, t0: 0.73, t1: 0.77 },
+  { id: 'shadda', contourIndex: 1, d: 'M308 16 C314 52 304 68 292 60 C286 50 286 30 284 20 C286 54 276 70 264 66 C258 58 260 36 262 22', width: 26, length: 201, t0: 0.77, t1: 0.84 },
+  { id: 'mark_ta', contourIndex: 7, d: 'M294 164 C284 184 280 204 288 216 C294 218 299 208 301 196', width: 24, length: 81, t0: 0.84, t1: 0.88 },
+  { id: 'kasra', contourIndex: 8, d: 'M244 295 L156 344', width: 30, length: 101, t0: 0.88, t1: 0.92 },
+  { id: 'sukun', contourIndex: 3, d: 'M88 78 C108 66 136 66 146 76 C148 86 122 100 82 118', width: 34, length: 141, t0: 0.92, t1: 0.96 },
+  { id: 'ornament', contourIndex: 6, d: 'M156 170 C138 172 130 198 122 234 C114 208 104 186 84 178', width: 34, length: 147, t0: 0.95, t1: 1 },
 ];

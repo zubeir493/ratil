@@ -14,6 +14,7 @@ import Animated, {
 import Svg, { ClipPath, Defs, G, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import {
   RATIL_LOGO_CLIP_PATH,
+  RATIL_LOGO_CONTOURS,
   RATIL_LOGO_STROKES,
   RATIL_LOGO_VIEWBOX,
   type CalligraphyStroke,
@@ -41,39 +42,45 @@ export interface RatilOpeningScreenProps {
 
 interface DrawnStrokeProps {
   stroke: CalligraphyStroke;
+  clipId: string;
   progress: SharedValue<number>;
 }
 
-function DrawnStroke({ stroke, progress }: DrawnStrokeProps) {
-  const dashSpan = stroke.length + 24;
+function DrawnStroke({ stroke, clipId, progress }: DrawnStrokeProps) {
+  const dashSpan = stroke.length + 12;
   const dashArray = useMemo(() => `${dashSpan} ${dashSpan}`, [dashSpan]);
   const span = Math.max(0.01, stroke.t1 - stroke.t0);
 
   const ivoryBodyProps = useAnimatedProps(() => {
-    const local = Math.max(0, Math.min(1, (progress.value - stroke.t0) / span));
+    const raw = Math.max(0, Math.min(1, (progress.value - stroke.t0) / span));
+    // Per-stroke quadratic ease-in-out gives each qalam stroke organic nib acceleration.
+    const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
     return {
-      strokeDashoffset: dashSpan * (1 - local),
-      opacity: local <= 0.004 ? 0 : 1,
+      strokeDashoffset: dashSpan * (1 - eased),
+      opacity: raw <= 0.002 ? 0 : 1,
     };
   });
 
   return (
-    <AnimatedPath
-      d={stroke.d}
-      fill="none"
-      stroke={BRAND_IVORY}
-      strokeWidth={stroke.width}
-      strokeDasharray={dashArray}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      animatedProps={ivoryBodyProps}
-    />
+    <G clipPath={`url(#${clipId})`}>
+      <AnimatedPath
+        d={stroke.d}
+        fill="none"
+        stroke={BRAND_IVORY}
+        strokeWidth={stroke.width}
+        strokeDasharray={dashArray}
+        strokeLinecap="butt"
+        strokeLinejoin="round"
+        animatedProps={ivoryBodyProps}
+      />
+    </G>
   );
 }
 
 /**
- * Branded burgundy launch screen that draws the Arabic `رَتِّلْ` wordmark
- * sequentially from right to left across each letter and harakah.
+ * Branded burgundy launch screen that writes the Arabic `رَتِّلْ` wordmark
+ * right-to-left with a qalam cadence: consonant skeleton (ر → تـ → ل) first,
+ * followed by dots, harakat, and ornaments right-to-left.
  */
 export function RatilOpeningScreen({
   readyToExit,
@@ -84,7 +91,6 @@ export function RatilOpeningScreen({
   const reduced = useReducedMotion();
   const baseId = useId().replace(/:/g, '_');
   const gradId = `bg_${baseId}`;
-  const clipId = `clip_${baseId}`;
 
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -95,7 +101,7 @@ export function RatilOpeningScreen({
 
   const drawProgress = useSharedValue(reduced ? 1 : 0);
   const settleOpacity = useSharedValue(reduced ? 1 : 0);
-  const logoScale = useSharedValue(reduced ? 1 : 0.96);
+  const logoScale = useSharedValue(reduced ? 1 : 0.965);
   const containerOpacity = useSharedValue(1);
 
   useEffect(() => {
@@ -120,11 +126,12 @@ export function RatilOpeningScreen({
       return;
     }
 
+    // Linear master clock so each stroke's own [t0, t1] window and quadratic ease govern rhythm.
     drawProgress.value = withTiming(
       1,
       {
-        duration: 1450,
-        easing: Easing.bezier(0.24, 0.88, 0.28, 1),
+        duration: 1800,
+        easing: Easing.linear,
       },
       (finished) => {
         if (finished) runOnJS(notifyDrawComplete)();
@@ -132,13 +139,13 @@ export function RatilOpeningScreen({
     );
 
     settleOpacity.value = withDelay(
-      1260,
-      withTiming(1, { duration: 280, easing: Easing.out(Easing.cubic) })
+      1660,
+      withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) })
     );
 
     logoScale.value = withSequence(
-      withTiming(1.012, { duration: 1380, easing: Easing.out(Easing.cubic) }),
-      withTiming(1, { duration: 280, easing: Easing.inOut(Easing.cubic) })
+      withTiming(1.008, { duration: 1700, easing: Easing.out(Easing.cubic) }),
+      withTiming(1, { duration: 260, easing: Easing.inOut(Easing.cubic) })
     );
   }, [drawProgress, logoScale, reduced, settleOpacity, started]);
 
@@ -146,7 +153,7 @@ export function RatilOpeningScreen({
     if (!started || !readyToExit || !drawCompleted) return;
 
     const notifyComplete = () => onCompleteRef.current();
-    const minDelayMs = reduced ? 240 : 230;
+    const minDelayMs = reduced ? 240 : 220;
     const timer = setTimeout(() => {
       containerOpacity.value = withTiming(
         0,
@@ -196,16 +203,21 @@ export function RatilOpeningScreen({
       <Animated.View renderToHardwareTextureAndroid style={[styles.logoBox, logoWrapStyle]}>
         <Svg width={216} height={167} viewBox={RATIL_LOGO_VIEWBOX}>
           <Defs>
-            <ClipPath id={clipId}>
-              <Path d={RATIL_LOGO_CLIP_PATH} clipRule="nonzero" />
-            </ClipPath>
+            {RATIL_LOGO_CONTOURS.map((contour, index) => (
+              <ClipPath key={index} id={`clip_${baseId}_${index}`}>
+                <Path d={contour.d} clipRule="nonzero" />
+              </ClipPath>
+            ))}
           </Defs>
 
-          <G clipPath={`url(#${clipId})`}>
-            {RATIL_LOGO_STROKES.map((stroke) => (
-              <DrawnStroke key={stroke.id} stroke={stroke} progress={drawProgress} />
-            ))}
-          </G>
+          {RATIL_LOGO_STROKES.map((stroke) => (
+            <DrawnStroke
+              key={stroke.id}
+              stroke={stroke}
+              clipId={`clip_${baseId}_${stroke.contourIndex}`}
+              progress={drawProgress}
+            />
+          ))}
 
           <AnimatedPath
             d={RATIL_LOGO_CLIP_PATH}
