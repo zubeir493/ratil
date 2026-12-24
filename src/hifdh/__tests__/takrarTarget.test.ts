@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createEngine, loadReferenceIndex } from '@tilawa/core';
-import refV3 from '../../../node_modules/@tilawa/core/assets/ref-v3.json';
+import { MODEL_REGISTRY, createEngine, loadReferenceIndex, type ReferenceAssetV6 } from '@tilawa/core';
+import refV6Json from '../../../node_modules/@tilawa/core/assets/ref-v6-45.json';
+const refV6 = refV6Json as unknown as ReferenceAssetV6;
 import { getMushafPage } from '@/data/mushafRepository';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
 import {
@@ -50,23 +51,18 @@ function makeEvidenceFromWords(
 
 let cachedRef: ReturnType<typeof loadReferenceIndex> | null = null;
 function getRef() {
-  cachedRef ??= loadReferenceIndex(refV3);
+  cachedRef ??= loadReferenceIndex(refV6);
   return cachedRef;
 }
 
 function createMockTilawaEngine(ref: ReturnType<typeof loadReferenceIndex>) {
   const model = {
     manifest: {
+      ...MODEL_REGISTRY.tiers[0]!.manifest,
       id: 'mock',
-      version: '1',
       inventory: ref.inventoryId,
-      sampleRate: 16000,
-      frameMs: 40,
-      window: 1,
-      shift: 1,
-      fbank: { mels: 80 },
-      tokens: [...ref.tokens],
-      states: [],
+      tokens: [...ref.tokens].join(''),
+      vocabSize: ref.tokens.size + 1,
     },
     supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
     backend: { run: async () => ({}), release: async () => {} },
@@ -215,7 +211,20 @@ describe('Recite Target Scopes & Real Tilawa Takrar Counting', () => {
         sf = ev.nextFrame;
         session.pushEvidence(ev as never);
       }
-      sf += 30;
+      const pauseFrames = 30;
+      session.pushEvidence({
+        inventory: ref.inventoryId,
+        frameMs: 40,
+        phonemes: [],
+        posteriors: {
+          k: 5,
+          startFrame: sf,
+          nFrames: pauseFrames,
+          ids: new Array(pauseFrames * 5).fill(0),
+          probs: new Array(pauseFrames * 5).fill(-0.1),
+        },
+      } as never);
+      sf += pauseFrames;
     }
     session.endEvidence();
 
@@ -288,7 +297,20 @@ describe('Recite Target Scopes & Real Tilawa Takrar Counting', () => {
         sf = ev.nextFrame;
         session.pushEvidence(ev as never);
       }
-      sf += 30;
+      const pauseFrames = 30;
+      session.pushEvidence({
+        inventory: ref.inventoryId,
+        frameMs: 40,
+        phonemes: [],
+        posteriors: {
+          k: 5,
+          startFrame: sf,
+          nFrames: pauseFrames,
+          ids: new Array(pauseFrames * 5).fill(0),
+          probs: new Array(pauseFrames * 5).fill(-0.1),
+        },
+      } as never);
+      sf += pauseFrames;
     }
     session.endEvidence();
 

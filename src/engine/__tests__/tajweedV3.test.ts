@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CheckerEvent } from '@tilawa/core';
 import {
   buildModelDescriptors,
+  buildVerifierDescriptor,
   LEGACY_MODEL_CACHE_DIR_NAMES,
   ModelManager,
   type ModelFileSystem,
@@ -42,48 +43,29 @@ function makeCheckerEvent(
   };
 }
 
-describe('Tilawa v3-lite & Opt-In Tajweed / Pronunciation Checking', () => {
-  it('validates v3-lite manifest dimensions (l256 cache + speech_state + articulatory heads)', () => {
-    const { lite, full } = buildModelDescriptors();
-    expect(lite.id).toBe('tilawa-v3-lite-c16-l256-int8');
-    expect(full.id).toBe('tilawa-v3-full-c16-l256-int8');
-    const rawManifest = lite.manifest as unknown as { leftContext?: number; vocab?: string };
-    expect(rawManifest.leftContext).toBe(256);
-    expect(rawManifest.vocab).toBe('tilawa-atomic-v3');
-    expect(lite.manifest.inventory).toBe('tilawa-atomic-v3');
+describe('Tilawa v6-lite & Opt-In Tajweed / Pronunciation Checking', () => {
+  it('validates v6-lite + verifier manifest dimensions (4-head stream + local bidirectional verifier)', () => {
+    const { lite } = buildModelDescriptors();
+    const verifier = buildVerifierDescriptor();
+    expect(lite.id).toBe('tilawa-v6-lite-int8');
+    expect(lite.manifest.schema).toBe(3);
+    expect(lite.manifest.inventory).toBe('tilawa-hafs-v6-45');
+    expect(lite.manifest.vocabSize).toBe(45);
     expect(lite.manifest.auxFrameMs).toBe(20);
+    expect(lite.manifest.leftContextFrames20ms).toBe(128);
+    expect(lite.manifest.outputNames.slice(0, 4)).toEqual([
+      'stream_phonemes',
+      'vad_probs',
+      'prosody_holds',
+      'signal_quality',
+    ]);
+    expect(lite.manifest.stateShapes.length).toBeGreaterThan(0);
 
-    const headNames = new Set(Object.keys(lite.manifest.heads ?? {}));
-    expect(headNames.has('speech_state')).toBe(true);
-    expect(headNames.has('tafkheem')).toBe(true);
-    expect(headNames.has('ghunna')).toBe(true);
-    expect(headNames.has('qalqalah')).toBe(true);
-    expect(headNames.has('gem')).toBe(true);
-    expect(headNames.has('boundary')).toBe(true);
-    expect(headNames.has('conf')).toBe(true);
-
-    // Encoder cache states match tilawa-v3-lite-c16-l256-int8 multi-stack Zipformer shapes
-    const attnCacheStates = lite.manifest.states.filter((s) =>
-      s.name.startsWith('cached_key_')
-    );
-    expect(attnCacheStates.length).toBeGreaterThan(0);
-    // Lower Zipformer stacks carry full l256 (256-frame) left-context; deeper stacks downsample cleanly
-    expect(attnCacheStates[0]!.shape).toEqual([256, 1, 128]);
-    expect(attnCacheStates.some((s) => s.shape[0] === 256)).toBe(true);
-    for (const s of attnCacheStates) {
-      expect(s.shape.length).toBe(3);
-      expect(s.shape[0]).toBeGreaterThanOrEqual(32);
-    }
-    const convCacheStates = lite.manifest.states.filter((s) =>
-      s.name.startsWith('cached_conv1_')
-    );
-    expect(convCacheStates.length).toBeGreaterThan(0);
-    for (const s of convCacheStates) {
-      expect(s.shape.length).toBe(3);
-      expect(s.shape[0]).toBe(1);
-      expect(s.shape[1]).toBeGreaterThanOrEqual(192);
-      expect([7, 15]).toContain(s.shape[2]);
-    }
+    expect(verifier.id).toBe('tilawa-v6-verifier-int8');
+    expect(verifier.manifest.schema).toBe('tilawa.v6.verifier/1');
+    expect(verifier.manifest.inventory).toBe('tilawa-hafs-v6-45');
+    expect(verifier.manifest.vocabSize).toBe(45);
+    expect(verifier.manifest.tokens).toBe(lite.manifest.tokens);
   });
 
   it('cleans up stale v1/v2 cached model directories on first v3 load', () => {

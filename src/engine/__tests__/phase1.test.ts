@@ -10,6 +10,7 @@ import {
   ModelDownloadPausedError,
   ModelManager,
   buildModelDescriptors,
+  buildVerifierDescriptor,
   getRecommendedModelTier,
   stripFileScheme,
   type DownloadTaskHandle,
@@ -160,14 +161,17 @@ function createMemoryModelFs(
 }
 
 describe('Phase 1 — ModelManager', () => {
-  it('exposes exact v3 lite and full model descriptors from Tilawa registry and defaults phones to lite', () => {
+  it('exposes exact v6 lite & verifier descriptors from Tilawa registry and defaults phones to lite', () => {
     const descriptors = buildModelDescriptors();
-    expect(descriptors.lite.id).toBe('tilawa-v3-lite-c16-l256-int8');
-    expect(descriptors.lite.version).toBe('1');
-    expect(descriptors.lite.bytes).toBe(24869045);
+    const verifier = buildVerifierDescriptor();
+    expect(descriptors.lite.id).toBe('tilawa-v6-lite-int8');
+    expect(descriptors.lite.version).toBe('2');
+    expect(descriptors.lite.bytes).toBe(25730001);
     expect(descriptors.lite.sha256).toHaveLength(64);
-    expect(descriptors.full.id).toBe('tilawa-v3-full-c16-l256-int8');
-    expect(descriptors.full.bytes).toBe(68114094);
+    expect(verifier.id).toBe('tilawa-v6-verifier-int8');
+    expect(verifier.version).toBe('2');
+    expect(verifier.bytes).toBe(13692713);
+    expect(verifier.sha256).toHaveLength(64);
     expect(getRecommendedModelTier()).toBe('lite');
     expect(DEFAULT_INTRA_OP_THREADS).toBeGreaterThanOrEqual(2);
     expect(DEFAULT_INTRA_OP_THREADS).toBeLessThanOrEqual(4);
@@ -180,8 +184,10 @@ describe('Phase 1 — ModelManager', () => {
 
   it('downloads, verifies SHA-256, caches, and rejects corrupt payloads', async () => {
     const lite = buildModelDescriptors().lite;
+    const verifier = buildVerifierDescriptor();
     const mockFs = createMemoryModelFs({
       [lite.url]: { bytes: lite.bytes, sha256: lite.sha256 },
+      [verifier.url]: { bytes: verifier.bytes, sha256: verifier.sha256 },
     });
     const manager = new ModelManager({ fs: mockFs.fs });
 
@@ -191,15 +197,18 @@ describe('Phase 1 — ModelManager', () => {
     });
     expect(first.fromCache).toBe(false);
     expect(first.sha256).toBe(lite.sha256);
+    expect(first.verifierSha256).toBe(verifier.sha256);
     expect(phases).toContain('downloading');
     expect(phases).toContain('verifying');
     expect(phases.at(-1)).toBe('ready');
 
     const second = await manager.ensureModel('lite');
     expect(second.fromCache).toBe(true);
+    expect(second.verifierFromCache).toBe(true);
 
     const badFs = createMemoryModelFs({
       [lite.url]: { bytes: lite.bytes, sha256: '0'.repeat(64) },
+      [verifier.url]: { bytes: verifier.bytes, sha256: verifier.sha256 },
     });
     const badManager = new ModelManager({ fs: badFs.fs });
     await expect(badManager.ensureModel('lite')).rejects.toBeInstanceOf(
@@ -210,8 +219,10 @@ describe('Phase 1 — ModelManager', () => {
 
   it('supports pausing and resuming an interrupted download', async () => {
     const lite = buildModelDescriptors().lite;
+    const verifier = buildVerifierDescriptor();
     const mem = createMemoryModelFs({
       [lite.url]: { bytes: lite.bytes, sha256: lite.sha256, supportsPause: true },
+      [verifier.url]: { bytes: verifier.bytes, sha256: verifier.sha256 },
     });
     const manager = new ModelManager({ fs: mem.fs });
 
@@ -231,15 +242,19 @@ describe('Phase 1 — ModelManager', () => {
     const resumed = await manager.ensureModel('lite');
     expect(resumed.fromCache).toBe(false);
     expect(resumed.sha256).toBe(lite.sha256);
+    expect(resumed.verifierSha256).toBe(verifier.sha256);
     expect(mem.resumeCalls).toBe(1);
     expect((await manager.getModelState('lite')).status).toBe('verified');
   });
 
-  it('installs bundled Lite v3 offline on first launch, verifies SHA-256, and reuses disk cache thereafter', async () => {
+  it('installs bundled Lite v6 + verifier offline on first launch, verifies SHA-256, and reuses disk cache thereafter', async () => {
     const lite = buildModelDescriptors().lite;
-    const bundledUri = 'file:///bundle/assets/tilawa-v3-lite-c16-l256-int8-1.onnx';
+    const verifier = buildVerifierDescriptor();
+    const bundledUri = 'file:///bundle/assets/tilawa-v6-lite-int8-2.onnx';
+    const bundledVerifierUri = 'file:///bundle/assets/tilawa-v6-verifier-int8-2.onnx';
     const mem = createMemoryModelFs({
       [bundledUri]: { bytes: lite.bytes, sha256: lite.sha256 },
+      [bundledVerifierUri]: { bytes: verifier.bytes, sha256: verifier.sha256 },
     });
     const manager = new ModelManager({ fs: mem.fs });
     let resolveCalls = 0;
@@ -249,11 +264,14 @@ describe('Phase 1 — ModelManager', () => {
         resolveCalls += 1;
         return bundledUri;
       },
+      resolveBundledVerifierUri: async () => bundledVerifierUri,
     });
     expect(first.tier).toBe('lite');
     expect(first.fromCache).toBe(false);
-    expect(first.bytes).toBe(24869045);
+    expect(first.bytes).toBe(25730001);
     expect(first.sha256).toBe(lite.sha256);
+    expect(first.verifierBytes).toBe(13692713);
+    expect(first.verifierSha256).toBe(verifier.sha256);
     expect(resolveCalls).toBe(1);
 
     const second = await manager.ensureBundledLiteModel({
@@ -261,18 +279,22 @@ describe('Phase 1 — ModelManager', () => {
         resolveCalls += 1;
         return bundledUri;
       },
+      resolveBundledVerifierUri: async () => bundledVerifierUri,
     });
     expect(second.fromCache).toBe(true);
+    expect(second.verifierFromCache).toBe(true);
     expect(second.sha256).toBe(lite.sha256);
     expect(resolveCalls).toBe(1);
 
     const corruptFs = createMemoryModelFs({
       [bundledUri]: { bytes: lite.bytes, sha256: 'f'.repeat(64) },
+      [bundledVerifierUri]: { bytes: verifier.bytes, sha256: verifier.sha256 },
     });
     const corruptManager = new ModelManager({ fs: corruptFs.fs });
     await expect(
       corruptManager.ensureBundledLiteModel({
         resolveBundledAssetUri: async () => bundledUri,
+        resolveBundledVerifierUri: async () => bundledVerifierUri,
       })
     ).rejects.toBeInstanceOf(ModelIntegrityError);
     expect((await corruptManager.getModelState('lite')).status).toBe('missing');
@@ -325,6 +347,7 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
     expect(computeRtf(50, 0)).toBe(0);
 
     const descriptor = buildModelDescriptors().lite;
+    const verifierDescriptor = buildVerifierDescriptor();
     const providerAttempts: string[][] = [];
 
     class FakeTensor {
@@ -341,31 +364,51 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
     const fakeOrt: OrtModule = {
       Tensor: FakeTensor as unknown as OrtModule['Tensor'],
       InferenceSession: {
-        async create(_model, options) {
+        async create(model, options) {
           const eps = ((options as { executionProviders?: string[] })?.executionProviders) ?? [];
-          providerAttempts.push(eps);
-          if (eps.includes('xnnpack')) {
-            throw new Error('XNNPACK unavailable in mock');
+          const isVerifier = typeof model === 'string' && model.includes('verifier');
+          if (!isVerifier) {
+            providerAttempts.push(eps);
+            if (eps.includes('xnnpack')) {
+              throw new Error('XNNPACK unavailable in mock');
+            }
           }
           return {
             async run() {
               fakeClock += 12; // simulate 12ms native ORT execution
+              if (isVerifier) {
+                const vocab = verifierDescriptor.manifest.vocabSize;
+                return {
+                  verifier_phonemes: { type: 'float32', data: new Float32Array(vocab), dims: [1, 1, vocab] },
+                  verifier_holds: { type: 'float32', data: new Float32Array(3), dims: [1, 1, 3] },
+                  verifier_quality: { type: 'float32', data: new Float32Array(2), dims: [1, 1, 2] },
+                };
+              }
               const out: Record<string, { type: string; data: unknown; dims: readonly number[] }> = {};
-              const vocab = descriptor.manifest.tokens.length + 1;
-              const frames = 8;
+              const vocab = descriptor.manifest.vocabSize;
+              const frames = descriptor.manifest.chunkFrames20ms >> 1;
+              const frames20 = descriptor.manifest.chunkFrames20ms;
               const lp = new Float32Array(frames * vocab).fill(-10);
               for (let t = 0; t < frames; t++) {
                 lp[t * vocab] = -0.01; // blank token dominates on silence
               }
-              out.log_probs = { type: 'float32', data: lp, dims: [frames, vocab] };
-              for (const s of descriptor.manifest.states) {
-                const n = s.shape.reduce((a, b) => a * b, 1);
-                out[`new_${s.name}`] = {
-                  type: s.dtype,
-                  data: new Float32Array(n),
-                  dims: s.shape,
-                };
+              const vad = new Float32Array(frames20 * 3).fill(-10);
+              for (let t = 0; t < frames20; t++) {
+                vad[t * 3] = -0.01; // pause state
               }
+              out.stream_phonemes = { type: 'float32', data: lp, dims: [1, frames, vocab] };
+              out.vad_probs = { type: 'float32', data: vad, dims: [1, frames20, 3] };
+              out.prosody_holds = { type: 'float32', data: new Float32Array(frames20 * 3), dims: [1, frames20, 3] };
+              out.signal_quality = { type: 'float32', data: new Float32Array(frames * 2), dims: [1, frames, 2] };
+              descriptor.manifest.stateShapes.forEach((sh, idx) => {
+                const dtype = descriptor.manifest.stateDtypes[idx] ?? 'float32';
+                const n = sh.reduce((a, b) => a * b, 1);
+                out[descriptor.manifest.outputNames[idx + 4]!] = {
+                  type: dtype,
+                  data: dtype === 'int64' ? new BigInt64Array(n) : new Float32Array(n),
+                  dims: sh,
+                };
+              });
               return out;
             },
             async release() {},
@@ -384,6 +427,9 @@ describe('Phase 1 — RecitationEngineAdapter & RTF', () => {
       modelPath: '/tmp/model.onnx',
       descriptor,
       sha256: descriptor.sha256,
+      verifierPath: '/tmp/verifier.onnx',
+      verifierDescriptor,
+      verifierSha256: verifierDescriptor.sha256,
       providers: ['xnnpack', 'cpu'],
     });
 

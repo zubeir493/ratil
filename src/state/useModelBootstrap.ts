@@ -60,6 +60,10 @@ export function useModelBootstrap() {
               modelPath: ensured.localPath,
               descriptor: ensured.descriptor,
               sha256: ensured.sha256,
+              verifierPath: ensured.verifierLocalPath,
+              verifierDescriptor: ensured.verifierDescriptor,
+              verifierSha256: ensured.verifierSha256,
+              gate: ensured.gate,
             });
             if (unmountedRef.current || preparingEpochRef.current !== jobEpoch) {
               return false;

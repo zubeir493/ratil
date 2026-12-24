@@ -20,7 +20,7 @@
     "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@expo/vector-icons": "^15.1.1",
     "@siteed/audio-studio": "^3.2.2",
-    "@tilawa/core": "2.5.0",
+    "@tilawa/core": "^3.0.0",
     "expo": "~58.1.0",
     "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",

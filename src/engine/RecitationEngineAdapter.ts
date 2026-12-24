@@ -1,7 +1,9 @@
 import { Platform } from 'react-native';
 import {
   createEngine,
+  createV6Verifier,
   loadReferenceIndex,
+  MODEL_REGISTRY,
   ortBackend,
   type CapabilityEvent,
   type CheckerEvent,
@@ -12,20 +14,21 @@ import {
   type OrtModule,
   type PhraseAsset,
   type ReferenceAsset,
-  type ReferenceAssetV3,
+  type ReferenceAssetV6,
   type ReferenceIndex,
   type SessionPolicy,
   type SessionState,
   type TilawaModelInfo,
   type TilawaSession,
+  type V6GateConfig,
   type WordRef,
 } from '@tilawa/core';
 import phrasesAsset from '@tilawa/core/assets/phrases-v1.json';
-import referenceV3Asset from '@tilawa/core/assets/ref-v3.json';
-import type { ModelDescriptor, ModelTierId } from './ModelManager';
+import referenceV6Asset from '@tilawa/core/assets/ref-v6-45.json';
+import type { ModelDescriptor, ModelTierId, VerifierDescriptor } from './ModelManager';
 
-export type AnyReferenceAsset = ReferenceAsset | ReferenceAssetV3;
-const REF_V3: AnyReferenceAsset = referenceV3Asset as ReferenceAssetV3;
+export type AnyReferenceAsset = ReferenceAsset | ReferenceAssetV6;
+const REF_V6: AnyReferenceAsset = referenceV6Asset as unknown as ReferenceAssetV6;
 
 export type EngineRuntimeKind =
   | 'onnxruntime-react-native'
@@ -36,6 +39,10 @@ export interface EngineInitConfig {
   modelPath: string;
   descriptor: ModelDescriptor;
   sha256: string;
+  verifierPath: string;
+  verifierDescriptor: VerifierDescriptor;
+  verifierSha256: string;
+  gate?: V6GateConfig;
   threads?: number;
   providers?: string[];
   recordEvidence?: boolean;
@@ -417,7 +424,7 @@ export function defaultThreadsForPlatform(): number {
 }
 
 export function referenceAssetForInventory(_inventoryId?: string): AnyReferenceAsset {
-  return REF_V3;
+  return REF_V6;
 }
 
 export interface NativeOrtLoaderDeps {
@@ -597,7 +604,7 @@ class TilawaSessionWrapper implements RecitationSessionHandle {
 }
 
 const referenceIndexCache = new WeakMap<AnyReferenceAsset, ReferenceIndex>();
-let activeReferenceAsset: AnyReferenceAsset = REF_V3;
+let activeReferenceAsset: AnyReferenceAsset = REF_V6;
 
 function getOrLoadReferenceIndex(rawReference: AnyReferenceAsset): ReferenceIndex {
   const existing = referenceIndexCache.get(rawReference);
@@ -610,7 +617,7 @@ function getOrLoadReferenceIndex(rawReference: AnyReferenceAsset): ReferenceInde
 }
 
 /**
- * Pre-parses and caches the 8.5 MB Tilawa v3 reference index in idle time so pressing Recite
+ * Pre-parses and caches the 2.3 MB Tilawa v6 reference index in idle time so pressing Recite
  * has zero cold-start JSON indexing hitch.
  */
 export function warmReferenceIndex(inventoryId?: string): void {
@@ -628,7 +635,7 @@ export function getCheckerHighlightWords(
 
   const candidates = overrideReference
     ? [overrideReference]
-    : [REF_V3];
+    : [REF_V6];
 
   for (const candidateRef of candidates) {
     const { phonemes, words, wordAt } = getOrLoadReferenceIndex(candidateRef);
@@ -757,27 +764,50 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
     let ortRunMs = 0;
     let ortRunCalls = 0;
     const rawBackend = backend;
-    const instrumentedBackend: LoadedModel['backend'] = {
-      name: rawBackend.name,
+    const rawVerifierBackend = await ortBackend(ort, config.verifierPath, 'onnxruntime-react-native', {
+      ...ortSessionExtras,
+      executionProviders: resolvedProviders,
+    } as Record<string, unknown>);
+    if (this.initEpoch !== myEpoch) {
+      await rawVerifierBackend.release().catch(() => {});
+      await rawBackend.release().catch(() => {});
+      throw new Error('Initialization superseded');
+    }
+
+    const wrapBackend = (b: LoadedModel['backend'], onRelease?: () => Promise<void>): LoadedModel['backend'] => ({
+      name: b.name,
       run: async (inputs) => {
         const tOrt = this.nowMs();
         try {
-          return await rawBackend.run(inputs);
+          return await b.run(inputs);
         } finally {
           ortRunMs += Math.max(0, this.nowMs() - tOrt);
           ortRunCalls += 1;
         }
       },
-      release: () => rawBackend.release(),
-    };
+      release: onRelease ?? (() => b.release()),
+    });
+
+    const instrumentedVerifierBackend = wrapBackend(rawVerifierBackend);
+    const instrumentedBackend = wrapBackend(rawBackend, async () => {
+      await rawVerifierBackend.release().catch(() => {});
+      await rawBackend.release();
+    });
     const ortTracker: OrtRunTracker = {
       snapshot: () => ({ runMs: ortRunMs, calls: ortRunCalls }),
     };
 
+    const verifier = createV6Verifier(
+      config.verifierDescriptor.manifest,
+      instrumentedVerifierBackend
+    );
     const loadedModel: LoadedModel = {
       manifest: config.descriptor.manifest,
       backend: instrumentedBackend,
       supported: config.descriptor.supported,
+      verifier,
+      gate: config.gate ?? MODEL_REGISTRY.gate,
+      shift10ms: config.descriptor.manifest.shift10ms,
     };
 
     const engine = createEngine({
@@ -785,6 +815,7 @@ export class OnnxRuntimeNativeAdapter implements RecitationEngineAdapter {
       phrases: this.rawPhrases,
       model: loadedModel,
       recordEvidence: config.recordEvidence ?? false,
+      requireVerifier: true,
       info: {
         tier: config.descriptor.tier,
         backend: rawBackend.name,

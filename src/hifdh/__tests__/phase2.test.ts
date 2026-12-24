@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadReferenceIndex, type CheckerEvent } from '@tilawa/core';
-import refV3 from '../../../node_modules/@tilawa/core/assets/ref-v3.json';
+import { MODEL_REGISTRY, loadReferenceIndex, type CheckerEvent, type ReferenceAssetV6 } from '@tilawa/core';
+import refV6Json from '../../../node_modules/@tilawa/core/assets/ref-v6-45.json';
+const refV6 = refV6Json as unknown as ReferenceAssetV6;
 import {
   TOTAL_MUSHAF_PAGES,
   ayahCoordKey,
@@ -59,7 +60,7 @@ interface RefV2File {
 }
 
 it('highlights the exact skipped span across ayahs and keeps single-word mistakes local', () => {
-  const reference = loadReferenceIndex(refV3);
+  const reference = loadReferenceIndex(refV6);
   const affected = reference.words.slice(3, 7);
   const first = affected[0]!;
   const last = affected[affected.length - 1]!;
@@ -112,19 +113,32 @@ describe('Phase 2: 604-page Madani Mushaf repository & Tilawa coordinate parity'
       }
     }
 
-    const refAyahs = (refV3 as RefV2File).ayahs;
-    expect(refAyahs).toHaveLength(6236);
+    const reference = loadReferenceIndex(refV6);
+    const ayahWords = new Map<string, Set<number>>();
+    for (const rw of reference.words) {
+      if (rw.word <= 0) continue;
+      const key = ayahCoordKey(rw.surah, rw.ayah);
+      let set = ayahWords.get(key);
+      if (!set) {
+        set = new Set();
+        ayahWords.set(key, set);
+      }
+      set.add(rw.word);
+    }
+    expect(ayahWords.size).toBe(6236);
 
     let totalRefWords = 0;
-    for (const refAyah of refAyahs) {
-      const key = ayahCoordKey(refAyah.s, refAyah.a);
+    for (const [key, wordNums] of ayahWords) {
       const mushafTokens = tokensByAyah.get(key);
       if (!mushafTokens) throw new Error(`Missing Mushaf tokens for ayah ${key}`);
+      const [surahStr, ayahStr] = key.split(':');
+      const surah = Number(surahStr);
+      const ayah = Number(ayahStr);
 
-      for (let w = 1; w <= refAyah.w.length; w++) {
+      for (const w of wordNums) {
         totalRefWords++;
         const matched = mushafTokens.some((tok) =>
-          matchesWordRef(tok, { surah: refAyah.s, ayah: refAyah.a, word: w })
+          matchesWordRef(tok, { surah, ayah, word: w })
         );
         if (!matched) throw new Error(`Missing Tilawa word coordinate ${key}:${w}`);
       }
@@ -562,7 +576,7 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
 
   it('keeps clean recitation error-free and isolates a single mid-page mistake without cascading', async () => {
     const { createEngine } = await import('@tilawa/core');
-    const reference = loadReferenceIndex(refV3);
+    const reference = loadReferenceIndex(refV6);
     const words = reference.words.filter(
       (w) => w.surah === 2 && w.ayah >= 6 && w.ayah <= 16 && w.end > w.start
     );
@@ -572,18 +586,13 @@ describe('Phase 2: Muhaffidh Auto-Reveal controller & Blind Mode masking', () =>
 
     const mockModel = {
       manifest: {
+        ...MODEL_REGISTRY.tiers[0]!.manifest,
         id: 'mock',
         inventory: reference.inventoryId,
-        sampleRate: 16000,
-        frameMs: 40,
-        blankId: 0,
-        tokens: [...reference.tokens],
-        states: [],
-        window: 45,
-        shift: 32,
-        fbank: { mels: 80, padValue: -15 },
+        tokens: [...reference.tokens].join(''),
+        vocabSize: reference.tokens.size + 1,
       },
-      supported: ['streaming', 'posteriors'] as const,
+      supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
       backend: { name: 'cpu', async run() { return {}; }, async release() {} },
     };
 

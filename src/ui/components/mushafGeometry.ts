@@ -1,4 +1,4 @@
-﻿import type { MushafPageData, MushafWordToken } from '@/data/mushafRepository';
+import type { MushafPageData, MushafWordToken } from '@/data/mushafRepository';
 
 export const MIN_WORD_GAP_EM = 0.14;
 export const MAX_JUSTIFIED_GAP_EM = 0.78;

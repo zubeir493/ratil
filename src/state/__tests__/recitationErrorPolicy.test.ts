@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createEngine, loadReferenceIndex, type CheckerEvent } from '@tilawa/core';
-import refV3 from '../../../node_modules/@tilawa/core/assets/ref-v3.json';
+import { MODEL_REGISTRY, createEngine, loadReferenceIndex, type CheckerEvent, type ReferenceAssetV6 } from '@tilawa/core';
+import refV6Json from '../../../node_modules/@tilawa/core/assets/ref-v6-45.json';
+const refV6 = refV6Json as unknown as ReferenceAssetV6;
 import { getMushafPage, getPageAyahRanges, getPageForAyah, getPageForWord } from '@/data/mushafRepository';
 import { getCheckerHighlightWords } from '@/engine/RecitationEngineAdapter';
 import {
@@ -54,7 +55,7 @@ function makeEvidenceFromPhones(ref: ReturnType<typeof loadReferenceIndex>, char
 
 let cachedRef: ReturnType<typeof loadReferenceIndex> | null = null;
 function getRef() {
-  cachedRef ??= loadReferenceIndex(refV3);
+  cachedRef ??= loadReferenceIndex(refV6);
   return cachedRef;
 }
 
@@ -147,7 +148,7 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
   });
 
   it('caps multi-ayah skipped_passage events locally so 6+ ayahs and the next page never turn red', () => {
-    const reference = loadReferenceIndex(refV3);
+    const reference = loadReferenceIndex(refV6);
     // Simulate a runaway Tilawa skip spanning 2:8:3 (Page 3) all the way through 2:17:5 (Page 4)!
     const firstIdx = reference.words.findIndex(
       (w) => w.surah === 2 && w.ayah === 8 && w.word === 3
@@ -363,16 +364,11 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     const words = ref.words.filter((w) => w.surah === 2 && w.ayah >= 6 && w.ayah <= 16 && w.end > w.start);
     const model = {
       manifest: {
+        ...MODEL_REGISTRY.tiers[0]!.manifest,
         id: 'mock',
-        version: '1',
         inventory: ref.inventoryId,
-        sampleRate: 16000,
-        frameMs: 40,
-        window: 1,
-        shift: 1,
-        fbank: { mels: 80 },
-        tokens: [...ref.tokens],
-        states: [],
+        tokens: [...ref.tokens].join(''),
+        vocabSize: ref.tokens.size + 1,
       },
       supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
       backend: { run: async () => ({}), release: async () => {} },
@@ -489,16 +485,11 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     const ref = getRef();
     const model = {
       manifest: {
+        ...MODEL_REGISTRY.tiers[0]!.manifest,
         id: 'mock',
-        version: '1',
         inventory: ref.inventoryId,
-        sampleRate: 16000,
-        frameMs: 40,
-        window: 1,
-        shift: 1,
-        fbank: { mels: 80 },
-        tokens: [...ref.tokens],
-        states: [],
+        tokens: [...ref.tokens].join(''),
+        vocabSize: ref.tokens.size + 1,
       },
       supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
       backend: { run: async () => ({}), release: async () => {} },
@@ -556,16 +547,11 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     const ref = getRef();
     const model = {
       manifest: {
+        ...MODEL_REGISTRY.tiers[0]!.manifest,
         id: 'mock',
-        version: '1',
         inventory: ref.inventoryId,
-        sampleRate: 16000,
-        frameMs: 40,
-        window: 1,
-        shift: 1,
-        fbank: { mels: 80 },
-        tokens: [...ref.tokens],
-        states: [],
+        tokens: [...ref.tokens].join(''),
+        vocabSize: ref.tokens.size + 1,
       },
       supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
       backend: { run: async () => ({}), release: async () => {} },
@@ -613,16 +599,11 @@ describe('Tarteel-Style Anti-Cascade & Anti-Teleport Error Policy', () => {
     const ref = getRef();
     const model = {
       manifest: {
+        ...MODEL_REGISTRY.tiers[0]!.manifest,
         id: 'mock',
-        version: '1',
         inventory: ref.inventoryId,
-        sampleRate: 16000,
-        frameMs: 40,
-        window: 1,
-        shift: 1,
-        fbank: { mels: 80 },
-        tokens: [...ref.tokens],
-        states: [],
+        tokens: [...ref.tokens].join(''),
+        vocabSize: ref.tokens.size + 1,
       },
       supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
       backend: { run: async () => ({}), release: async () => {} },
@@ -1442,16 +1423,11 @@ describe('Strict Tarteel Guardrails (Mutashabihat, Watchdog, Ayah Restart, Blind
     const ref = getRef();
     const model = {
       manifest: {
+        ...MODEL_REGISTRY.tiers[0]!.manifest,
         id: 'mock',
-        version: '1',
         inventory: ref.inventoryId,
-        sampleRate: 16000,
-        frameMs: 40,
-        window: 1,
-        shift: 1,
-        fbank: { mels: 80 },
-        tokens: [...ref.tokens],
-        states: [],
+        tokens: [...ref.tokens].join(''),
+        vocabSize: ref.tokens.size + 1,
       },
       supported: ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'] as const,
       backend: { run: async () => ({}), release: async () => {} },

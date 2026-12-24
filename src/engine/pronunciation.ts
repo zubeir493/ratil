@@ -57,6 +57,7 @@ export const PRONUNCIATION_GROUP_TO_ENGINE: Readonly<
     'consonant_zha_dhal',
     'consonant_kha_ha',
     'consonant_shin_sin',
+    'consonant_other',
   ],
   harakat: ['short_vowel', 'long_vowel', 'vowel_length'],
   shadda: ['missing_shadda'],

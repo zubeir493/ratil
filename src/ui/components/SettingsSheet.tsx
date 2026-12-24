@@ -1,6 +1,6 @@
 ﻿import React, { useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Check, ChevronDown, ChevronRight, Languages, Moon, Sun } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
 import { DEFAULT_QARI_ID, QARI_CATALOG, getQariById } from '@/audio/qariAudio';
 import {
@@ -16,6 +16,8 @@ import {
   FONT_FAMILIES,
   MUSHAF_THEME_OPTIONS,
   RADII,
+  RATIL_DARK_TOKENS,
+  RATIL_LIGHT_TOKENS,
   getRatilTokens,
   normalizeThemeId,
   type MushafThemeId,
@@ -119,40 +121,117 @@ export function SettingsContent({
             ]}
           >
             {/* Theme */}
-            <View style={styles.row}>
+            <View style={styles.stackedBlock}>
               <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                 {t('settings.theme')}
               </Text>
-              <View style={styles.pillGroup}>
+              <View style={styles.themeCardRow}>
                 {MUSHAF_THEME_OPTIONS.map(({ id }) => {
                   const active = normalizedTheme === id;
-                  const label =
-                    id === 'night' ? t('settings.themeNight') : t('settings.themeIvory');
+                  const isNight = id === 'night';
+                  const swatch = isNight ? RATIL_DARK_TOKENS : RATIL_LIGHT_TOKENS;
+                  const label = isNight ? t('settings.themeNight') : t('settings.themeIvory');
+                  const ThemeIcon = isNight ? Moon : Sun;
                   return (
                     <Pressable
                       key={id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
+                      accessibilityRole="radio"
+                      accessibilityLabel={label}
+                      accessibilityState={{ checked: active }}
                       onPress={() => {
                         triggerRatilHaptic('selection');
                         onSelectTheme(id);
                       }}
-                      style={[
-                        styles.chip,
+                      style={({ pressed }) => [
+                        styles.themeCard,
                         {
-                          backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
+                          backgroundColor: active ? tok.roseVeil : tok.surfaceChrome,
                           borderColor: active ? tok.brandPrimary : tok.hairline,
+                          borderWidth: active ? 1.5 : 1,
+                          opacity: pressed && !active ? 0.85 : 1,
                         },
                       ]}
                     >
-                      <Text
+                      <View
                         style={[
-                          styles.chipText,
-                          { color: active ? tok.onBrand : tok.textSecondary },
+                          styles.themeSwatch,
+                          {
+                            backgroundColor: swatch.mushafPaper,
+                            borderColor: swatch.hairline,
+                          },
                         ]}
                       >
-                        {label}
-                      </Text>
+                        <View style={styles.themeSwatchHeader}>
+                          <View
+                            style={[
+                              styles.themeSwatchAccent,
+                              { backgroundColor: swatch.brandPrimary },
+                            ]}
+                          />
+                          <View
+                            style={[
+                              styles.themeSwatchGoldDot,
+                              { backgroundColor: swatch.brandGold },
+                            ]}
+                          />
+                        </View>
+                        <View style={styles.themeSwatchLines}>
+                          <View
+                            style={[
+                              styles.themeSwatchLineLong,
+                              { backgroundColor: swatch.mushafInk },
+                            ]}
+                          />
+                          <View
+                            style={[
+                              styles.themeSwatchLineShort,
+                              { backgroundColor: swatch.textMuted },
+                            ]}
+                          />
+                        </View>
+                      </View>
+
+                      <View style={styles.themeCardFooter}>
+                        <View style={styles.themeCardLabelWrap}>
+                          <ThemeIcon
+                            size={14}
+                            strokeWidth={1.9}
+                            color={active ? tok.accentText : tok.textMuted}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.themeCardLabel,
+                              {
+                                color: active ? tok.accentText : tok.textSecondary,
+                                fontFamily: active
+                                  ? FONT_FAMILIES.uiSemiBold
+                                  : FONT_FAMILIES.uiMedium,
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.themeRadioDot,
+                            active
+                              ? {
+                                  backgroundColor: tok.brandPrimary,
+                                  borderColor: tok.brandPrimary,
+                                }
+                              : {
+                                  backgroundColor: 'transparent',
+                                  borderColor: tok.borderStrong,
+                                },
+                          ]}
+                        >
+                          {active ? (
+                            <Check size={11} strokeWidth={2.75} color={tok.onBrand} />
+                          ) : null}
+                        </View>
+                      </View>
                     </Pressable>
                   );
                 })}
@@ -177,34 +256,74 @@ export function SettingsContent({
             <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
 
             {/* Language */}
-            <View style={styles.row}>
-              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                {t('settings.language')}
-              </Text>
-              <View style={styles.pillGroup}>
+            <View style={styles.stackedBlock}>
+              <View style={styles.stackedHeaderRow}>
+                <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                  {t('settings.language')}
+                </Text>
+                <Languages size={15} strokeWidth={1.75} color={tok.textMuted} />
+              </View>
+              <View
+                style={[
+                  styles.segmentTrack,
+                  {
+                    backgroundColor: tok.isDark ? tok.surfaceElevated : '#F4EFF1',
+                    borderColor: tok.hairline,
+                  },
+                ]}
+              >
                 {languageChoices.map((opt) => {
                   const active = language === opt.id;
+                  const isArabicOpt = opt.id === 'ar';
                   return (
                     <Pressable
                       key={opt.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
+                      accessibilityRole="radio"
+                      accessibilityLabel={opt.label}
+                      accessibilityState={{ checked: active }}
                       onPress={() => {
-                        triggerRatilHaptic('selection');
+                        if (!active) {
+                          triggerRatilHaptic('selection');
+                        }
                         setLanguage(opt.id);
                       }}
                       style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? tok.brandPrimary : tok.surfaceChrome,
-                          borderColor: active ? tok.brandPrimary : tok.hairline,
-                        },
+                        styles.segmentOption,
+                        active && [
+                          styles.segmentOptionActive,
+                          {
+                            backgroundColor: tok.surfaceChrome,
+                            borderColor: tok.hairline,
+                          },
+                          Platform.select({
+                            ios: {
+                              shadowColor: '#1A1718',
+                              shadowOpacity: 0.08,
+                              shadowRadius: 3,
+                              shadowOffset: { width: 0, height: 1 },
+                            },
+                            android: {
+                              elevation: 1,
+                            },
+                            default: {},
+                          }),
+                        ],
                       ]}
                     >
                       <Text
+                        numberOfLines={1}
                         style={[
-                          styles.chipText,
-                          { color: active ? tok.onBrand : tok.textSecondary },
+                          styles.segmentOptionText,
+                          {
+                            color: active ? tok.accentText : tok.textMuted,
+                            fontFamily: isArabicOpt
+                              ? active
+                                ? FONT_FAMILIES.arabicUiSemiBold
+                                : FONT_FAMILIES.arabicUiMedium
+                              : active
+                                ? FONT_FAMILIES.uiSemiBold
+                                : FONT_FAMILIES.uiMedium,
+                          },
                         ]}
                       >
                         {opt.label}
@@ -759,6 +878,113 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  stackedBlock: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  stackedHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  themeCardRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  themeCard: {
+    flex: 1,
+    borderRadius: RADII.control,
+    padding: 8,
+    gap: 8,
+  },
+  themeSwatch: {
+    height: 44,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    justifyContent: 'space-between',
+  },
+  themeSwatchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  themeSwatchAccent: {
+    width: '38%',
+    height: 3,
+    borderRadius: 2,
+  },
+  themeSwatchGoldDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  themeSwatchLines: {
+    gap: 4,
+  },
+  themeSwatchLineLong: {
+    width: '84%',
+    height: 2.5,
+    borderRadius: 2,
+    opacity: 0.72,
+  },
+  themeSwatchLineShort: {
+    width: '58%',
+    height: 2.5,
+    borderRadius: 2,
+    opacity: 0.45,
+  },
+  themeCardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    gap: 6,
+  },
+  themeCardLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  themeCardLabel: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  themeRadioDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.25,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentTrack: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: RADII.segmented,
+    padding: 3,
+    gap: 3,
+  },
+  segmentOption: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: RADII.segmentItem,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentOptionActive: {
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  segmentOptionText: {
+    fontSize: 13.5,
+    lineHeight: 20,
   },
   chip: {
     paddingHorizontal: 11,

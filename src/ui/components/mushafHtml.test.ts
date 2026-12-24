@@ -1,4 +1,4 @@
-﻿import { runInNewContext } from 'node:vm';
+import { runInNewContext } from 'node:vm';
 import { expect, it } from 'vitest';
 import { getMushafPage } from '@/data/mushafRepository';
 import { THEMES } from '@/ui/theme';

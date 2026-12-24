@@ -1,4 +1,4 @@
-﻿import type { ThemePalette } from '@/ui/theme';
+import type { ThemePalette } from '@/ui/theme';
 import type { MushafWordToken } from '@/data/mushafRepository';
 import { HIZB_MARK_GAP_EM, hasLeadingHizbMark, type measureMushaf } from './mushafGeometry';
 import type { WordErrorTone } from './WordToken';

@@ -1,8 +1,8 @@
 diff --git a/node_modules/@tilawa/core/dist/engine/checker.js b/node_modules/@tilawa/core/dist/engine/checker.js
-index 2bcb56c..cd944ba 100644
+index 1f60233..eb8650e 100644
 --- a/node_modules/@tilawa/core/dist/engine/checker.js
 +++ b/node_modules/@tilawa/core/dist/engine/checker.js
-@@ -233,6 +233,13 @@ export function createChecker(index, options = {}) {
+@@ -212,6 +212,13 @@ export function createChecker(index, options = {}) {
      const frozen = new Map();
      const isWordStart = wordStartFn(index);
      const { ayahOf, ayahFirst, ayahLast } = ayahLayout(index);
@@ -16,7 +16,7 @@ index 2bcb56c..cd944ba 100644
      const { basmala } = fatihaMeta(index);
      const phrases = [...(options.phrases?.phrases.map(({ p }) => normalizePhonemesForReference(p, index)) ?? []),
          basmala];
-@@ -3027,6 +3034,7 @@ export function createChecker(index, options = {}) {
+@@ -2854,6 +2861,7 @@ export function createChecker(index, options = {}) {
                      releaseFrozen(out, false);
                  continue;
              }
@@ -24,7 +24,7 @@ index 2bcb56c..cd944ba 100644
              if (p.state === "locked" && p.observed[0]) {
                  cursor = wordIndex(p.observed[0].word);
                  // Only the first lock, before it has heard a location-unique word, holds differing slots.
-@@ -3067,6 +3075,24 @@ export function createChecker(index, options = {}) {
+@@ -2894,6 +2902,24 @@ export function createChecker(index, options = {}) {
                  continue;
              }
              if (declared) {
@@ -49,6 +49,19 @@ index 2bcb56c..cd944ba 100644
                  if (end - start + 1 < JUMP_WORDS || !offPassage(start) || !offPassage(end) || fitsPassage(start, end))
                      continue;
                  if (latched)
+diff --git a/node_modules/@tilawa/core/dist/engine/local.d.ts b/node_modules/@tilawa/core/dist/engine/local.d.ts
+index 6bcee69..53791cb 100644
+--- a/node_modules/@tilawa/core/dist/engine/local.d.ts
++++ b/node_modules/@tilawa/core/dist/engine/local.d.ts
+@@ -48,6 +48,8 @@ export interface LocalSearchOptions {
+      * restart, not an entry into the surah, which pays `SURAH_ENTRY`.
+      */
+     restartNoEntry?: boolean;
++    /** Ratil: lock local search window inside a single surah. */
++    lockSurah?: number | null;
+ }
+ export interface LocalSearch {
+     /** Consume one observed phoneme. */
 diff --git a/node_modules/@tilawa/core/dist/engine/local.js b/node_modules/@tilawa/core/dist/engine/local.js
 index 2541f2a..c100f36 100644
 --- a/node_modules/@tilawa/core/dist/engine/local.js
@@ -142,10 +155,10 @@ index 2541f2a..c100f36 100644
          const o = new Int32Array(c.length);
          const e = new Int32Array(c.length);
 diff --git a/node_modules/@tilawa/core/dist/engine/tracker.d.ts b/node_modules/@tilawa/core/dist/engine/tracker.d.ts
-index 187eb88..405c8d6 100644
+index 2f6d3d9..e083721 100644
 --- a/node_modules/@tilawa/core/dist/engine/tracker.d.ts
 +++ b/node_modules/@tilawa/core/dist/engine/tracker.d.ts
-@@ -84,6 +84,34 @@ export interface TrackerOptions {
+@@ -79,6 +79,20 @@ export interface TrackerOptions {
       * on unless set `false`.
       */
      refinements?: TrackerRefinements;
@@ -159,20 +172,6 @@ index 187eb88..405c8d6 100644
 +    }>;
 +    /** Ratil: strictly block locking/jumping outside pageRanges. */
 +    strictPageRanges?: boolean;
-+    /** Ratil: soft prior boost for ayahs within ranges. */
-+    priorRange?: {
-+        ranges: ReadonlyArray<{
-+            from: {
-+                surah: number;
-+                ayah: number;
-+            };
-+            to: {
-+                surah: number;
-+                ayah: number;
-+            };
-+        }>;
-+        weight: number;
-+    };
 +    /** Optional maximum forward ayah jump during locked recitation within the same surah. */
 +    maxAyahJump?: number;
 +    /** Optional loop-range guard (for Takrar) allowing backward/multi-surah wraps strictly inside pageRanges. */
@@ -181,10 +180,10 @@ index 187eb88..405c8d6 100644
  /**
   * Refinements of the 1.0.0-rc.1 tracker's rules. All on by default (set `false` to turn off):
 diff --git a/node_modules/@tilawa/core/dist/engine/tracker.js b/node_modules/@tilawa/core/dist/engine/tracker.js
-index 238438f..b4f0696 100644
+index 7afb8cc..c4c0302 100644
 --- a/node_modules/@tilawa/core/dist/engine/tracker.js
 +++ b/node_modules/@tilawa/core/dist/engine/tracker.js
-@@ -236,6 +236,47 @@ export function relocationSupport(anchorWords, heard, minSeparation = COMMIT_MIN
+@@ -235,6 +235,44 @@ export function relocationSupport(anchorWords, heard, minSeparation = COMMIT_MIN
  export function trackerInput(evidence) {
      return { ...evidence, posteriors: undefined };
  }
@@ -196,11 +195,8 @@ index 238438f..b4f0696 100644
 +    const words = index.words;
 +    const surahBounds = new Map();
 +    const ayahBounds = new Map();
-+    const wordCoordMap = new Map();
 +    for (let i = 0; i < words.length; i++) {
 +        const w = words[i];
-+        if (w.word < 1000)
-+            wordCoordMap.set(w.surah * 1000000 + w.ayah * 1000 + w.word, i);
 +        if (w.end > w.start) {
 +            const sb = surahBounds.get(w.surah);
 +            if (!sb)
@@ -225,14 +221,14 @@ index 238438f..b4f0696 100644
 +            }
 +        }
 +    }
-+    hit = { surahBounds, ayahBounds, wordCoordMap };
++    hit = { surahBounds, ayahBounds };
 +    trackerIndexCache.set(index, hit);
 +    return hit;
 +}
  /** The live session and lab replay first search on the same one-second grid. */
  export const TRACKER_ACQUIRE_MS = 1000;
  export function createTracker(index, options = {}) {
-@@ -252,6 +293,93 @@ export function createTracker(index, options = {}) {
+@@ -251,6 +289,93 @@ export function createTracker(index, options = {}) {
      const priorRange = options.priorRange;
      const jumpPhonemes = options.jumpPhonemes ?? 8;
      const memorization = options.mode === "memorization";
@@ -326,7 +322,7 @@ index 238438f..b4f0696 100644
      const wordAt = (r) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
      const passage = options.passage && { from: wordAt(options.passage.from), to: wordAt(options.passage.to) };
      const refine = options.refinements ?? {};
-@@ -358,6 +486,48 @@ export function createTracker(index, options = {}) {
+@@ -352,6 +477,48 @@ export function createTracker(index, options = {}) {
      let frozen = null;
      /** The expected bookmark from before local fit last turned weak. */
      let steady = null;
@@ -375,7 +371,7 @@ index 238438f..b4f0696 100644
      /**
       * The expected bookmark after each recent phoneme. Recent cost lags a deviation by several phonemes, during which
       * local skips can already have moved the bookmark; the one from before that lag is what weakness should freeze.
-@@ -425,17 +595,21 @@ export function createTracker(index, options = {}) {
+@@ -419,17 +586,21 @@ export function createTracker(index, options = {}) {
              throw new EvidenceError(`Only ${listed} of ${e.phonemes.length} decoded phonemes appear in their frames' top-k; posterior ids don't follow the inventory order`);
          }
      };
@@ -401,7 +397,7 @@ index 238438f..b4f0696 100644
          const lookup = (getGrams ??= gramLookup(index));
          const votes = new Map();
          for (let q = 0; q + index.gramSize <= query.length; q++) {
-@@ -443,13 +617,16 @@ export function createTracker(index, options = {}) {
+@@ -437,13 +608,16 @@ export function createTracker(index, options = {}) {
              if (!hits || hits.length > maxGramOccurrences)
                  continue;
              for (let h = 0; h < hits.length; h++) {
@@ -420,7 +416,7 @@ index 238438f..b4f0696 100644
          // Learner insertions and deletions shift the diagonal, so nearby diagonals vote for one location.
          const slack = Math.max(4, Math.ceil(query.length * 0.25));
          // Bins are centred on vote peaks with a fixed width: chaining nearby diagonals lets common grams join one bin
-@@ -487,8 +664,8 @@ export function createTracker(index, options = {}) {
+@@ -481,8 +655,8 @@ export function createTracker(index, options = {}) {
          }
          const byStart = new Map();
          for (const bin of bins) {
@@ -431,7 +427,7 @@ index 238438f..b4f0696 100644
              const a = alignSubstring(index.phonemes, lo, hi, query, isWordStart, { conf: queryConf });
              if (!a || a.per > maxPer)
                  continue;
-@@ -501,12 +678,25 @@ export function createTracker(index, options = {}) {
+@@ -495,12 +669,25 @@ export function createTracker(index, options = {}) {
      };
      /** Matches for the evidence, plus matches for what follows a leading basmala, which the index only holds as 1:1. */
      const locate = () => {
@@ -459,7 +455,7 @@ index 238438f..b4f0696 100644
              // Basmala then 1:2 is just 1:1–1:2, which the plain search already found.
              .filter((m) => m.offset !== fatihaAyah2)
              .map((m) => ({
-@@ -576,6 +766,11 @@ export function createTracker(index, options = {}) {
+@@ -570,6 +757,11 @@ export function createTracker(index, options = {}) {
          if (fatihaNext && first.surah === 1 && first.word === 1 && first.ayah <= 2 && lastWord(m) >= fatihaRabbi)
              return FATIHA_BONUS;
          let bonus = openingBonus;
@@ -471,7 +467,7 @@ index 238438f..b4f0696 100644
          if (priorRange) {
              const inside = priorRange.ranges.some(({ from, to }) => {
                  for (let i = firstWord(m); i <= lastWord(m); i++) {
-@@ -1001,7 +1196,12 @@ export function createTracker(index, options = {}) {
+@@ -945,7 +1137,12 @@ export function createTracker(index, options = {}) {
                  const conf = [...observedConf.slice(0, at), ...observedConf.slice(-n)];
                  // Quran text can itself contain a near-repeat (من أجر إن أجري). Removing it would manufacture evidence
                  // for a different passage. Keep the whole phrase whenever it fits the reference at least as well.
@@ -485,7 +481,7 @@ index 238438f..b4f0696 100644
                  if (cost(observed, observedConf) <= cost(collapsed, conf))
                      continue;
                  observed = collapsed;
-@@ -1134,10 +1334,23 @@ export function createTracker(index, options = {}) {
+@@ -1078,10 +1275,23 @@ export function createTracker(index, options = {}) {
          runWord = m.length > 0 ? lastWord(m) : index.wordAt(Math.max(0, m.offset - 1));
          weakEntry = consonantConfirm && entry.weak;
          wordHeard = { word: runWord, heard: (consonantConfirm || rivalHold) && m.length > 0 ? heardIn(m, runWord) : "" };
@@ -509,7 +505,7 @@ index 238438f..b4f0696 100644
              ...(bounds && { passage: bounds.phonemes }),
          });
          weak = false;
-@@ -1408,7 +1621,24 @@ export function createTracker(index, options = {}) {
+@@ -1352,7 +1562,24 @@ export function createTracker(index, options = {}) {
                  twin.buf = twin.buf.slice(-96);
          }
          const span = twin.span;
@@ -535,7 +531,7 @@ index 238438f..b4f0696 100644
              const w = spoken(st + span.length);
              const word = index.words[w];
              return { id: st, phonemes: word ? index.phonemes.slice(word.start, word.end) : "" };
-@@ -1575,23 +1805,28 @@ export function createTracker(index, options = {}) {
+@@ -1519,23 +1746,28 @@ export function createTracker(index, options = {}) {
              }
          }
          if (a.lock) {
@@ -580,7 +576,7 @@ index 238438f..b4f0696 100644
              }
          }
          // Between surahs the last position stays on screen, unless nothing locks for a while.
-@@ -1684,9 +1919,10 @@ export function createTracker(index, options = {}) {
+@@ -1628,9 +1860,10 @@ export function createTracker(index, options = {}) {
                  const cost = heardCost.slice(from).reduce((a, b) => a + b, 0) / heardPhrase.length;
                  if (cost >= PHRASE_LOCAL_COST) {
                      // Not Quran text where we are: rewind the local search to before the phrase, as if it was never heard.
@@ -593,7 +589,7 @@ index 238438f..b4f0696 100644
                          if (memorization)
                              steady = last.expected;
                          local = null;
-@@ -1711,6 +1947,11 @@ export function createTracker(index, options = {}) {
+@@ -1655,6 +1888,11 @@ export function createTracker(index, options = {}) {
                  }
              }
              const pos = local.position();
@@ -605,7 +601,7 @@ index 238438f..b4f0696 100644
              const relocated = considerTwin(ph.p, pos);
              if (relocated) {
                  events.push(relocated);
-@@ -1733,7 +1974,7 @@ export function createTracker(index, options = {}) {
+@@ -1677,7 +1915,7 @@ export function createTracker(index, options = {}) {
                  const a = assessOutsidePhrases();
                  if (options.trace)
                      shortlist = a.trace(null).shortlist;
@@ -614,49 +610,13 @@ index 238438f..b4f0696 100644
                      pending = { m: a.lock, held: pending && sameLocation(pending.m, a.lock) ? pending.held + 1 : 1 };
                  }
                  else
-diff --git a/node_modules/@tilawa/core/dist/runtime/listener.js b/node_modules/@tilawa/core/dist/runtime/listener.js
-index 3ae5f36..252c561 100644
---- a/node_modules/@tilawa/core/dist/runtime/listener.js
-+++ b/node_modules/@tilawa/core/dist/runtime/listener.js
-@@ -51,6 +51,7 @@ export function createListener(model, options = {}) {
-     let done = [];
-     let ids = [];
-     let probs = [];
-+    let posOffset = 0;
-     const wantHeads = options.heads ?? !!options.posteriors;
-     /** Set at the first window whose outputs carry a v2 head. */
-     let multi = false;
-@@ -162,9 +163,20 @@ export function createListener(model, options = {}) {
-         const e = { inventory: m.inventory, frameMs: m.frameMs, phonemes: done };
-         if (options.posteriors) {
-             const n = until - emitted;
--            e.posteriors = { k, startFrame: emitted, nFrames: n, ids: ids.slice(0, n * k), probs: probs.slice(0, n * k) };
--            ids = ids.slice(n * k);
--            probs = probs.slice(n * k);
-+            const take = n * k;
-+            const endOffset = posOffset + take;
-+            e.posteriors = { k, startFrame: emitted, nFrames: n, ids: ids.slice(posOffset, endOffset), probs: probs.slice(posOffset, endOffset) };
-+            posOffset = endOffset;
-+            if (posOffset >= ids.length) {
-+                ids = [];
-+                probs = [];
-+                posOffset = 0;
-+            }
-+            else if (posOffset > 4096) {
-+                ids = ids.slice(posOffset);
-+                probs = probs.slice(posOffset);
-+                posOffset = 0;
-+            }
-         }
-         if (multi && wantHeads) {
-             const h = heads.take(until - emitted);
 diff --git a/node_modules/@tilawa/core/dist/runtime/session.d.ts b/node_modules/@tilawa/core/dist/runtime/session.d.ts
-index a780951..12039d5 100644
+index 1253c7a..bd18d9a 100644
 --- a/node_modules/@tilawa/core/dist/runtime/session.d.ts
 +++ b/node_modules/@tilawa/core/dist/runtime/session.d.ts
-@@ -13,6 +13,29 @@ export interface SessionPolicy {
-      * how the caller chunks audio or evidence. Default: one CTC frame (40 ms), so a cell is passed on as soon as it is decoded.
-      */
+@@ -11,6 +11,29 @@ export interface SessionPolicy {
+     minConfidence?: number;
+     /** Evidence cell size in ms (default: one CTC frame = 40 ms). */
      evidenceMs?: number;
 +    lockSessionSurah?: boolean;
 +    acquireMs?: number;
@@ -681,158 +641,40 @@ index a780951..12039d5 100644
 +        fromAyah: number;
 +        toAyah: number;
 +    }>;
+     /** Refinements of the tracker and checker rules: all on by default unless set `false`. */
+     refinements?: Refinements;
      /**
-      * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): all on by default unless set `false`.
-      */
-diff --git a/node_modules/@tilawa/core/dist/runtime/session.js b/node_modules/@tilawa/core/dist/runtime/session.js
-index ef7101b..21383f8 100644
---- a/node_modules/@tilawa/core/dist/runtime/session.js
-+++ b/node_modules/@tilawa/core/dist/runtime/session.js
-@@ -25,7 +25,19 @@ export function createEngine(options) {
-         return { from: ref(first), to: ref(last) };
-     }
-     function start(mode, passage, policy = {}) {
--        const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
-+        const trackerOptions = {
-+            mode,
-+            phrases,
-+            acquireMs: policy.acquireMs ?? (policy.pageRanges?.length ? 320 : TRACKER_ACQUIRE_MS),
-+            refinements: policy.refinements,
-+            ...(passage && { passage }),
-+            ...(policy.lockSessionSurah !== undefined ? { lockSurah: policy.lockSessionSurah } : {}),
-+            ...(policy.maxAyahJump !== undefined ? { maxAyahJump: policy.maxAyahJump } : {}),
-+            ...(policy.allowLoopRanges !== undefined ? { allowLoopRanges: policy.allowLoopRanges } : {}),
-+            ...(policy.strictPageRanges !== undefined ? { strictPageRanges: policy.strictPageRanges } : {}),
-+            ...(policy.priorRange !== undefined ? { priorRange: policy.priorRange } : {}),
-+            ...(policy.pageRanges?.length ? { pageRanges: policy.pageRanges } : {}),
-+        };
-         const tracker = createTracker(index, trackerOptions);
-         const recordLegacyGaps = options.recordEvidence && !index.boundary;
-         const useWordVerifier = !!(policy.pronunciation && model.wordVerifier && model.wordVerifier.spec.inventory === index.inventoryId);
-@@ -33,7 +45,11 @@ export function createEngine(options) {
-         const checkerOptions = {
-             phrases,
-             policy: {
--                countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
-+                countResolved: policy.countSelfCorrections ?? false,
-+                confirm: policy.confirm,
-+                minConfidence: policy.minConfidence,
-+                refinements: policy.refinements,
-+                lockSessionSurah: policy.lockSessionSurah ?? false,
-             },
-             ...(passage && { passage }),
-             ...(policy.pronunciation
-@@ -210,18 +226,48 @@ export function createEngine(options) {
-  */
- function evidenceGrid(ms) {
-     let held = [];
-+    let heldHead = 0;
-     let frameMs = 0;
-     let inventory = "";
-     let post = null;
-     const heads = new HeadsBuffer();
-     const cellOf = (frame) => Math.floor((frame * frameMs) / ms);
-     const cut = (n, until, decodedTo) => {
--        const e = { inventory, frameMs, phonemes: held.slice(0, n), ...(decodedTo !== undefined && { decodedTo }) };
--        held = held.slice(n);
-+        const phonemes = n > 0 ? held.slice(heldHead, heldHead + n) : [];
-+        heldHead += n;
-+        if (heldHead >= held.length) {
-+            held = [];
-+            heldHead = 0;
-+        }
-+        else if (heldHead > 512) {
-+            held = held.slice(heldHead);
-+            heldHead = 0;
-+        }
-+        const e = { inventory, frameMs, phonemes, ...(decodedTo !== undefined && { decodedTo }) };
-         if (post) {
--            const take = Math.max(0, Math.min(until, post.startFrame + post.ids.length / post.k) - post.startFrame);
--            e.posteriors = { k: post.k, startFrame: post.startFrame, nFrames: take, ids: post.ids.splice(0, take * post.k), probs: post.probs.splice(0, take * post.k) };
-+            const availFrames = (post.ids.length - post.head) / post.k;
-+            const take = Math.max(0, Math.min(until, post.startFrame + availFrames) - post.startFrame);
-+            const takeItems = take * post.k;
-+            const sliceEnd = post.head + takeItems;
-+            e.posteriors = {
-+                k: post.k,
-+                startFrame: post.startFrame,
-+                nFrames: take,
-+                ids: post.ids.slice(post.head, sliceEnd),
-+                probs: post.probs.slice(post.head, sliceEnd),
-+            };
-+            post.head = sliceEnd;
-             post.startFrame += take;
-+            if (post.head >= post.ids.length) {
-+                post.ids = [];
-+                post.probs = [];
-+                post.head = 0;
-+            }
-+            else if (post.head > 8192) {
-+                post.ids = post.ids.slice(post.head);
-+                post.probs = post.probs.slice(post.head);
-+                post.head = 0;
-+            }
-             if (heads.length) {
-                 const h = heads.take(take);
-                 if (h)
-@@ -234,11 +280,16 @@ function evidenceGrid(ms) {
-         add(e) {
-             frameMs = e.frameMs;
-             inventory = e.inventory;
--            held.push(...e.phonemes);
-+            for (let i = 0; i < e.phonemes.length; i++)
-+                held.push(e.phonemes[i]);
-             if (e.posteriors) {
--                post ??= { k: e.posteriors.k, startFrame: e.posteriors.startFrame, ids: [], probs: [] };
--                post.ids.push(...Array.from(e.posteriors.ids));
--                post.probs.push(...Array.from(e.posteriors.probs));
-+                post ??= { k: e.posteriors.k, startFrame: e.posteriors.startFrame, ids: [], probs: [], head: 0 };
-+                const srcIds = e.posteriors.ids;
-+                const srcProbs = e.posteriors.probs;
-+                for (let i = 0; i < srcIds.length; i++) {
-+                    post.ids.push(srcIds[i]);
-+                    post.probs.push(srcProbs[i]);
-+                }
-             }
-             if (e.heads)
-                 heads.add(e.heads);
-@@ -246,20 +297,28 @@ function evidenceGrid(ms) {
-         /** Complete cells; `decoded`: the first frame whose phonemes may still be coming, when the source knows it. */
-         ready(decoded) {
-             const out = [];
--            while (held.length) {
--                const c = cellOf(held[0].start);
--                const n = held.findIndex((p) => cellOf(p.start) > c);
-+            while (heldHead < held.length) {
-+                const c = cellOf(held[heldHead].start);
-+                let n = -1;
-+                for (let idx = heldHead; idx < held.length; idx++) {
-+                    if (cellOf(held[idx].start) > c) {
-+                        n = idx - heldHead;
-+                        break;
-+                    }
-+                }
-                 if (n < 0 && !(decoded !== undefined && cellOf(decoded) > c))
-                     break;
-                 const end = Math.ceil(((c + 1) * ms) / frameMs);
--                out.push(cut(n < 0 ? held.length : n, n < 0 ? end : held[n].start, end));
-+                const rem = held.length - heldHead;
-+                out.push(cut(n < 0 ? rem : n, n < 0 ? end : held[heldHead + n].start, end));
-             }
-             return out;
+diff --git a/node_modules/@tilawa/core/dist/runtime/v6-session.js b/node_modules/@tilawa/core/dist/runtime/v6-session.js
+index 13d0207..a2514fe 100644
+--- a/node_modules/@tilawa/core/dist/runtime/v6-session.js
++++ b/node_modules/@tilawa/core/dist/runtime/v6-session.js
+@@ -1199,9 +1199,15 @@ export function createV6Session(opts) {
+     const tracker = createTracker(index, {
+         mode,
+         phrases,
+-        acquireMs: TRACKER_ACQUIRE_MS,
++        acquireMs: policy.acquireMs ?? (policy.pageRanges?.length ? 320 : TRACKER_ACQUIRE_MS),
+         refinements: policy.refinements,
+         ...(passage && { passage }),
++        ...(policy.lockSessionSurah !== undefined ? { lockSurah: policy.lockSessionSurah } : {}),
++        ...(policy.maxAyahJump !== undefined ? { maxAyahJump: policy.maxAyahJump } : {}),
++        ...(policy.allowLoopRanges !== undefined ? { allowLoopRanges: policy.allowLoopRanges } : {}),
++        ...(policy.strictPageRanges !== undefined ? { strictPageRanges: policy.strictPageRanges } : {}),
++        ...(policy.priorRange !== undefined ? { priorRange: policy.priorRange } : {}),
++        ...(policy.pageRanges?.length ? { pageRanges: policy.pageRanges } : {}),
+     });
+     const checker = createChecker(index, {
+         phrases,
+@@ -1211,6 +1217,7 @@ export function createV6Session(opts) {
+             confirmOmission: policy.confirmOmission,
+             minConfidence: policy.minConfidence,
+             refinements: policy.refinements,
++            lockSessionSurah: policy.lockSessionSurah ?? false,
          },
-         rest() {
-             const out = this.ready();
--            if (held.length || post?.ids.length)
--                out.push(cut(held.length, Infinity));
-+            const rem = held.length - heldHead;
-+            if (rem > 0 || (post && post.head < post.ids.length))
-+                out.push(cut(rem, Infinity));
-             return out;
-         },
-     };
+         ...(passage && { passage }),
+     });
 diff --git a/node_modules/@tilawa/core/dist/session.d.ts b/node_modules/@tilawa/core/dist/session.d.ts
-index 18cef2e..eb6266d 100644
+index 8ae5ab3..64f4691 100644
 --- a/node_modules/@tilawa/core/dist/session.d.ts
 +++ b/node_modules/@tilawa/core/dist/session.d.ts
 @@ -26,6 +26,30 @@ export interface ResolvedSessionPolicy {
@@ -867,7 +709,7 @@ index 18cef2e..eb6266d 100644
  /** The declared passage: its first and last words, and the ayah range it was declared with. */
  export interface DeclaredPassage extends MemorizationPassage {
 diff --git a/node_modules/@tilawa/core/dist/session.js b/node_modules/@tilawa/core/dist/session.js
-index ffb5c36..2004151 100644
+index 0fdcc91..8e2cb99 100644
 --- a/node_modules/@tilawa/core/dist/session.js
 +++ b/node_modules/@tilawa/core/dist/session.js
 @@ -12,6 +12,14 @@ export function resolvePolicy(p = {}, frameMs) {

@@ -117,10 +117,22 @@ function endpointToInfo(ep: MutashabihatEndpoint): MutashabihatLocationInfo {
   };
 }
 
-/** Normalize Tilawa atomic phonemes to core consonant/long-vowel skeleton for resilient comparison. */
+/** Normalize Tilawa v3/v6 atomic phonemes to core consonant/long-vowel skeleton for resilient comparison. */
 function normalizePhonemes(raw: string): string {
   return raw
-    .replace(/[|aiu]/g, '')
+    .replace(/ā/g, 'A')
+    .replace(/ī/g, 'I')
+    .replace(/ū/g, 'U')
+    .replace(/ɫ/g, 'ل')
+    .replace(/ʀ/g, 'ر')
+    .replace(/[ŋں]/g, 'ن')
+    .replace(/[ɱ۾]/g, 'م')
+    .replace(/Q/g, 'ق')
+    .replace(/T/g, 'ط')
+    .replace(/B/g, 'ب')
+    .replace(/J/g, 'ج')
+    .replace(/D/g, 'د')
+    .replace(/[§|aiu]/g, '')
     .replace(/\s+/g, '')
     .trim();
 }
