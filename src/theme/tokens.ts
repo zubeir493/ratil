@@ -1,11 +1,14 @@
 export type RatilThemeMode = 'ivory' | 'night';
 
+export type RatilThemePreference = RatilThemeMode | 'auto';
+
 /**
  * Legacy palette IDs (`p3`, `sepia`, `black`) remain accepted at boundaries and
  * map cleanly onto Ratil's Archival Ivory and Night Parchment palettes with zero
- * legacy utility-green or harsh #000/#FFF defaults.
+ * legacy utility-green or harsh #000/#FFF defaults. `'auto'` follows the OS
+ * light/dark color scheme at runtime.
  */
-export type MushafThemeId = RatilThemeMode | 'p3' | 'sepia' | 'black';
+export type MushafThemeId = RatilThemePreference | 'p3' | 'sepia' | 'black';
 
 export const FONT_FAMILIES = {
   displayRegular: 'Newsreader_400Regular',
@@ -358,6 +361,7 @@ function buildPalette(id: MushafThemeId, tokens: RatilDesignTokens): ThemePalett
 export const THEMES: Record<MushafThemeId, ThemePalette> = {
   ivory: buildPalette('ivory', RATIL_LIGHT_TOKENS),
   night: buildPalette('night', RATIL_DARK_TOKENS),
+  auto: buildPalette('ivory', RATIL_LIGHT_TOKENS),
   p3: buildPalette('p3', RATIL_LIGHT_TOKENS),
   sepia: buildPalette('sepia', RATIL_LIGHT_TOKENS),
   black: buildPalette('black', RATIL_DARK_TOKENS),
@@ -366,15 +370,38 @@ export const THEMES: Record<MushafThemeId, ThemePalette> = {
 export const DEFAULT_THEME = THEMES.ivory;
 
 export const MUSHAF_THEME_OPTIONS = [
-  { id: 'ivory', label: 'Ivory' },
-  { id: 'night', label: 'Night' },
+  { id: 'ivory', label: 'Light' },
+  { id: 'night', label: 'Dark' },
+  { id: 'auto', label: 'Auto' },
 ] as const;
+
+export function normalizeThemePreference(
+  raw: string | null | undefined
+): RatilThemePreference {
+  if (raw === 'auto') {
+    return 'auto';
+  }
+  if (raw === 'night' || raw === 'black') {
+    return 'night';
+  }
+  return 'ivory';
+}
 
 export function normalizeThemeId(raw: string | null | undefined): RatilThemeMode {
   if (raw === 'night' || raw === 'black') {
     return 'night';
   }
   return 'ivory';
+}
+
+export function resolveThemeMode(
+  preference: MushafThemeId | null | undefined,
+  systemColorScheme?: 'light' | 'dark' | null
+): RatilThemeMode {
+  if (normalizeThemePreference(preference) === 'auto') {
+    return systemColorScheme === 'dark' ? 'night' : 'ivory';
+  }
+  return normalizeThemeId(preference);
 }
 
 export function getRatilTokens(themeOrMode: ThemePalette | RatilThemeMode | MushafThemeId): RatilDesignTokens {

@@ -336,6 +336,19 @@ it('applies KFGQPC V4 WOFF2 font, burgundy CPAL ayah marks, 90deg corners, and u
     }))
   );
   expect(selectedAyahScript).toContain('word ayah-selected');
+  expect(html).toContain('.hl.search-highlight {background:var(--locked);border-radius:3px}');
+  expect(html).toContain('@keyframes ratilSearchHighlight');
+  const searchHighlightScript = mushafAppearanceScript(
+    THEMES.ivory,
+    geometry.words.map((_, idx) => ({
+      visible: true,
+      active: false,
+      error: null,
+      bookmarked: false,
+      searchHighlighted: idx < 3,
+    }))
+  );
+  expect(searchHighlightScript).toContain('word search-highlight');
 
   // Verify Madani V4 Page 1 keeps line 5 (1:4+5) and page 531 keeps 54:50
   const p1 = getMushafPage(1);

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { WebView } from 'react-native-webview';
@@ -47,6 +47,7 @@ export interface MushafPageProps {
   activeQariTurnAyahs?: ReadonlyArray<{ surah: number; ayah: number }> | null;
   activeQariTurnWord?: WordRef | null;
   selectedAyah?: { surah: number; ayah: number } | null;
+  searchHighlightAyah?: { surah: number; ayah: number } | null;
   alwaysVisibleAyahKeys?: Readonly<Record<string, true>>;
   alwaysVisibleUpToRef?: AlwaysVisibleUpToRef | null;
   micRevealedWordCount: number;
@@ -162,6 +163,7 @@ export const MushafPage = React.memo(function MushafPage({
   activeQariTurnAyahs = null,
   activeQariTurnWord = null,
   selectedAyah = null,
+  searchHighlightAyah = null,
   alwaysVisibleAyahKeys,
   alwaysVisibleUpToRef = null,
   micRevealedWordCount,
@@ -351,6 +353,10 @@ export const MushafPage = React.memo(function MushafPage({
       selectedAyah !== null &&
       token.surah === selectedAyah.surah &&
       token.ayah === selectedAyah.ayah;
+    const isSearchHighlighted =
+      searchHighlightAyah !== null &&
+      token.surah === searchHighlightAyah.surah &&
+      token.ayah === searchHighlightAyah.ayah;
     return {
       visible,
       active:
@@ -361,8 +367,9 @@ export const MushafPage = React.memo(function MushafPage({
       qariTurn: inQariTurn,
       qariActive: isQariCursor,
       ayahSelected: isAyahSelected,
+      searchHighlighted: isSearchHighlighted,
     };
-  }), [words, alwaysVisibleUpToRef, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, selectedAyah, bookmarkedWords]);
+  }), [words, alwaysVisibleUpToRef, alwaysVisibleAyahKeys, wordErrors, blindMode, autoReveal, micRevealedWordCount, manuallyRevealedWords, activeBlockedWords, activeLockedWord, activeListenWord, activeListenAyah, activeQariTurnAyahs, activeQariTurnWord, selectedAyah, searchHighlightAyah, bookmarkedWords]);
 
   const appearanceScript = useMemo(
     () => mushafAppearanceScript(theme, appearances, { burgundyAyahMarks }),

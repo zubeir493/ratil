@@ -637,7 +637,27 @@ export class ModelManager {
     this.fs.deleteIfExists(verifiedUri);
 
     options?.onStage?.('downloading');
-    const bundledUri = await resolveUri();
+    let bundledUri: string;
+    try {
+      bundledUri = await resolveUri();
+    } catch (bundledErr) {
+      // In development builds where Metro fails to serve large .onnx assets over LAN/HTTP,
+      // fall back to fetching the verified v6 asset from tilawa.dev before surfacing an error.
+      try {
+        const downloaded = await this.ensureDownloadedBinaryAsset(spec, {
+          forceVerify: options?.forceVerify,
+          onBytesProgress: (_written, _total, phase) => {
+            if (phase === 'downloading' || phase === 'verifying') {
+              options?.onStage?.(phase);
+            }
+          },
+        });
+        options?.onStage?.('ready');
+        return downloaded;
+      } catch {
+        throw bundledErr;
+      }
+    }
     await this.fs.copyFile(bundledUri, partUri);
 
     options?.onStage?.('verifying');

@@ -298,6 +298,24 @@ describe('Phase 1 — ModelManager', () => {
       })
     ).rejects.toBeInstanceOf(ModelIntegrityError);
     expect((await corruptManager.getModelState('lite')).status).toBe('missing');
+
+    // Falls back to downloading verified v6 assets if Metro/expo-asset fails in a dev build.
+    const fallbackFs = createMemoryModelFs({
+      [lite.url]: { bytes: lite.bytes, sha256: lite.sha256 },
+      [verifier.url]: { bytes: verifier.bytes, sha256: verifier.sha256 },
+    });
+    const fallbackManager = new ModelManager({ fs: fallbackFs.fs });
+    const recovered = await fallbackManager.ensureBundledLiteModel({
+      resolveBundledAssetUri: async () => {
+        throw new Error('Unable to download asset from Metro dev server');
+      },
+      resolveBundledVerifierUri: async () => {
+        throw new Error('Unable to download verifier from Metro dev server');
+      },
+    });
+    expect(recovered.sha256).toBe(lite.sha256);
+    expect(recovered.verifierSha256).toBe(verifier.sha256);
+    expect((await fallbackManager.getModelState('lite')).status).toBe('verified');
   });
 });
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { Animated, AppState, Easing, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RotateCw } from 'lucide-react-native';
 import type { PositionEvent } from '@tilawa/core';
@@ -57,7 +57,8 @@ import {
   FONT_FAMILIES,
   RADII,
   THEMES,
-  normalizeThemeId,
+  normalizeThemePreference,
+  resolveThemeMode,
   type MushafThemeId,
 } from '@/theme/tokens';
 import { JumpSheet } from '@/ui/components/JumpSheet';
@@ -147,14 +148,25 @@ export function MushafScreen() {
     };
   });
 
-  const [themeId, setThemeId] = useState<MushafThemeId>(initialUx.themeId);
-  const theme = THEMES[themeId] ?? DEFAULT_THEME;
+  const systemColorScheme = useColorScheme();
+  const [themeId, setThemeId] = useState<MushafThemeId>(() =>
+    normalizeThemePreference(initialUx.themeId)
+  );
+  const resolvedThemeMode = resolveThemeMode(themeId, systemColorScheme);
+  const theme = THEMES[resolvedThemeMode] ?? DEFAULT_THEME;
 
   const [burgundyAyahMarks, setBurgundyAyahMarks] = useState<boolean>(
     initialUx.burgundyAyahMarks
   );
   const [showModeHint, setShowModeHint] = useState<boolean>(!initialUx.hasSeenModeHint);
   const [recentSearches, setRecentSearches] = useState<string[]>(initialUx.recentSearches);
+  const [searchHighlightAyah, setSearchHighlightAyah] = useState<{
+    surah: number;
+    ayah: number;
+    page: number;
+    token: number;
+  } | null>(null);
+  const searchHighlightTokenRef = useRef(0);
 
   const [activeMode, setActiveMode] = useState<AppMode>(initialUx.activeMode);
   const [chromeHidden, setChromeHidden] = useState(false);
@@ -320,6 +332,7 @@ export function MushafScreen() {
   const commitPage = useCallback((page: number) => {
     activePageRef.current = page;
     setActivePage(page);
+    setSearchHighlightAyah((prev) => (prev && prev.page !== page ? null : prev));
     patchUxState({ activePage: page });
     setDestination((pending) => (pending === page ? null : pending));
     onPageCommitted(getMushafPage(page));
@@ -348,6 +361,7 @@ export function MushafScreen() {
   }, []);
 
   const stopAllActiveSessions = useCallback(() => {
+    setSearchHighlightAyah(null);
     stopAlternateSync();
     stopTestSync();
     void stopListening();
@@ -389,10 +403,41 @@ export function MushafScreen() {
     requestPage(page);
   }, [activeMode, handleSelectMode, requestPage, stopAlternateSync, stopListening]);
 
-  const jumpFromSearch = (page: number) => {
+  const prevListeningForSearchRef = useRef(recitation.isListening);
+  useEffect(() => {
+    const startedListening = !prevListeningForSearchRef.current && recitation.isListening;
+    prevListeningForSearchRef.current = recitation.isListening;
+    if (startedListening) {
+      setSearchHighlightAyah(null);
+    }
+  }, [recitation.isListening]);
+
+  useEffect(() => {
+    if (!searchHighlightAyah || panel === 'search' || activePage !== searchHighlightAyah.page) {
+      return;
+    }
+    const activeToken = searchHighlightAyah.token;
+    const timer = setTimeout(() => {
+      setSearchHighlightAyah((prev) => (prev && prev.token === activeToken ? null : prev));
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [activePage, panel, searchHighlightAyah]);
+
+  const jumpFromSearch = (page: number, ayah?: { surah: number; ayah: number }) => {
     jumpFromSheet(page);
     if (activeMode === 'recite' || activeMode === 'test') {
       recitation.setReciteSubMode('free');
+    }
+    if (ayah) {
+      searchHighlightTokenRef.current += 1;
+      setSearchHighlightAyah({
+        surah: ayah.surah,
+        ayah: ayah.ayah,
+        page,
+        token: searchHighlightTokenRef.current,
+      });
+    } else {
+      setSearchHighlightAyah(null);
     }
   };
 
@@ -474,7 +519,7 @@ export function MushafScreen() {
   const closePanel = useCallback(() => setPanel(null), []);
 
   const selectPalette = useCallback((id: MushafThemeId) => {
-    const normalized = normalizeThemeId(id);
+    const normalized = normalizeThemePreference(id);
     setThemeId(normalized);
     patchUxState({ themeId: normalized });
   }, []);
@@ -607,6 +652,13 @@ export function MushafScreen() {
             ? { surah: selectedAyah.surah, ayah: selectedAyah.ayah }
             : null
         }
+        searchHighlightAyah={
+          searchHighlightAyah &&
+          searchHighlightAyah.page === page &&
+          pageData.ayahKeys.includes(`${searchHighlightAyah.surah}:${searchHighlightAyah.ayah}`)
+            ? { surah: searchHighlightAyah.surah, ayah: searchHighlightAyah.ayah }
+            : null
+        }
         alwaysVisibleAyahKeys={
           activeMode === 'alternate' ? alternate.visibleAyahKeys : undefined
         }
@@ -633,7 +685,7 @@ export function MushafScreen() {
     qari.supportsAyahTracking, recitation.blockedWordIds, recitation.handleDoubleTapWord,
     recitation.handleTapErrorWord, recitation.lockedWord, reveal.autoReveal,
     reveal.blindMode, reveal.manuallyRevealedWords, reveal.peekWord,
-    selectedAyah, theme, warmReveal,
+    selectedAyah, searchHighlightAyah, theme, warmReveal,
   ]);
 
   const hideToastExpectedWord = useMemo(() => {

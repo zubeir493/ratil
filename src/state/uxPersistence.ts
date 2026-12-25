@@ -39,7 +39,7 @@ import {
   type PronunciationFeedbackMode,
   type PronunciationRuleGroup,
 } from '@/engine/pronunciation';
-import { normalizeThemeId, type MushafThemeId } from '@/theme/tokens';
+import { normalizeThemePreference, type MushafThemeId } from '@/theme/tokens';
 
 export const UX_STATE_VERSION = 1 as const;
 export type AppLanguage = 'en' | 'ar';
@@ -282,7 +282,7 @@ export function createDefaultUxState(activePage = 1): PersistedUxState {
     blindMode: false,
     showStabilityHeatmap: false,
     burgundyAyahMarks: true,
-    themeId: normalizeThemeId(null),
+    themeId: normalizeThemePreference(null),
     hasSeenModeHint: false,
 
     reciteSubMode: 'free',
@@ -360,7 +360,7 @@ export function validatePersistedUxState(raw: unknown): PersistedUxState {
     blindMode: asBool(input.blindMode, defaults.blindMode),
     showStabilityHeatmap: asBool(input.showStabilityHeatmap, defaults.showStabilityHeatmap),
     burgundyAyahMarks: asBool(input.burgundyAyahMarks, defaults.burgundyAyahMarks),
-    themeId: rawTheme ? normalizeThemeId(rawTheme) : defaults.themeId,
+    themeId: rawTheme ? normalizeThemePreference(rawTheme) : defaults.themeId,
     hasSeenModeHint: asBool(input.hasSeenModeHint, defaults.hasSeenModeHint),
 
     reciteSubMode: validateReciteSubMode(input.reciteSubMode, defaults.reciteSubMode),
@@ -449,7 +449,7 @@ function readLegacyOverrides(storage: UxStorageAdapter): {
 
   const palette = storage.readText(LEGACY_PALETTE_FILE);
   if (palette !== null) {
-    partial.themeId = normalizeThemeId(palette);
+    partial.themeId = normalizeThemePreference(palette);
     foundAny = true;
   }
 

@@ -11,6 +11,7 @@ export interface WordAppearance {
   qariTurn?: boolean;
   qariActive?: boolean;
   ayahSelected?: boolean;
+  searchHighlighted?: boolean;
 }
 
 export interface MushafAppearanceOptions {
@@ -43,7 +44,10 @@ export function mushafAppearanceScript(
   };
   let activeIndex = -1;
   const classes = states.map(
-    ({ visible, active, error, bookmarked, qariTurn, qariActive, ayahSelected }, idx) => {
+    (
+      { visible, active, error, bookmarked, qariTurn, qariActive, ayahSelected, searchHighlighted },
+      idx
+    ) => {
       if (active || qariActive) activeIndex = idx;
       return [
         'word',
@@ -52,6 +56,7 @@ export function mushafAppearanceScript(
         qariTurn && 'qari',
         qariActive && 'qari-word',
         ayahSelected && 'ayah-selected',
+        searchHighlighted && 'search-highlight',
         error,
         bookmarked && 'marked',
       ]
@@ -167,6 +172,7 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:transparen
 .hl.hesitation {background:var(--hesitationBg);border-bottom:2px dotted var(--hesitation);transform-origin:right center}
 .hl.qari {background:var(--qariBg)}
 .hl.ayah-selected {background:var(--ayahSelected);border-radius:3px}
+.hl.search-highlight {background:var(--locked);border-radius:3px}
 .hl.locked {background:var(--locked)}
 #cursor {
   position:fixed; left:0; top:0; width:0; height:0;
@@ -202,7 +208,14 @@ ${paletteSelectors}
     from {opacity:0;transform:translateY(3px)}
     to {opacity:1;transform:translateY(0)}
   }
+  @keyframes ratilSearchHighlight {
+    0% {opacity:0}
+    7% {opacity:1}
+    78% {opacity:1}
+    100% {opacity:0}
+  }
   .hl.hesitation.hl-enter {animation:ratilHesitationDraw 320ms linear 1}
+  .hl.search-highlight {animation:ratilSearchHighlight 3000ms cubic-bezier(0.22,1,0.36,1) both}
   .word.mistake-nudge {animation:ratilMistakeNudge 220ms ease-out 1}
   .word.word-reveal bdo {animation:ratilWordReveal 220ms cubic-bezier(0.22,1,0.36,1) 1}
 }
@@ -234,6 +247,7 @@ let lastColors = null;
 let cursorShown = false;
 let lastCursorTop = -1;
 let activeHesitationKeys = new Set();
+let activeSearchHighlightStarts = new Map();
 const ANIM_DURATION_MS = 240;
 let revealUntil = [];
 let nudgeUntil = [];
@@ -334,7 +348,9 @@ const paintHighlights = (classes, activeIndex) => {
   if (!hasHighlights || !classes || !wordBoxes.length) return;
   highlights.textContent = '';
   const activeBoxRow = activeIndex >= 0 && wordBoxes[activeIndex] ? wordBoxes[activeIndex][1] : null;
+  const now = nowMs();
   const nextHesitationKeys = new Set();
+  const nextSearchHighlightStarts = new Map();
   const emitRun = (clsName, matchFn, skipRow) => {
     let i = 0;
     while (i < words.length) {
@@ -380,12 +396,21 @@ const paintHighlights = (classes, activeIndex) => {
           width: (maxRight - minLeft) + 'px',
           height: cursorHeight + 'px',
         });
+        if (clsName === 'search-highlight') {
+          const spanKey = rowTop + ':' + minLeft + ':' + maxRight;
+          const startedAt = activeSearchHighlightStarts.has(spanKey)
+            ? activeSearchHighlightStarts.get(spanKey)
+            : now;
+          nextSearchHighlightStarts.set(spanKey, startedAt);
+          el.style.animationDelay = -Math.max(0, now - startedAt) + 'ms';
+        }
         highlights.appendChild(el);
       }
       i++;
     }
   };
   emitRun('ayah-selected', (cls) => hasClass(cls, 'ayah-selected'), null);
+  emitRun('search-highlight', (cls) => hasClass(cls, 'search-highlight'), null);
   emitRun('qari', (cls) => hasClass(cls, 'qari'), null);
   for (let t = 0; t < TONES.length; t++) {
     const tone = TONES[t];
@@ -393,6 +418,7 @@ const paintHighlights = (classes, activeIndex) => {
   }
   emitRun('locked', (cls) => hasClass(cls, 'locked'), activeBoxRow);
   activeHesitationKeys = nextHesitationKeys;
+  activeSearchHighlightStarts = nextSearchHighlightStarts;
 };
 window.layoutMushaf = (fontSize, rowHeight, positions) => {
   const pixelsPerUnit = window.devicePixelRatio || 1;

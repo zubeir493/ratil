@@ -7,6 +7,8 @@ import {
   THEMES,
   getRatilTokens,
   normalizeThemeId,
+  normalizeThemePreference,
+  resolveThemeMode,
 } from '@/theme/tokens';
 import { MOTION_SPRINGS, MOTION_TIMINGS, triggerRatilHaptic } from '@/theme/motion';
 
@@ -114,6 +116,16 @@ describe('Ratil design tokens and typography', () => {
     expect(normalizeThemeId('p3')).toBe('ivory');
     expect(normalizeThemeId('sepia')).toBe('ivory');
     expect(normalizeThemeId(undefined)).toBe('ivory');
+    expect(normalizeThemePreference('auto')).toBe('auto');
+    expect(normalizeThemePreference('night')).toBe('night');
+    expect(normalizeThemePreference('black')).toBe('night');
+    expect(normalizeThemePreference('sepia')).toBe('ivory');
+    expect(normalizeThemePreference(undefined)).toBe('ivory');
+    expect(resolveThemeMode('auto', 'dark')).toBe('night');
+    expect(resolveThemeMode('auto', 'light')).toBe('ivory');
+    expect(resolveThemeMode('auto', null)).toBe('ivory');
+    expect(resolveThemeMode('night', 'light')).toBe('night');
+    expect(resolveThemeMode('ivory', 'dark')).toBe('ivory');
     expect(getRatilTokens('night')).toBe(RATIL_DARK_TOKENS);
     expect(getRatilTokens(THEMES.p3)).toBe(RATIL_LIGHT_TOKENS);
 

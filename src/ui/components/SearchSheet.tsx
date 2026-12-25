@@ -123,7 +123,7 @@ export interface SearchSheetProps {
   recentSearches?: readonly string[];
   onRecordSearch?: (query: string) => void;
   onClose: () => void;
-  onJumpToPage: (page: number) => void;
+  onJumpToPage: (page: number, ayah?: { surah: number; ayah: number }) => void;
   onStartVoiceSearch: (
     onPosition: (event: PositionEvent) => void,
     onError?: (message: string) => void
@@ -245,7 +245,7 @@ export function SearchSheet({
     if (isVoiceSearching || startingVoice) {
       void onStopVoiceSearch();
     }
-    onJumpToPage(item.page);
+    onJumpToPage(item.page, { surah: item.surah, ayah: item.ayah });
     onClose();
   };
 

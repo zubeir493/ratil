@@ -1,6 +1,14 @@
-﻿import React, { useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Check, ChevronDown, ChevronRight, Languages, Moon, Sun } from 'lucide-react-native';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import type { TilawaModelInfo } from '@tilawa/core';
 import { DEFAULT_QARI_ID, QARI_CATALOG, getQariById } from '@/audio/qariAudio';
 import {
@@ -16,10 +24,8 @@ import {
   FONT_FAMILIES,
   MUSHAF_THEME_OPTIONS,
   RADII,
-  RATIL_DARK_TOKENS,
-  RATIL_LIGHT_TOKENS,
   getRatilTokens,
-  normalizeThemeId,
+  normalizeThemePreference,
   type MushafThemeId,
   type ThemePalette,
 } from '@/theme/tokens';
@@ -59,6 +65,16 @@ interface SettingsSheetProps extends SettingsContentProps {
   onClose: () => void;
 }
 
+type SettingsPickerKind = 'theme' | 'language' | 'reciter';
+
+interface SettingsPickerOption {
+  id: string;
+  label: string;
+  fontFamily?: string;
+  selected: boolean;
+  onSelect: () => void;
+}
+
 export function SettingsContent({
   theme,
   themeId,
@@ -87,18 +103,110 @@ export function SettingsContent({
 }: SettingsContentProps) {
   const tok = getRatilTokens(theme);
   const { language, isRTL, dirStyle, textAlign, t, setLanguage } = useI18n();
-  const normalizedTheme = normalizeThemeId(themeId);
+  const normalizedTheme = normalizeThemePreference(themeId);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [reciterExpanded, setReciterExpanded] = useState(false);
+  const [activePicker, setActivePicker] = useState<SettingsPickerKind>('theme');
+  const [pickerVisible, setPickerVisible] = useState(false);
   const [aboutExpanded, setAboutExpanded] = useState(false);
+
+  const openPicker = (kind: SettingsPickerKind) => {
+    triggerRatilHaptic('selection');
+    setActivePicker(kind);
+    setPickerVisible(true);
+  };
+  const closePicker = () => setPickerVisible(false);
 
   const selectedQari = getQariById(defaultQariId);
   const selectedQariLabel = language === 'ar' ? selectedQari.nameAr : selectedQari.shortName;
+
+  const getThemeLabel = (id: MushafThemeId) => {
+    if (id === 'night' || id === 'black') return t('settings.themeNight');
+    if (id === 'auto') return t('settings.themeAuto');
+    return t('settings.themeIvory');
+  };
+  const activeThemeLabel = getThemeLabel(normalizedTheme);
 
   const languageChoices: { id: AppLanguage; label: string }[] = [
     { id: 'en', label: t('settings.langEn') },
     { id: 'ar', label: t('settings.langAr') },
   ];
+  const activeLanguageChoice =
+    languageChoices.find((opt) => opt.id === language) ?? languageChoices[0]!;
+
+  const pickerConfig: {
+    title: string;
+    options: SettingsPickerOption[];
+  } =
+    activePicker === 'theme'
+      ? {
+          title: t('settings.theme'),
+          options: MUSHAF_THEME_OPTIONS.map(({ id }) => {
+            const active = normalizedTheme === id;
+            return {
+              id,
+              label: getThemeLabel(id),
+              selected: active,
+              onSelect: () => {
+                triggerRatilHaptic('selection');
+                closePicker();
+                onSelectTheme(id);
+              },
+            };
+          }),
+        }
+      : activePicker === 'language'
+        ? {
+            title: t('settings.language'),
+            options: languageChoices.map((opt) => {
+              const active = language === opt.id;
+              const isArabicOpt = opt.id === 'ar';
+              return {
+                id: opt.id,
+                label: opt.label,
+                fontFamily: isArabicOpt
+                  ? active
+                    ? FONT_FAMILIES.arabicUiSemiBold
+                    : FONT_FAMILIES.arabicUiMedium
+                  : active
+                    ? FONT_FAMILIES.uiSemiBold
+                    : FONT_FAMILIES.uiMedium,
+                selected: active,
+                onSelect: () => {
+                  if (!active) {
+                    triggerRatilHaptic('selection');
+                  }
+                  closePicker();
+                  setLanguage(opt.id);
+                },
+              };
+            }),
+          }
+        : {
+            title: t('settings.defaultReciter'),
+            options: QARI_CATALOG.map((reciter) => {
+              const active = reciter.id === selectedQari.id;
+              return {
+                id: reciter.id,
+                label: language === 'ar' ? reciter.nameAr : reciter.shortName,
+                fontFamily:
+                  language === 'ar'
+                    ? active
+                      ? FONT_FAMILIES.arabicUiSemiBold
+                      : FONT_FAMILIES.arabicUiMedium
+                    : active
+                      ? FONT_FAMILIES.uiSemiBold
+                      : FONT_FAMILIES.uiMedium,
+                selected: active,
+                onSelect: () => {
+                  triggerRatilHaptic('selection');
+                  closePicker();
+                  onSelectDefaultQari?.(reciter.id);
+                },
+              };
+            }),
+          };
+
+  const chevronFlip = isRTL ? { transform: [{ scaleX: -1 }] } : undefined;
 
   const showPlanSection = Boolean(onOpenOnboarding || onResetStabilityHeatmap);
 
@@ -121,122 +229,70 @@ export function SettingsContent({
             ]}
           >
             {/* Theme */}
-            <View style={styles.stackedBlock}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('settings.theme')}: ${activeThemeLabel}`}
+              onPress={() => openPicker('theme')}
+              style={({ pressed }) => [
+                styles.row,
+                pressed && { backgroundColor: tok.roseVeil },
+              ]}
+            >
               <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                 {t('settings.theme')}
               </Text>
-              <View style={styles.themeCardRow}>
-                {MUSHAF_THEME_OPTIONS.map(({ id }) => {
-                  const active = normalizedTheme === id;
-                  const isNight = id === 'night';
-                  const swatch = isNight ? RATIL_DARK_TOKENS : RATIL_LIGHT_TOKENS;
-                  const label = isNight ? t('settings.themeNight') : t('settings.themeIvory');
-                  const ThemeIcon = isNight ? Moon : Sun;
-                  return (
-                    <Pressable
-                      key={id}
-                      accessibilityRole="radio"
-                      accessibilityLabel={label}
-                      accessibilityState={{ checked: active }}
-                      onPress={() => {
-                        triggerRatilHaptic('selection');
-                        onSelectTheme(id);
-                      }}
-                      style={({ pressed }) => [
-                        styles.themeCard,
-                        {
-                          backgroundColor: active ? tok.roseVeil : tok.surfaceChrome,
-                          borderColor: active ? tok.brandPrimary : tok.hairline,
-                          borderWidth: active ? 1.5 : 1,
-                          opacity: pressed && !active ? 0.85 : 1,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.themeSwatch,
-                          {
-                            backgroundColor: swatch.mushafPaper,
-                            borderColor: swatch.hairline,
-                          },
-                        ]}
-                      >
-                        <View style={styles.themeSwatchHeader}>
-                          <View
-                            style={[
-                              styles.themeSwatchAccent,
-                              { backgroundColor: swatch.brandPrimary },
-                            ]}
-                          />
-                          <View
-                            style={[
-                              styles.themeSwatchGoldDot,
-                              { backgroundColor: swatch.brandGold },
-                            ]}
-                          />
-                        </View>
-                        <View style={styles.themeSwatchLines}>
-                          <View
-                            style={[
-                              styles.themeSwatchLineLong,
-                              { backgroundColor: swatch.mushafInk },
-                            ]}
-                          />
-                          <View
-                            style={[
-                              styles.themeSwatchLineShort,
-                              { backgroundColor: swatch.textMuted },
-                            ]}
-                          />
-                        </View>
-                      </View>
-
-                      <View style={styles.themeCardFooter}>
-                        <View style={styles.themeCardLabelWrap}>
-                          <ThemeIcon
-                            size={14}
-                            strokeWidth={1.9}
-                            color={active ? tok.accentText : tok.textMuted}
-                          />
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.themeCardLabel,
-                              {
-                                color: active ? tok.accentText : tok.textSecondary,
-                                fontFamily: active
-                                  ? FONT_FAMILIES.uiSemiBold
-                                  : FONT_FAMILIES.uiMedium,
-                              },
-                            ]}
-                          >
-                            {label}
-                          </Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.themeRadioDot,
-                            active
-                              ? {
-                                  backgroundColor: tok.brandPrimary,
-                                  borderColor: tok.brandPrimary,
-                                }
-                              : {
-                                  backgroundColor: 'transparent',
-                                  borderColor: tok.borderStrong,
-                                },
-                          ]}
-                        >
-                          {active ? (
-                            <Check size={11} strokeWidth={2.75} color={tok.onBrand} />
-                          ) : null}
-                        </View>
-                      </View>
-                    </Pressable>
-                  );
-                })}
+              <View style={styles.trailingValueWrap}>
+                <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
+                  {activeThemeLabel}
+                </Text>
+                <ChevronRight
+                  size={16}
+                  strokeWidth={1.85}
+                  color={tok.textMuted}
+                  style={chevronFlip}
+                />
               </View>
-            </View>
+            </Pressable>
+
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
+            {/* Language */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('settings.language')}: ${activeLanguageChoice.label}`}
+              onPress={() => openPicker('language')}
+              style={({ pressed }) => [
+                styles.row,
+                pressed && { backgroundColor: tok.roseVeil },
+              ]}
+            >
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.language')}
+              </Text>
+              <View style={styles.trailingValueWrap}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.trailingValueText,
+                    {
+                      color: tok.textMuted,
+                      fontFamily:
+                        activeLanguageChoice.id === 'ar'
+                          ? FONT_FAMILIES.arabicUiRegular
+                          : FONT_FAMILIES.uiRegular,
+                    },
+                  ]}
+                >
+                  {activeLanguageChoice.label}
+                </Text>
+                <ChevronRight
+                  size={16}
+                  strokeWidth={1.85}
+                  color={tok.textMuted}
+                  style={chevronFlip}
+                />
+              </View>
+            </Pressable>
 
             <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
 
@@ -252,87 +308,6 @@ export function SettingsContent({
                 onValueChange={(next) => onToggleBurgundyAyahMarks?.(next)}
               />
             </View>
-
-            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
-
-            {/* Language */}
-            <View style={styles.stackedBlock}>
-              <View style={styles.stackedHeaderRow}>
-                <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                  {t('settings.language')}
-                </Text>
-                <Languages size={15} strokeWidth={1.75} color={tok.textMuted} />
-              </View>
-              <View
-                style={[
-                  styles.segmentTrack,
-                  {
-                    backgroundColor: tok.isDark ? tok.surfaceElevated : '#F4EFF1',
-                    borderColor: tok.hairline,
-                  },
-                ]}
-              >
-                {languageChoices.map((opt) => {
-                  const active = language === opt.id;
-                  const isArabicOpt = opt.id === 'ar';
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      accessibilityRole="radio"
-                      accessibilityLabel={opt.label}
-                      accessibilityState={{ checked: active }}
-                      onPress={() => {
-                        if (!active) {
-                          triggerRatilHaptic('selection');
-                        }
-                        setLanguage(opt.id);
-                      }}
-                      style={[
-                        styles.segmentOption,
-                        active && [
-                          styles.segmentOptionActive,
-                          {
-                            backgroundColor: tok.surfaceChrome,
-                            borderColor: tok.hairline,
-                          },
-                          Platform.select({
-                            ios: {
-                              shadowColor: '#1A1718',
-                              shadowOpacity: 0.08,
-                              shadowRadius: 3,
-                              shadowOffset: { width: 0, height: 1 },
-                            },
-                            android: {
-                              elevation: 1,
-                            },
-                            default: {},
-                          }),
-                        ],
-                      ]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.segmentOptionText,
-                          {
-                            color: active ? tok.accentText : tok.textMuted,
-                            fontFamily: isArabicOpt
-                              ? active
-                                ? FONT_FAMILIES.arabicUiSemiBold
-                                : FONT_FAMILIES.arabicUiMedium
-                              : active
-                                ? FONT_FAMILIES.uiSemiBold
-                                : FONT_FAMILIES.uiMedium,
-                          },
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
           </View>
         </View>
 
@@ -347,6 +322,34 @@ export function SettingsContent({
               { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
             ]}
           >
+            {/* Default Reciter (Qari) */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('settings.defaultReciter')}: ${selectedQariLabel}`}
+              onPress={() => openPicker('reciter')}
+              style={({ pressed }) => [
+                styles.row,
+                pressed && { backgroundColor: tok.roseVeil },
+              ]}
+            >
+              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
+                {t('settings.defaultReciter')}
+              </Text>
+              <View style={styles.trailingValueWrap}>
+                <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
+                  {selectedQariLabel}
+                </Text>
+                <ChevronRight
+                  size={16}
+                  strokeWidth={1.85}
+                  color={tok.textMuted}
+                  style={chevronFlip}
+                />
+              </View>
+            </Pressable>
+
+            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+
             <View style={styles.row}>
               <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
                 {t('settings.vibrateOnMistake')}
@@ -387,86 +390,6 @@ export function SettingsContent({
               />
             </View>
 
-            <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
-
-            {/* Default Reciter (Qari) */}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${t('settings.defaultReciter')}: ${selectedQariLabel}`}
-              accessibilityState={{ expanded: reciterExpanded }}
-              onPress={() => {
-                triggerRatilHaptic('selection');
-                setReciterExpanded((prev) => !prev);
-              }}
-              style={({ pressed }) => [
-                styles.row,
-                pressed && { backgroundColor: tok.roseVeil },
-              ]}
-            >
-              <Text style={[styles.rowTitle, { color: tok.mushafInk, textAlign }]}>
-                {t('settings.defaultReciter')}
-              </Text>
-              <View style={styles.trailingValueWrap}>
-                <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
-                  {selectedQariLabel}
-                </Text>
-                <ChevronDown
-                  size={16}
-                  strokeWidth={1.85}
-                  color={tok.textMuted}
-                  style={{ transform: [{ rotate: reciterExpanded ? '180deg' : '0deg' }] }}
-                />
-              </View>
-            </Pressable>
-
-            {reciterExpanded && (
-              <View style={[styles.qariAccordion, { backgroundColor: tok.surfaceChrome }]}>
-                {QARI_CATALOG.map((reciter, idx) => {
-                  const selected = reciter.id === selectedQari.id;
-                  const displayName = language === 'ar' ? reciter.nameAr : reciter.shortName;
-                  return (
-                    <React.Fragment key={reciter.id}>
-                      <View
-                        style={[
-                          idx === 0 ? styles.fullHairline : styles.qariSubHairline,
-                          { backgroundColor: tok.hairline },
-                        ]}
-                      />
-                      <Pressable
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: selected }}
-                        onPress={() => {
-                          triggerRatilHaptic('selection');
-                          setReciterExpanded(false);
-                          onSelectDefaultQari?.(reciter.id);
-                        }}
-                        style={({ pressed }) => [
-                          styles.qariOptionRow,
-                          selected && { backgroundColor: tok.roseVeil },
-                          pressed && !selected && { opacity: 0.78 },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.qariOptionLabel,
-                            {
-                              color: selected ? tok.accentText : tok.mushafInk,
-                              textAlign,
-                            },
-                          ]}
-                        >
-                          {displayName}
-                        </Text>
-                        {selected ? (
-                          <Check size={16} strokeWidth={2.2} color={tok.brandPrimary} />
-                        ) : null}
-                      </Pressable>
-                    </React.Fragment>
-                  );
-                })}
-              </View>
-            )}
-
             {(isPreparingModel || engineError) && (
               <>
                 <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
@@ -479,9 +402,19 @@ export function SettingsContent({
                       </Text>
                     </View>
                   ) : (
-                    <Text style={[styles.rowSub, { color: tok.mistake, textAlign }]}>
-                      {t('settings.speechIssue')}
-                    </Text>
+                    <View style={{ gap: 2 }}>
+                      <Text style={[styles.rowSub, { color: tok.mistake, textAlign }]}>
+                        {t('settings.speechIssue')}
+                      </Text>
+                      {engineError ? (
+                        <Text
+                          numberOfLines={3}
+                          style={[styles.rowSub, { color: tok.textMuted, textAlign, fontSize: 11 }]}
+                        >
+                          {engineError}
+                        </Text>
+                      ) : null}
+                    </View>
                   )}
                 </View>
               </>
@@ -706,7 +639,7 @@ export function SettingsContent({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${t('settings.aboutCredits')} v1.0.0`}
+              accessibilityLabel={`${t('settings.aboutCredits')} v1.0.1`}
               accessibilityState={{ expanded: aboutExpanded }}
               onPress={() => {
                 triggerRatilHaptic('selection');
@@ -722,13 +655,15 @@ export function SettingsContent({
               </Text>
               <View style={styles.trailingValueWrap}>
                 <Text numberOfLines={1} style={[styles.trailingValueText, { color: tok.textMuted }]}>
-                  v1.0.0
+                  v1.0.1
                 </Text>
                 <ChevronDown
                   size={16}
                   strokeWidth={1.85}
                   color={tok.textMuted}
-                  style={{ transform: [{ rotate: aboutExpanded ? '180deg' : '0deg' }] }}
+                  style={{
+                    transform: [{ rotate: aboutExpanded ? '180deg' : '0deg' }],
+                  }}
                 />
               </View>
             </Pressable>
@@ -747,7 +682,7 @@ export function SettingsContent({
                       { color: tok.mushafInk, textAlign: isRTL ? 'left' : 'right' },
                     ]}
                   >
-                    1.0.0
+                    1.0.1
                   </Text>
                 </View>
 
@@ -812,6 +747,65 @@ export function SettingsContent({
           </View>
         </View>
       </View>
+
+      <ReaderSheet
+        visible={pickerVisible}
+        title={pickerConfig.title}
+        theme={theme}
+        onClose={closePicker}
+      >
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.pickerScrollContent}
+        >
+          <View
+            style={[
+              styles.insetGroupCard,
+              dirStyle,
+              { backgroundColor: tok.mushafPaper, borderColor: tok.hairline },
+            ]}
+          >
+            {pickerConfig.options.map((opt, idx) => (
+              <React.Fragment key={opt.id}>
+                {idx > 0 ? (
+                  <View style={[styles.alignedHairline, { backgroundColor: tok.hairline }]} />
+                ) : null}
+                <Pressable
+                  accessibilityRole="radio"
+                  accessibilityLabel={opt.label}
+                  accessibilityState={{ checked: opt.selected }}
+                  onPress={opt.onSelect}
+                  style={({ pressed }) => [
+                    styles.pickerOptionRow,
+                    opt.selected && { backgroundColor: tok.roseVeil },
+                    pressed && !opt.selected && { backgroundColor: tok.surfaceElevated },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.pickerOptionLabel,
+                      {
+                        color: opt.selected ? tok.accentText : tok.mushafInk,
+                        fontFamily:
+                          opt.fontFamily ??
+                          (opt.selected ? FONT_FAMILIES.uiSemiBold : FONT_FAMILIES.uiMedium),
+                        textAlign,
+                      },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                  {opt.selected ? (
+                    <Check size={16} strokeWidth={2.2} color={tok.brandPrimary} />
+                  ) : null}
+                </Pressable>
+              </React.Fragment>
+            ))}
+          </View>
+        </ScrollView>
+      </ReaderSheet>
     </ScrollView>
   );
 }
@@ -879,112 +873,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  stackedBlock: {
+  pickerScrollContent: {
+    paddingBottom: 6,
+  },
+  pickerOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
-    gap: 10,
-  },
-  stackedHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 12,
   },
-  themeCardRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  themeCard: {
+  pickerOptionLabel: {
     flex: 1,
-    borderRadius: RADII.control,
-    padding: 8,
-    gap: 8,
-  },
-  themeSwatch: {
-    height: 44,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    justifyContent: 'space-between',
-  },
-  themeSwatchHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  themeSwatchAccent: {
-    width: '38%',
-    height: 3,
-    borderRadius: 2,
-  },
-  themeSwatchGoldDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  themeSwatchLines: {
-    gap: 4,
-  },
-  themeSwatchLineLong: {
-    width: '84%',
-    height: 2.5,
-    borderRadius: 2,
-    opacity: 0.72,
-  },
-  themeSwatchLineShort: {
-    width: '58%',
-    height: 2.5,
-    borderRadius: 2,
-    opacity: 0.45,
-  },
-  themeCardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-    gap: 6,
-  },
-  themeCardLabelWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
-  },
-  themeCardLabel: {
-    fontSize: 13.5,
-    lineHeight: 19,
-  },
-  themeRadioDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.25,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentTrack: {
-    flexDirection: 'row',
-    borderWidth: 1,
-    borderRadius: RADII.segmented,
-    padding: 3,
-    gap: 3,
-  },
-  segmentOption: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: RADII.segmentItem,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentOptionActive: {
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  segmentOptionText: {
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 21,
   },
   chip: {
     paddingHorizontal: 11,
